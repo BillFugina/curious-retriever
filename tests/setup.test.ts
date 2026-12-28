@@ -24,6 +24,16 @@ describe('environment', () => {
   })
 })
 
+describe('the public address', () => {
+  const BETTER_AUTH_URL = 'https://app.example.com'
+
+  it('is ignored on a preview and used in production', () => {
+    const preview = parseEnv({ ...base, BETTER_AUTH_URL, VERCEL_ENV: 'preview', VERCEL_BRANCH_URL: 'b.vercel.app' })
+    expect(appOrigin(preview)).toBe('https://b.vercel.app')
+    expect(appOrigin(parseEnv({ ...base, BETTER_AUTH_URL, VERCEL_ENV: 'production' }))).toBe(BETTER_AUTH_URL)
+  })
+})
+
 describe('email without a key', () => {
   const message = { to: 'a@example.com', subject: 's', text: 't' }
 

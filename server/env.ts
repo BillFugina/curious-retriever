@@ -31,7 +31,8 @@ export function env(): Env {
 
 /** The public origin this deployment answers on. */
 export function appOrigin(e: Env): string {
-  if (e.BETTER_AUTH_URL) return new URL(e.BETTER_AUTH_URL).origin
+  // A preview answers on its own address, even if the public one was set for every environment.
+  if (e.BETTER_AUTH_URL && e.VERCEL_ENV !== 'preview') return new URL(e.BETTER_AUTH_URL).origin
   if (e.VERCEL_ENV === 'production' && e.VERCEL_PROJECT_PRODUCTION_URL) {
     return `https://${e.VERCEL_PROJECT_PRODUCTION_URL}`
   }
