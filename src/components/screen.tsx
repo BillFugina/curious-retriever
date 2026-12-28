@@ -1,0 +1,50 @@
+import { useId, type ComponentProps, type FormEvent, type ReactNode } from 'react'
+import { Input } from '@/components/ui/input'
+
+/** One centered column, phone first: a title, a plain explanation, then what to do. */
+export function Screen({ title, hint, children }: { title: string; hint?: ReactNode; children?: ReactNode }) {
+  return (
+    <main className="mx-auto flex min-h-dvh w-full max-w-[640px] flex-col gap-4.5 px-5 pt-4 pb-6">
+      <header className="text-base font-bold">Curious Retriever</header>
+      <div className="mt-12 flex flex-col gap-3">
+        <h1 className="text-[28px] leading-[34px] font-bold md:text-4xl md:leading-[44px]">{title}</h1>
+        {hint && <p className="leading-6 text-muted-foreground">{hint}</p>}
+      </div>
+      {children}
+    </main>
+  )
+}
+
+export function Field({ label, ...props }: ComponentProps<'input'> & { label: string }) {
+  const id = useId()
+  return (
+    <div className="flex flex-col gap-2">
+      <label htmlFor={id} className="text-base font-bold">
+        {label}
+      </label>
+      <Input id={id} required {...props} />
+    </div>
+  )
+}
+
+export function Form({ onSubmit, children }: { onSubmit: (data: FormData) => void; children: ReactNode }) {
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    onSubmit(new FormData(event.currentTarget))
+  }
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-4.5">
+      {children}
+    </form>
+  )
+}
+
+/** Errors always come with words. */
+export function ErrorNote({ message }: { message: string | null }) {
+  if (!message) return null
+  return (
+    <p role="alert" className="rounded-control bg-destructive-surface p-4 leading-6 text-destructive">
+      {message}
+    </p>
+  )
+}

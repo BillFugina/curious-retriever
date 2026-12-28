@@ -1,0 +1,48 @@
+import { z } from 'zod'
+
+/** An empty string in .env or the Vercel dashboard means "not set". */
+const optional = <T extends z.ZodType>(inner: T) => z.preprocess((v) => (v === '' ? undefined : v), inner.optional())
+
+const schema = z.object({
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  BETTER_AUTH_SECRET: z.string().min(32, 'BETTER_AUTH_SECRET must be at least 32 characters'),
+  OWNER_EMAIL: z.email('OWNER_EMAIL must be an email address').transform((v) => v.toLowerCase()),
+  BETTER_AUTH_URL: optional(z.url()),
+  VERCEL_ENV: optional(z.enum(['production', 'preview', 'development'])),
+  VERCEL_URL: optional(z.string()),
+  VERCEL_BRANCH_URL: optional(z.string()),
+  VERCEL_PROJECT_PRODUCTION_URL: optional(z.string()),
+  RESEND_API_KEY: optional(z.string()),
+  EMAIL_FROM: optional(z.string()),
+})
+
+export type Env = z.infer<typeof schema>
+
+export function parseEnv(source: NodeJS.ProcessEnv): Env {
+  return schema.parse(source)
+}
+
+let cached: Env | undefined
+
+export function env(): Env {
+  cached ??= parseEnv(process.env)
+  return cached
+}
+
+/** The public origin this deployment answers on. */
+export function appOrigin(e: Env): string {
+  // A preview answers on its own address, even if the public one was set for every environment.
+  if (e.BETTER_AUTH_URL && e.VERCEL_ENV !== 'preview') return new URL(e.BETTER_AUTH_URL).origin
+  if (e.VERCEL_ENV === 'production' && e.VERCEL_PROJECT_PRODUCTION_URL) {
+    return `https://${e.VERCEL_PROJECT_PRODUCTION_URL}`
+  }
+  if (e.VERCEL_BRANCH_URL) return `https://${e.VERCEL_BRANCH_URL}`
+  if (e.VERCEL_URL) return `https://${e.VERCEL_URL}`
+  return 'http://localhost:5173'
+}
+
+/** This project's own addresses only, never a wildcard like *.vercel.app. */
+export function trustedOrigins(e: Env): string[] {
+  const hosts = [e.VERCEL_BRANCH_URL, e.VERCEL_URL, e.VERCEL_PROJECT_PRODUCTION_URL]
+  return [...new Set([appOrigin(e), ...hosts.filter((h) => h !== undefined).map((h) => `https://${h}`)])]
+}

@@ -1,0 +1,41 @@
+import { fetchRequestHandler } from '@trpc/server/adapters/fetch'
+import { auth } from './auth.js'
+import { appRouter } from './router.js'
+import type { Context, SessionUser } from './trpc.js'
+
+/** Web-standard handlers, shared by the Vercel functions in api/ and the local dev server. */
+
+export async function handleAuth(request: Request): Promise<Response> {
+  try {
+    return await auth().handler(request)
+  } catch (error) {
+    console.error('[auth] request failed:', error)
+    return Response.json({ message: 'Sign-in is not working on the server right now.' }, { status: 500 })
+  }
+}
+
+async function createContext(request: Request): Promise<Context> {
+  const found = await auth().api.getSession({ headers: request.headers })
+  if (!found) return { user: null }
+  return {
+    user: {
+      id: found.user.id,
+      email: found.user.email,
+      role: found.user.role as SessionUser['role'],
+      twoFactorEnabled: found.user.twoFactorEnabled === true,
+      signedInAt: found.session.createdAt,
+    },
+  }
+}
+
+export function handleTrpc(request: Request): Promise<Response> {
+  return fetchRequestHandler({
+    endpoint: '/api/trpc',
+    req: request,
+    router: appRouter,
+    createContext: () => createContext(request),
+    onError({ path, error }) {
+      if (error.code === 'INTERNAL_SERVER_ERROR') console.error(`[trpc] ${path ?? '?'}:`, error)
+    },
+  })
+}

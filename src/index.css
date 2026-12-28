@@ -1,0 +1,26 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/nunito';
+
+/* The "Retriever" style from the Curious Retriever design system, under shadcn/ui's names. Light only. */
+@theme {
+  --font-sans: 'Nunito Variable', system-ui, sans-serif;
+
+  --color-background: #ffffff;
+  --color-foreground: #1c1917;
+  --color-muted-foreground: #57534e;
+  --color-primary: #fbbf24;
+  --color-primary-foreground: #1c1917;
+  --color-link: #92400e;
+  --color-ring: #b45309;
+  --color-input: #78716c;
+  --color-track: #fde9b8;
+  --color-destructive: #b42318;
+  --color-destructive-surface: #fef3f2;
+
+  --radius-control: 16px;
+  --shadow-button-edge: 0 4px 0 #b45309;
+}
+
+body {
+  @apply bg-background font-sans text-foreground;
+}
