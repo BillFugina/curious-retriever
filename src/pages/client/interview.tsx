@@ -23,7 +23,10 @@ export function Interview() {
       hint={`This is your space for ${name}. The questions aren’t ready yet.`}
       action={<SignOut />}
     >
-      <p className="leading-6">When they are, {ownerName} will be able to read what you write here.</p>
+      <p className="leading-6">
+        There’s nothing for you to do yet. Come back later, or ask {ownerName} when they’ll open. {ownerName} will be
+        able to read what you write here.
+      </p>
     </Screen>
   )
 }

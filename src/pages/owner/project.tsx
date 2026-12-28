@@ -245,7 +245,9 @@ function Invitation({ project, savedName }: { project: Detail['project']; savedN
   return (
     <Section
       title="Invitation"
-      hint={`Emails ${project.clientEmail} a link into this project. It works once, for 7 days.`}
+      hint={`Emails ${project.clientEmail} a link into this project. It works once, for 7 days.${
+        project.invitedAt ? ' A new one replaces the last.' : ''
+      }`}
     >
       <form noValidate className="flex flex-col gap-4.5" onSubmit={submitting(() => form.handleSubmit())}>
         <form.Field name="fromName" validators={{ onSubmit: ownerName }}>
