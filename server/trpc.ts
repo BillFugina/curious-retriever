@@ -1,5 +1,6 @@
 import { initTRPC, TRPCError } from '@trpc/server'
 import superjson from 'superjson'
+import type { Deps } from './projects.js'
 
 export interface SessionUser {
   id: string
@@ -11,6 +12,7 @@ export interface SessionUser {
 
 export interface Context {
   user: SessionUser | null
+  deps: Deps
 }
 
 /** The owner signs in again after this long. */

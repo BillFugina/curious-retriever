@@ -1,0 +1,229 @@
+import { TRPCError } from '@trpc/server'
+import { and, asc, count, desc, eq, isNotNull, isNull } from 'drizzle-orm'
+import type { z } from 'zod'
+import { schema, type Db } from './db/client.js'
+import type { EmailSender } from './email/email.js'
+import { appOrigin, type Env } from './env.js'
+import { LIMITS, type clientInput, type noteInput, type projectInput, type topicInput } from './inputs.js'
+import { INVITATION_DAYS, issueInvitation, retireOthers, withdraw } from './invitations.js'
+
+const { project, projectNote, projectTopic, invitation, user } = schema
+
+export interface Deps {
+  db: Db
+  env: Env
+  email: EmailSender
+}
+
+const notFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'That project isn’t here.' })
+const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
+
+/** Every owner action goes through this, so nobody can touch a project that isn't theirs. */
+async function ownProject(db: Db, ownerId: string, id: string) {
+  const [found] = await db
+    .select()
+    .from(project)
+    .where(and(eq(project.id, id), eq(project.ownerId, ownerId)))
+  if (!found) throw notFound()
+  return found
+}
+
+function notTheOwner(env: Env, clientEmail: string) {
+  if (clientEmail === env.OWNER_EMAIL) throw refuse('That’s your own owner address. Use the client’s.')
+}
+
+export async function createProject(
+  { db, env }: Deps,
+  ownerId: string,
+  input: z.infer<typeof projectInput>,
+): Promise<{ id: string }> {
+  notTheOwner(env, input.clientEmail)
+  const [created] = await db
+    .insert(project)
+    .values({ ownerId, ...input })
+    .returning({ id: project.id })
+  return created!
+}
+
+export function listProjects(db: Db, ownerId: string) {
+  return db
+    .select({
+      id: project.id,
+      name: project.name,
+      clientName: project.clientName,
+      invitedAt: project.invitedAt,
+      openedAt: project.openedAt,
+    })
+    .from(project)
+    .where(eq(project.ownerId, ownerId))
+    .orderBy(desc(project.createdAt))
+}
+
+export async function getProject(db: Db, ownerId: string, id: string) {
+  const found = await ownProject(db, ownerId, id)
+  const notes = await db
+    .select()
+    .from(projectNote)
+    .where(eq(projectNote.projectId, id))
+    .orderBy(asc(projectNote.createdAt))
+  const topics = await db
+    .select()
+    .from(projectTopic)
+    .where(eq(projectTopic.projectId, id))
+    .orderBy(asc(projectTopic.createdAt))
+  const [owner] = await db.select({ name: user.name }).from(user).where(eq(user.id, ownerId))
+  return { project: found, notes, topics, ownerName: owner?.name ?? '' }
+}
+
+/** A new address takes the project away from the old one until a fresh invitation is sent. */
+export async function updateClient({ db, env }: Deps, ownerId: string, id: string, input: z.infer<typeof clientInput>) {
+  notTheOwner(env, input.clientEmail)
+  const found = await ownProject(db, ownerId, id)
+  if (found.clientEmail === input.clientEmail) {
+    await db.update(project).set({ clientName: input.clientName }).where(eq(project.id, id))
+    return
+  }
+  // Access goes first: if the second statement fails, no old link still points at an open project.
+  await db
+    .update(project)
+    .set({ ...input, clientId: null, invitedAt: null, openedAt: null })
+    .where(eq(project.id, id))
+  await db.delete(invitation).where(eq(invitation.projectId, id))
+}
+
+export async function addNote(db: Db, ownerId: string, id: string, input: z.infer<typeof noteInput>) {
+  await ownProject(db, ownerId, id)
+  const [{ total }] = (await db.select({ total: count() }).from(projectNote).where(eq(projectNote.projectId, id))) as [
+    { total: number },
+  ]
+  if (total >= LIMITS.notes) throw refuse(`A project holds up to ${LIMITS.notes} notes. Remove one first.`)
+  await db.insert(projectNote).values({ projectId: id, ...input })
+}
+
+const thisNote = (projectId: string, noteId: string) =>
+  and(eq(projectNote.id, noteId), eq(projectNote.projectId, projectId))
+
+export async function setNotePrivate(db: Db, ownerId: string, id: string, noteId: string, isPrivate: boolean) {
+  await ownProject(db, ownerId, id)
+  await db.update(projectNote).set({ private: isPrivate }).where(thisNote(id, noteId))
+}
+
+export async function removeNote(db: Db, ownerId: string, id: string, noteId: string) {
+  await ownProject(db, ownerId, id)
+  await db.delete(projectNote).where(thisNote(id, noteId))
+}
+
+export async function addTopic(db: Db, ownerId: string, id: string, input: z.infer<typeof topicInput>) {
+  await ownProject(db, ownerId, id)
+  const [{ total }] = (await db
+    .select({ total: count() })
+    .from(projectTopic)
+    .where(eq(projectTopic.projectId, id))) as [{ total: number }]
+  if (total >= LIMITS.topics) throw refuse(`A project holds up to ${LIMITS.topics} topics. Remove one first.`)
+  await db.insert(projectTopic).values({ projectId: id, ...input })
+}
+
+export async function removeTopic(db: Db, ownerId: string, id: string, topicId: string) {
+  await ownProject(db, ownerId, id)
+  await db.delete(projectTopic).where(and(eq(projectTopic.id, topicId), eq(projectTopic.projectId, id)))
+}
+
+/** The account a client signs in to. Creating it here is the only way a client account comes to exist. */
+async function clientAccount(db: Db, name: string, address: string) {
+  await db
+    .insert(user)
+    .values({ id: crypto.randomUUID(), name, email: address, emailVerified: true, role: 'client' })
+    .onConflictDoNothing()
+  const [found] = await db.select().from(user).where(eq(user.email, address))
+  if (!found || found.role === 'owner') throw refuse('That’s your own owner address. Use the client’s.')
+  // A former owner keeps their second factor, so an emailed link must never sign them in.
+  if (found.twoFactorEnabled) throw refuse('That account uses two-factor sign-in, so it can’t be a client.')
+  if (found.role !== 'client') await db.update(user).set({ role: 'client' }).where(eq(user.id, found.id))
+  return found
+}
+
+/**
+ * Emails the client a link into their project. Sending again replaces the old
+ * link. The project opens to them only once the email has been accepted.
+ */
+export async function sendInvitation({ db, env, email }: Deps, ownerId: string, id: string, fromName: string) {
+  const found = await ownProject(db, ownerId, id)
+  notTheOwner(env, found.clientEmail)
+  await db.update(user).set({ name: fromName }).where(eq(user.id, ownerId))
+  const client = await clientAccount(db, found.clientName, found.clientEmail)
+  const token = await issueInvitation(db, id, client.id)
+  const origin = appOrigin(env)
+  try {
+    await email.send({
+      to: found.clientEmail,
+      subject: `${fromName} invited you to an interview about ${found.name}`,
+      text: [
+        `Hi ${found.clientName},`,
+        `${fromName} would like to hear what you need for ${found.name}. You answer a few questions at your own pace, and you can stop and come back.`,
+        `Open your interview here:\n${origin}/invite#${token}`,
+        `The link works once, for ${INVITATION_DAYS} days. After that, ask for a new one at ${origin} with this email address.`,
+      ].join('\n\n'),
+    })
+  } catch (error) {
+    console.error('[invite] email failed:', error)
+    await withdraw(db, token)
+    throw new TRPCError({
+      code: 'INTERNAL_SERVER_ERROR',
+      message: 'The email didn’t send, so nothing changed for your client. Try again.',
+    })
+  }
+  await retireOthers(db, id, token)
+  await db
+    .update(project)
+    .set({ clientId: client.id, invitedAt: new Date() })
+    // If the address was changed while the email was going out, leave the project closed.
+    .where(and(eq(project.id, id), eq(project.clientEmail, found.clientEmail)))
+}
+
+/** A client sees a project only when it is theirs and they were invited. */
+const theirs = (clientId: string) => and(eq(project.clientId, clientId), isNotNull(project.invitedAt))
+
+const forClient = { id: project.id, name: project.name, clientName: project.clientName, ownerName: user.name }
+
+export function clientProjects(db: Db, clientId: string) {
+  return db
+    .select(forClient)
+    .from(project)
+    .innerJoin(user, eq(user.id, project.ownerId))
+    .where(theirs(clientId))
+    .orderBy(desc(project.invitedAt))
+}
+
+export async function clientProject(db: Db, clientId: string, id: string) {
+  const [found] = await db
+    .select(forClient)
+    .from(project)
+    .innerJoin(user, eq(user.id, project.ownerId))
+    .where(and(eq(project.id, id), theirs(clientId)))
+  if (!found) throw notFound()
+  await db
+    .update(project)
+    .set({ openedAt: new Date() })
+    .where(and(eq(project.id, id), isNull(project.openedAt)))
+  return found
+}
+
+/**
+ * What the interviewer and the reviewer may be told about a project. Both get it
+ * from here and nowhere else, so a private note can't reach either one.
+ */
+export async function agentContext(db: Db, id: string) {
+  const [found] = await db.select({ name: project.name }).from(project).where(eq(project.id, id))
+  if (!found) throw notFound()
+  const notes = await db
+    .select({ title: projectNote.title, body: projectNote.body })
+    .from(projectNote)
+    .where(and(eq(projectNote.projectId, id), eq(projectNote.private, false)))
+    .orderBy(asc(projectNote.createdAt))
+  const topics = await db
+    .select({ text: projectTopic.text })
+    .from(projectTopic)
+    .where(eq(projectTopic.projectId, id))
+    .orderBy(asc(projectTopic.createdAt))
+  return { name: found.name, notes, topics: topics.map((t) => t.text) }
+}

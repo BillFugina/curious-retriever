@@ -1,5 +1,8 @@
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch'
 import { auth } from './auth.js'
+import { db } from './db/client.js'
+import { emailSender } from './email/email.js'
+import { env } from './env.js'
 import { appRouter } from './router.js'
 import type { Context, SessionUser } from './trpc.js'
 
@@ -16,8 +19,11 @@ export async function handleAuth(request: Request): Promise<Response> {
 
 async function createContext(request: Request): Promise<Context> {
   const found = await auth().api.getSession({ headers: request.headers })
-  if (!found) return { user: null }
+  const config = env()
+  const deps = { db: db(), env: config, email: emailSender(config) }
+  if (!found) return { user: null, deps }
   return {
+    deps,
     user: {
       id: found.user.id,
       email: found.user.email,

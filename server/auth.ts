@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm'
 import { db as defaultDb, schema, type Db } from './db/client.js'
 import { emailSender, type EmailSender } from './email/email.js'
 import { appOrigin, env as defaultEnv, trustedOrigins, type Env } from './env.js'
+import { invitationSignIn } from './invitations.js'
 
 export const APP_NAME = 'Curious Retriever'
 export const LINK_MINUTES = 15
@@ -16,7 +17,7 @@ export interface AuthDeps {
 }
 
 /**
- * Two ways in. Clients get an emailed link. The owner uses a password and an
+ * Two kinds of sign-in. Clients get an emailed link (or their invitation). The owner uses a password and an
  * authenticator code, and is never given a link: Better Auth does not ask for
  * the second factor on emailed-link sign-in, so a link would skip it.
  */
@@ -36,6 +37,8 @@ export function createAuth({ db, env, email }: AuthDeps) {
     baseURL: origin,
     basePath: '/api/auth',
     trustedOrigins: trustedOrigins(env),
+    // Better Auth turns this check off under a test runner. Keep it on, so tests run what production runs.
+    advanced: { disableOriginCheck: false },
     database: drizzleAdapter(db, {
       provider: 'pg',
       schema: {
@@ -75,10 +78,12 @@ export function createAuth({ db, env, email }: AuthDeps) {
         '/sign-in/magic-link': { window: 60, max: 3 },
         '/request-password-reset': { window: 60, max: 3 },
         '/two-factor/*': { window: 60, max: 5 },
+        '/invitation/accept': { window: 60, max: 5 },
       },
     },
     plugins: [
       twoFactor({ issuer: APP_NAME }),
+      invitationSignIn(db),
       magicLink({
         expiresIn: LINK_MINUTES * 60,
         disableSignUp: true,
@@ -100,7 +105,7 @@ export function createAuth({ db, env, email }: AuthDeps) {
         create: {
           // Second lock: a link sent before an account became the owner's still can't sign it in.
           before: async (session, context) => {
-            if (context?.path !== '/magic-link/verify') return
+            if (context?.path !== '/magic-link/verify' && context?.path !== '/invitation/accept') return
             const [row] = await db.select().from(schema.user).where(eq(schema.user.id, session.userId))
             if (row && isOwner(row)) return false
           },
