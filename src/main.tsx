@@ -3,7 +3,12 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Route, Routes } from 'react-router'
 import { queryClient } from '@/lib/trpc'
+import { Interview } from '@/pages/client/interview'
 import { Home } from '@/pages/home'
+import { Invite } from '@/pages/invite'
+import { NewProject } from '@/pages/owner/new-project'
+import { OwnerOnly } from '@/pages/owner/only'
+import { Project } from '@/pages/owner/project'
 import { OwnerSetPassword } from '@/pages/owner-set-password'
 import { OwnerSignIn } from '@/pages/owner-sign-in'
 import { OwnerTwoFactor } from '@/pages/owner-two-factor'
@@ -19,6 +24,12 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/owner" element={<OwnerSignIn />} />
           <Route path="/owner/set-password" element={<OwnerSetPassword />} />
           <Route path="/owner/two-factor" element={<OwnerTwoFactor />} />
+          <Route element={<OwnerOnly />}>
+            <Route path="/projects/new" element={<NewProject />} />
+            <Route path="/projects/:id" element={<Project />} />
+          </Route>
+          <Route path="/invite" element={<Invite />} />
+          <Route path="/interview/:id" element={<Interview />} />
           <Route path="*" element={<Home />} />
         </Routes>
       </BrowserRouter>

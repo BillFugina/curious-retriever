@@ -10,7 +10,7 @@ import { schema, type Db } from '../server/db/client.js'
 import type { Email } from '../server/email/email.js'
 import { parseEnv } from '../server/env.js'
 import { appRouter } from '../server/router.js'
-import { createCallerFactory, type SessionUser } from '../server/trpc.js'
+import { createCallerFactory, type Context, type SessionUser } from '../server/trpc.js'
 
 const url = process.env.DATABASE_URL
 const ORIGIN = 'http://localhost:5173'
@@ -129,8 +129,10 @@ describe.skipIf(!url)('sign-in', () => {
 })
 
 describe('owner-only procedures', () => {
+  // The refusals happen before anything reads the database, so none is needed here.
   const caller = (user: Partial<SessionUser> | null) =>
     createCallerFactory(appRouter)({
+      deps: undefined as unknown as Context['deps'],
       user: user && {
         id: '1',
         email: OWNER,
@@ -141,11 +143,10 @@ describe('owner-only procedures', () => {
       },
     })
 
-  it('open for the owner with two-factor, and nobody else', async () => {
-    await expect(caller({}).ownerHome()).resolves.toEqual({ projects: 0 })
-    await expect(caller(null).ownerHome()).rejects.toThrow('UNAUTHORIZED')
-    await expect(caller({ role: 'client' }).ownerHome()).rejects.toThrow('FORBIDDEN')
-    await expect(caller({ twoFactorEnabled: false }).ownerHome()).rejects.toThrow('two-factor')
-    await expect(caller({ signedInAt: new Date(0) }).ownerHome()).rejects.toThrow('Sign in again')
+  it('refuse everyone but a freshly signed-in owner with two-factor', async () => {
+    await expect(caller(null).owner.projects()).rejects.toThrow('UNAUTHORIZED')
+    await expect(caller({ role: 'client' }).owner.projects()).rejects.toThrow('FORBIDDEN')
+    await expect(caller({ twoFactorEnabled: false }).owner.projects()).rejects.toThrow('two-factor')
+    await expect(caller({ signedInAt: new Date(0) }).owner.projects()).rejects.toThrow('Sign in again')
   })
 })

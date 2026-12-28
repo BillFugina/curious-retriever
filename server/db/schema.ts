@@ -1,6 +1,6 @@
-import { bigint, boolean, index, integer, pgEnum, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { bigint, boolean, index, integer, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 
-/** Sign-in tables, as Better Auth expects them. Projects and interviews arrive in later steps. */
+/** Sign-in tables, as Better Auth expects them. */
 
 export const userRole = pgEnum('user_role', ['owner', 'client', 'visitor'])
 
@@ -96,3 +96,70 @@ export const rateLimit = pgTable('rate_limit', {
   count: integer('count').notNull(),
   lastRequest: bigint('last_request', { mode: 'number' }).notNull(),
 })
+
+/** Projects and invitations. Interviews arrive in later steps. */
+
+export const project = pgTable(
+  'project',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: text('owner_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    clientName: text('client_name').notNull(),
+    clientEmail: text('client_email').notNull(),
+    /** Set only when an invitation goes out. It alone decides which client can open the project. */
+    clientId: text('client_id').references(() => user.id, { onDelete: 'set null' }),
+    invitedAt: timestamp('invited_at', { withTimezone: true }),
+    openedAt: timestamp('opened_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('project_owner_idx').on(t.ownerId), index('project_client_idx').on(t.clientId)],
+)
+
+const projectId = () =>
+  uuid('project_id')
+    .notNull()
+    .references(() => project.id, { onDelete: 'cascade' })
+
+/** What the owner already knows. A private note is never given to an agent, and no note is shown to a client. */
+export const projectNote = pgTable(
+  'project_note',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: projectId(),
+    title: text('title').notNull().default(''),
+    body: text('body').notNull(),
+    private: boolean('private').notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [index('project_note_project_idx').on(t.projectId)],
+)
+
+/** Topics the interview must cover. */
+export const projectTopic = pgTable(
+  'project_topic',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: projectId(),
+    text: text('text').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('project_topic_project_idx').on(t.projectId)],
+)
+
+/** A single-use link that signs the client in. Only a hash of the token is kept. */
+export const invitation = pgTable(
+  'invitation',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    projectId: projectId(),
+    userId: userId(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('invitation_project_idx').on(t.projectId)],
+)
