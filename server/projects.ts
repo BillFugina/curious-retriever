@@ -5,7 +5,7 @@ import { schema, type Db } from './db/client.js'
 import type { EmailSender } from './email/email.js'
 import { appOrigin, type Env } from './env.js'
 import { LIMITS, type clientInput, type noteInput, type projectInput, type topicInput } from './inputs.js'
-import { INVITATION_DAYS, issueInvitation, retireOthers, withdraw } from './invitations.js'
+import { INVITATION_DAYS, issueInvitation, retireOlder, withdraw } from './invitations.js'
 
 const { project, projectNote, projectTopic, invitation, user } = schema
 
@@ -172,7 +172,7 @@ export async function sendInvitation({ db, env, email }: Deps, ownerId: string, 
       message: 'The email didn’t send, so nothing changed for your client. Try again.',
     })
   }
-  await retireOthers(db, id, token)
+  await retireOlder(db, id, token)
   await db
     .update(project)
     .set({ clientId: client.id, invitedAt: new Date() })

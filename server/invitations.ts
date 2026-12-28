@@ -1,7 +1,7 @@
 import type { BetterAuthPlugin } from 'better-auth'
 import { APIError, createAuthEndpoint, formCsrfMiddleware } from 'better-auth/api'
 import { setSessionCookie } from 'better-auth/cookies'
-import { and, eq, gt, isNull, ne } from 'drizzle-orm'
+import { and, eq, gt, isNull, sql } from 'drizzle-orm'
 import { createHash, randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { schema, type Db } from './db/client.js'
@@ -10,7 +10,7 @@ export const INVITATION_DAYS = 7
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
 
-/** Makes a new link. Earlier ones keep working until `retireOthers`, so a failed email changes nothing. */
+/** Makes a new link. Earlier ones keep working until `retireOlder`, so a failed email changes nothing. */
 export async function issueInvitation(db: Db, projectId: string, userId: string): Promise<string> {
   const token = randomBytes(32).toString('base64url')
   await db.insert(schema.invitation).values({
@@ -22,10 +22,15 @@ export async function issueInvitation(db: Db, projectId: string, userId: string)
   return token
 }
 
-export async function retireOthers(db: Db, projectId: string, keep: string) {
-  await db
-    .delete(schema.invitation)
-    .where(and(eq(schema.invitation.projectId, projectId), ne(schema.invitation.tokenHash, hashToken(keep))))
+/**
+ * Removes the links made before this one, never a newer one: two sends that
+ * overlap must not delete each other's link. The times are compared inside the
+ * database, which keeps more digits than a JavaScript date.
+ */
+export async function retireOlder(db: Db, projectId: string, token: string) {
+  const { invitation } = schema
+  const madeAt = sql`(select ${invitation.createdAt} from ${invitation} where ${invitation.tokenHash} = ${hashToken(token)})`
+  await db.delete(invitation).where(and(eq(invitation.projectId, projectId), sql`${invitation.createdAt} < ${madeAt}`))
 }
 
 export async function withdraw(db: Db, token: string) {

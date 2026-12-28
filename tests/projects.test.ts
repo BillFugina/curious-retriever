@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import pg from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ensureAccounts } from '../server/accounts.js'
 import { createAuth } from '../server/auth.js'
 import { schema, type Db } from '../server/db/client.js'
@@ -24,11 +24,15 @@ describe.skipIf(!url)('projects and invitations', () => {
   const db = drizzle({ client: pool, schema }) as unknown as Db
   const sent: Email[] = []
   let failEmail = false
+  let holdNext: Promise<void> | null = null
   const env = parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER })
   const email = {
     send: async (e: Email) => {
       if (failEmail) throw new Error('refused')
       sent.push(e)
+      const wait = holdNext
+      holdNext = null
+      await wait
     },
   }
   const auth = createAuth({ db, env, email })
@@ -79,6 +83,7 @@ describe.skipIf(!url)('projects and invitations', () => {
     await ensureAccounts(db, { OWNER_EMAIL: OWNER })
     sent.length = 0
     failEmail = false
+    holdNext = null
   })
   afterAll(() => pool.end())
 
@@ -158,6 +163,28 @@ describe.skipIf(!url)('projects and invitations', () => {
     expect(await db.select().from(schema.invitation)).toHaveLength(1)
     expect((await accept(first)).status).toBe(200)
   })
+
+  it.each(['first', 'second'])(
+    'keeps the newer link when the %s of two overlapping sends finishes last',
+    async (last) => {
+      const id = await newProject('Bakery orders', 'Bob', BOB)
+      const owner = await callerFor(OWNER)
+      // Starts a send and waits until its email is in flight.
+      const start = async () => {
+        let finish!: () => void
+        holdNext = new Promise<void>((resolve) => (finish = resolve))
+        const before = sent.length
+        const done = owner.owner.invite({ id, fromName: 'Bill' })
+        await vi.waitFor(() => expect(sent.length).toBe(before + 1))
+        return { token: sent.at(-1)!.text.match(/\/invite#(\S+)/)![1]!, finish: () => (finish(), done) }
+      }
+      const first = await start()
+      const second = await start()
+      for (const send of last === 'first' ? [second, first] : [first, second]) await send.finish()
+      expect((await accept(first.token)).status).toBe(400)
+      expect((await accept(second.token)).status).toBe(200)
+    },
+  )
 
   it('notes when the client first opens the project', async () => {
     const id = await newProject('Bakery orders', 'Bob', BOB)
