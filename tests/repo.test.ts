@@ -62,10 +62,27 @@ describe('reading a repository', () => {
       Array.from({ length: 20 }, (_, i) => [`src/part${String(i).padStart(2, '0')}.ts`, 'x'.repeat(29_000)]),
     )
     const text = await readRepo('rosa/bakery', (async () => download(big)) as unknown as typeof fetch)
-    expect(text).toContain('files didn’t fit')
+    expect(text).toContain('source files didn’t fit')
     expect(text).toContain('src/part19.ts')
     expect(text).not.toContain('=== src/part19.ts ===')
     expect(text.length).toBeLessThan(REPO_CHARS + 2_000)
+  })
+
+  it('counts headings and the list of unshown files in its length', async () => {
+    const many = Object.fromEntries(
+      Array.from({ length: 10_000 }, (_, i) => [`src/a-rather-long-folder-name/another-one/file${i}.ts`, 'x']),
+    )
+    const text = await readRepo('rosa/bakery', (async () => download(many)) as unknown as typeof fetch)
+    expect(text.length).toBeLessThanOrEqual(REPO_CHARS + 500)
+    expect(text).toContain('source files didn’t fit')
+    expect(text).toMatch(/… and \d+ more/)
+  })
+
+  it('names a file too big to read, so nothing looks missing', async () => {
+    const files = { 'README.md': 'Bakery.', 'src/huge.ts': 'y'.repeat(600 * 1024) }
+    const text = await readRepo('rosa/bakery', (async () => download(files)) as unknown as typeof fetch)
+    expect(text).toContain('1 source files didn’t fit and are not shown:\nsrc/huge.ts')
+    expect(text).not.toContain('yyyy')
   })
 
   it('says what is wrong in words', async () => {

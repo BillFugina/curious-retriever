@@ -18,8 +18,10 @@ const MAX_UNPACKED = 150 * 1024 * 1024
 /** About 140,000 tokens of code, so one reading costs around a dollar. */
 export const REPO_CHARS = 500_000
 const FILE_CHARS = 30_000
+/** A bigger file is usually generated. It is named as not shown rather than read. */
 const MAX_FILE_BYTES = 500 * 1024
-const MAX_LISTED = 2000
+/** How much of the whole goes to naming the files that aren't shown. */
+const LIST_CHARS = 20_000
 
 const SKIP_DIRS =
   /(^|\/)(node_modules|vendor|dist|build|out|coverage|target|venv|__pycache__|Pods|bin|obj|meta|\.[^/]+|fixtures|seeds?|testdata|test-data|__snapshots__)\//i
@@ -93,11 +95,24 @@ export function* filesIn(tar: Buffer): Generator<{ path: string; data: Buffer }>
   }
 }
 
-/** The text the reader is given. */
+/** Names of files that aren't shown, as many as fit. */
+function unseen(paths: string[]) {
+  if (!paths.length) return 'Every source file is shown.'
+  let list = ''
+  let listed = 0
+  while (listed < paths.length && list.length + paths[listed]!.length < LIST_CHARS) list += `\n${paths[listed++]}`
+  const more = listed < paths.length ? `\n… and ${paths.length - listed} more` : ''
+  return `${paths.length} source files didn’t fit and are not shown:${list}${more}`
+}
+
+/** The text the reader is given, never much over `REPO_CHARS`. */
 export function digest(tar: Buffer): string {
   const found: { path: string; data: Buffer }[] = []
+  const left: string[] = []
   for (const file of filesIn(tar)) {
-    if (file.data.length <= MAX_FILE_BYTES && readable(file.path) && !file.data.includes(0)) found.push(file)
+    if (!readable(file.path) || !file.data.length) continue
+    if (file.data.length > MAX_FILE_BYTES) left.push(file.path)
+    else if (!file.data.includes(0)) found.push(file)
   }
   if (!found.length) throw new RepoProblem('There’s no code we can read in that repository.')
   const order = found.sort(
@@ -107,23 +122,21 @@ export function digest(tar: Buffer): string {
       a.path.localeCompare(b.path),
   )
 
-  let room = REPO_CHARS
+  let room = REPO_CHARS - LIST_CHARS
   const shown: string[] = []
-  const left: string[] = []
   for (const { path, data } of order) {
     const text = blankSecrets(data.toString('utf8'))
-    const part = text.length > FILE_CHARS ? `${text.slice(0, FILE_CHARS)}\n… (cut here)` : text
+    const body = text.length > FILE_CHARS ? `${text.slice(0, FILE_CHARS)}\n… (cut here)` : text
+    // The heading and the gap count too: many small files are mostly those.
+    const part = `=== ${path} ===\n${body}\n\n`
     if (part.length > room) {
       left.push(path)
       continue
     }
     room -= part.length
-    shown.push(`=== ${path} ===\n${part}`)
+    shown.push(part)
   }
-  const unseen = left.length
-    ? `${left.length} files didn’t fit and are not shown:\n${left.slice(0, MAX_LISTED).join('\n')}`
-    : 'Every source file is shown.'
-  return `${unseen}\n\n${shown.join('\n\n')}`
+  return `${unseen(left)}\n\n${shown.join('')}`
 }
 
 async function download(url: string, fetcher: typeof fetch): Promise<Buffer> {
