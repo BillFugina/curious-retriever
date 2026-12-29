@@ -46,12 +46,11 @@ The client's correction is what they know about their own work, so it wins over 
 
 const text = (description: string) => ({ type: 'string' as const, description })
 
-const line = (more: Record<string, unknown> = {}) => ({
-  type: 'object',
-  properties: { label: text('A few words that name the line, or "".'), text: text('The line.'), ...more },
-  required: ['label', 'text', ...Object.keys(more)],
-  additionalProperties: false,
-})
+const line = (more: Record<string, unknown> = {}) => {
+  // `more` can replace the label's schema, so the names come from the merged fields: each must appear once.
+  const properties = { label: text('A few words that name the line, or "".'), text: text('The line.'), ...more }
+  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
+}
 
 const lines = (key: PartKey) => ({
   type: 'array',
