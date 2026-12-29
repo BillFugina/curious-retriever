@@ -1,12 +1,22 @@
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch'
+import { anthropicModel, DEFAULT_EFFORT, DEFAULT_MODEL } from './agent/model.js'
 import { auth } from './auth.js'
 import { db } from './db/client.js'
 import { emailSender } from './email/email.js'
-import { env } from './env.js'
+import { env, type Env } from './env.js'
 import { appRouter } from './router.js'
 import type { Context, SessionUser } from './trpc.js'
 
 /** Web-standard handlers, shared by the Vercel functions in api/ and the local dev server. */
+
+function interviewModel(config: Env) {
+  if (!config.ANTHROPIC_API_KEY) return undefined
+  return anthropicModel({
+    apiKey: config.ANTHROPIC_API_KEY,
+    model: config.INTERVIEW_MODEL ?? DEFAULT_MODEL,
+    effort: config.INTERVIEW_EFFORT ?? DEFAULT_EFFORT,
+  })
+}
 
 export async function handleAuth(request: Request): Promise<Response> {
   try {
@@ -20,7 +30,7 @@ export async function handleAuth(request: Request): Promise<Response> {
 async function createContext(request: Request): Promise<Context> {
   const found = await auth().api.getSession({ headers: request.headers })
   const config = env()
-  const deps = { db: db(), env: config, email: emailSender(config) }
+  const deps = { db: db(), env: config, email: emailSender(config), model: interviewModel(config) }
   if (!found) return { user: null, deps }
   return {
     deps,

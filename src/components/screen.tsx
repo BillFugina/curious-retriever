@@ -6,12 +6,15 @@ export function Screen({
   title,
   hint,
   action,
+  above,
   children,
 }: {
   title: string
   hint?: ReactNode
   /** A quiet link in the header, like "Sign out". */
   action?: ReactNode
+  /** Sits over the title, like the interview's progress. */
+  above?: ReactNode
   children?: ReactNode
 }) {
   return (
@@ -20,7 +23,8 @@ export function Screen({
         <span>Curious Retriever</span>
         {action}
       </header>
-      <div className="mt-8 flex flex-col gap-3">
+      {above}
+      <div className={above ? 'flex flex-col gap-3' : 'mt-8 flex flex-col gap-3'}>
         <h1 className="text-[28px] leading-[34px] font-bold break-words md:text-4xl md:leading-[44px]">{title}</h1>
         {hint && <p className="leading-6 break-words text-muted-foreground">{hint}</p>}
       </div>

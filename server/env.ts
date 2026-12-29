@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { EFFORTS } from './agent/model.js'
 
 /** An empty string in .env or the Vercel dashboard means "not set". */
 const optional = <T extends z.ZodType>(inner: T) => z.preprocess((v) => (v === '' ? undefined : v), inner.optional())
@@ -14,6 +15,12 @@ const schema = z.object({
   VERCEL_PROJECT_PRODUCTION_URL: optional(z.string()),
   RESEND_API_KEY: optional(z.string()),
   EMAIL_FROM: optional(z.string()),
+  /** Without it there are no interviews; everything else works. */
+  ANTHROPIC_API_KEY: optional(z.string()),
+  INTERVIEW_MODEL: optional(z.string()),
+  INTERVIEW_EFFORT: optional(z.enum(EFFORTS)),
+  /** The most one project's interview may cost, in dollars. */
+  INTERVIEW_BUDGET_USD: optional(z.coerce.number().positive()),
 })
 
 export type Env = z.infer<typeof schema>

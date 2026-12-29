@@ -1,32 +1,350 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { inferRouterOutputs } from '@trpc/server'
+import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { Navigate, useParams } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
-import { Screen } from '@/components/screen'
+import { ErrorNote, Screen } from '@/components/screen'
 import { SignOut } from '@/components/sign-out'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 import { trpc } from '@/lib/trpc'
+import { fileInput, LIMITS } from '../../../server/inputs'
+import type { AppRouter } from '../../../server/router'
 
-/** The client's own space. The questions arrive in the next step. */
+type View = inferRouterOutputs<AppRouter>['client']['interview']
+type Question = Extract<View, { stage: 'question' }>
+
+const BY_EXTENSION: Record<string, string> = { md: 'text/markdown', csv: 'text/csv', txt: 'text/plain' }
+
+/** Every step returns where the interview now stands, so the page just shows it. */
+function useStep(id: string) {
+  const queries = useQueryClient()
+  const onSuccess = (view: View) => queries.setQueryData(trpc.client.interview.queryKey({ id }), view)
+  // After a failure the server may have moved on anyway, so ask again.
+  const onError = () => queries.invalidateQueries(trpc.client.interview.queryFilter({ id }))
+  return { onSuccess, onError }
+}
+
+/** The client's own space. */
 export function Interview() {
   const { id = '' } = useParams()
   const me = useQuery(trpc.me.queryOptions())
-  const found = useQuery({ ...trpc.client.project.queryOptions({ id }), enabled: Boolean(me.data) })
+  const found = useQuery({ ...trpc.client.interview.queryOptions({ id }), enabled: Boolean(me.data) })
 
   if (me.data === null) return <Navigate to="/" replace />
   if (me.isError) return <LoadProblem error={me.error} retry={() => me.refetch()} />
-  if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
-  if (!found.data) return <Screen title="One moment…" />
+  if (!found.data) {
+    if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
+    return <Screen title="One moment…" />
+  }
+  return <Stage id={id} view={found.data} />
+}
 
-  const { clientName, name, ownerName } = found.data
+function Stage({ id, view }: { id: string; view: View }) {
+  const step = useStep(id)
+  const start = useMutation(trpc.client.start.mutationOptions(step))
+  const { clientName, projectName, ownerName } = view
+  const about = projectName || 'your software project'
+  const hi = clientName ? `Hi ${clientName}` : 'Hi there'
+
+  if (start.isPending) return <Waiting />
+
+  if (view.stage === 'question') return <Asking key={view.number} id={id} view={view} />
+
+  if (view.stage === 'finished') {
+    return (
+      <Screen title="That’s everything" hint={view.closing} action={<SignOut />}>
+        <p className="leading-6">
+          {ownerName} has what you told us about {about}. There’s nothing else to do here.
+        </p>
+      </Screen>
+    )
+  }
+  if (view.stage === 'unavailable') {
+    return (
+      <Screen title={hi} hint={`This is your space for ${about}. The questions aren’t ready yet.`} action={<SignOut />}>
+        <p className="leading-6">
+          There’s nothing for you to do yet. Come back later, or ask {ownerName} when they’ll open.
+        </p>
+      </Screen>
+    )
+  }
+  if (view.stage === 'budget') {
+    return (
+      <Screen title="Let’s pause here" hint="Your answers are saved." action={<SignOut />}>
+        <p className="leading-6">Please tell {ownerName} that the interview has paused. They can take it from here.</p>
+      </Screen>
+    )
+  }
+
+  const first = view.stage === 'intro'
   return (
     <Screen
-      title={clientName ? `Hi ${clientName}` : 'Hi there'}
-      hint={`This is your space for ${name || 'your software project'}. The questions aren’t ready yet.`}
+      title={first ? hi : 'Your answers are saved'}
+      hint={
+        first
+          ? `An AI agent will ask you about ${about}, one question at a time.`
+          : 'Come back whenever you like. We’ll start with a short recap.'
+      }
       action={<SignOut />}
     >
-      <p className="leading-6">
-        There’s nothing for you to do yet. Come back later, or ask {ownerName} when they’ll open. {ownerName} will be
-        able to read what you write here.
-      </p>
+      {first && (
+        <ul className="flex list-disc flex-col gap-2 pl-5 leading-6">
+          <li>Go at your own pace. You can stop and come back.</li>
+          <li>{ownerName} can read what you write.</li>
+          <li>What you type and attach goes to Anthropic’s AI, and Anthropic keeps it for 30 days.</li>
+          <li>Please don’t type passwords, ID numbers, bank or card details, or anyone’s private records.</li>
+        </ul>
+      )}
+      <ErrorNote message={start.error?.message} />
+      <Button onClick={() => start.mutate({ id })}>{start.isError ? 'Try again' : first ? 'Start' : 'Continue'}</Button>
     </Screen>
+  )
+}
+
+function Waiting({ saved }: { saved?: string }) {
+  return (
+    <Screen title="One moment…">
+      {saved && (
+        <div className="rounded-control bg-track/40 px-4.5 py-3.5">
+          <p className="text-sm text-muted-foreground">Your answer, saved</p>
+          <p className="max-h-40 overflow-y-auto font-semibold break-words whitespace-pre-wrap">{saved}</p>
+        </div>
+      )}
+      <div role="status" className="flex flex-col gap-3">
+        <p className="text-muted-foreground">Writing your next question…</p>
+        {['w-full', 'w-11/12', 'w-3/5'].map((width) => (
+          <div key={width} className={`h-4.5 animate-pulse rounded-sm bg-track motion-reduce:animate-none ${width}`} />
+        ))}
+      </div>
+    </Screen>
+  )
+}
+
+function Progress({ done, total, current }: Question['progress']) {
+  const now = Math.min(done + 1, total)
+  return (
+    <div className="flex flex-col gap-2">
+      <div
+        role="progressbar"
+        aria-label="Topics covered"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={done}
+        className="h-1.5 overflow-hidden rounded-full bg-track"
+      >
+        <div className="h-full bg-ring" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+      </div>
+      <p className="text-sm break-words text-muted-foreground">
+        Topic {now} of {total}
+        {current && `: ${current}`}
+      </p>
+    </div>
+  )
+}
+
+/** One question, with a few likely answers and room to say it another way. */
+function Asking({ id, view }: { id: string; view: Question }) {
+  const step = useStep(id)
+  const answer = useMutation(trpc.client.answer.mutationOptions(step))
+  const pause = useMutation(trpc.client.pause.mutationOptions(step))
+  const [choice, setChoice] = useState('')
+  const [text, setText] = useState(view.draft)
+  const [missing, setMissing] = useState(false)
+
+  const send = (skipped: boolean) => {
+    if (!skipped && !choice && !text.trim()) return setMissing(true)
+    setMissing(false)
+    answer.mutate({
+      id,
+      answer: { question: view.number, text: skipped ? '' : text, choice: skipped ? '' : choice, skipped },
+    })
+  }
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    send(false)
+  }
+
+  if (answer.isPending) {
+    const sent = answer.variables.answer
+    return (
+      <Waiting
+        saved={sent.skipped ? 'Not sure, come back to this' : [sent.choice, sent.text].filter(Boolean).join('\n')}
+      />
+    )
+  }
+
+  return (
+    <Screen
+      title={view.question}
+      hint={view.why}
+      action={
+        <Button
+          variant="link"
+          disabled={pause.isPending}
+          onClick={() =>
+            pause.mutate({
+              id,
+              question: view.number,
+              draft: [choice, text].filter(Boolean).join('\n\n').slice(0, LIMITS.answer),
+            })
+          }
+        >
+          Save and exit
+        </Button>
+      }
+      above={
+        <>
+          <Progress {...view.progress} />
+          {view.recap.length > 0 && (
+            <section className="rounded-control bg-track/40 px-4.5 py-3.5">
+              <h2 className="text-sm font-bold text-muted-foreground">Where we are</h2>
+              <ul className="mt-1 flex flex-col gap-1 leading-6 break-words">
+                {view.recap.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </>
+      }
+    >
+      <ErrorNote message={answer.error && `That didn’t send. Your answer is still here. ${answer.error.message}`} />
+      <ErrorNote message={pause.error?.message} />
+      <form noValidate className="flex flex-col gap-4.5" onSubmit={submit}>
+        {view.choices.length > 0 && (
+          <div role="group" aria-label="Likely answers" className="flex flex-col gap-2.5">
+            {view.choices.map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={choice === option}
+                onClick={() => setChoice(choice === option ? '' : option)}
+                className="min-h-14 cursor-pointer rounded-control border-2 border-input px-4.5 py-3 text-left text-[17px] font-semibold break-words outline-none focus-visible:ring-3 focus-visible:ring-ring aria-pressed:border-ring aria-pressed:bg-track/60"
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        )}
+        <label className="flex flex-col gap-2">
+          <span className="text-base font-bold">{view.choices.length ? 'Or say it your own way' : 'Your answer'}</span>
+          <Textarea
+            value={text}
+            maxLength={LIMITS.answer}
+            aria-invalid={missing || undefined}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+        {missing && (
+          <p role="alert" className="text-sm leading-5 text-destructive">
+            Pick an answer or type one.
+          </p>
+        )}
+        <Files id={id} view={view} />
+        <Button type="submit">{answer.isError ? 'Try again' : 'Next question'}</Button>
+        <Button type="button" variant="link" onClick={() => send(true)}>
+          Not sure, come back to this
+        </Button>
+      </form>
+      <FinishEarly id={id} ownerName={view.ownerName} />
+    </Screen>
+  )
+}
+
+function Files({ id, view }: { id: string; view: Question }) {
+  const step = useStep(id)
+  const attach = useMutation(trpc.client.attach.mutationOptions(step))
+  const remove = useMutation(trpc.client.removeFile.mutationOptions(step))
+  const [problem, setProblem] = useState<string | null>(null)
+
+  const pick = async (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = event.target.files?.[0]
+    event.target.value = ''
+    if (!picked) return
+    setProblem(null)
+    if (picked.size > LIMITS.fileBytes) return setProblem('That file is over 3 MB.')
+    const type = BY_EXTENSION[picked.name.split('.').pop()?.toLowerCase() ?? ''] ?? picked.type
+    const data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(picked)
+    }).catch(() => null)
+    if (data === null) return setProblem('We couldn’t read that file.')
+    const file = fileInput.safeParse({ name: picked.name, type, data })
+    if (!file.success) return setProblem(file.error.issues[0]!.message)
+    attach.mutate({ id, question: view.number, file: file.data })
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      {view.files.map((file) => (
+        <div key={file.id} className="flex flex-wrap items-center justify-between gap-x-4">
+          <span className="min-w-0 break-words">{file.name}</span>
+          <Button
+            type="button"
+            variant="link"
+            aria-label={`Remove ${file.name}`}
+            disabled={remove.isPending}
+            onClick={() => remove.mutate({ id, question: view.number, fileId: file.id })}
+          >
+            Remove
+          </Button>
+        </div>
+      ))}
+      <label className="flex min-h-11 cursor-pointer flex-col justify-center">
+        <span className="font-bold text-link">{attach.isPending ? 'Attaching…' : 'Attach a blank example'}</span>
+        <span className="text-sm leading-5 text-muted-foreground">
+          A PDF, picture or text file of a form or document. No real records.
+        </span>
+        <input
+          type="file"
+          className="sr-only"
+          accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.md"
+          disabled={attach.isPending}
+          onChange={(event) => void pick(event)}
+        />
+      </label>
+      <ErrorNote message={problem ?? attach.error?.message ?? remove.error?.message} />
+    </div>
+  )
+}
+
+/** Two presses, because it can't be undone. */
+function FinishEarly({ id, ownerName }: { id: string; ownerName: string }) {
+  const step = useStep(id)
+  const finish = useMutation(trpc.client.finish.mutationOptions(step))
+  const [asked, setAsked] = useState(false)
+
+  return (
+    <div className="mt-4 flex flex-col items-center gap-2 text-center">
+      {asked ? (
+        <>
+          <p className="leading-6">
+            End the interview? {ownerName} gets what you’ve said so far, and you can’t add more.
+          </p>
+          <span className="flex gap-4">
+            <Button
+              variant="link"
+              className="text-destructive"
+              autoFocus
+              disabled={finish.isPending}
+              onClick={() => finish.mutate({ id })}
+            >
+              Yes, I’m done
+            </Button>
+            <Button variant="link" onClick={() => setAsked(false)}>
+              Keep going
+            </Button>
+          </span>
+        </>
+      ) : (
+        <Button variant="link" className="font-semibold text-muted-foreground" onClick={() => setAsked(true)}>
+          I’m done with the interview
+        </Button>
+      )}
+      <ErrorNote message={finish.error?.message} />
+    </div>
   )
 }

@@ -18,9 +18,11 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts"
+    "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
+    "bench": "tsx --env-file-if-exists=.env bench/run.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@fontsource-variable/nunito": "^6.0.1",
     "@neondatabase/serverless": "^1.2.2",
     "@tanstack/react-form": "^1.33.6",

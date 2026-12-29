@@ -1,0 +1,274 @@
+import { eq, sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { migrate } from 'drizzle-orm/node-postgres/migrator'
+import pg from 'pg'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { ensureAccounts } from '../server/accounts.js'
+import { schema, type Db } from '../server/db/client.js'
+import type { Email } from '../server/email/email.js'
+import { parseEnv } from '../server/env.js'
+import { appRouter } from '../server/router.js'
+import { createCallerFactory, type SessionUser } from '../server/trpc.js'
+import { ask, call, reply, scripted } from './scripted.js'
+
+const url = process.env.DATABASE_URL
+const OWNER = 'owner@example.com'
+const BOB = 'bob@example.com'
+const ANN = 'ann@example.com'
+
+// Needs Postgres, like the sign-in tests.
+describe.skipIf(!url)('the client’s interview', () => {
+  const pool = new pg.Pool({ connectionString: url })
+  const db = drizzle({ client: pool, schema }) as unknown as Db
+  const env = parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER })
+  const email = { send: async (_: Email) => {} }
+  let script = scripted()
+
+  const callerFor = async (address: string, overrides: { env?: typeof env; model?: null } = {}) => {
+    const [row] = await db.select().from(schema.user).where(eq(schema.user.email, address))
+    const user: SessionUser = {
+      id: row!.id,
+      email: row!.email,
+      role: row!.role,
+      twoFactorEnabled: row!.role === 'owner',
+      signedInAt: new Date(),
+    }
+    const model = overrides.model === null ? undefined : script.model
+    return createCallerFactory(appRouter)({ user, deps: { db, env: overrides.env ?? env, email, model } })
+  }
+
+  const invited = async (clientEmail: string, name = 'Bakery orders') => {
+    const owner = await callerFor(OWNER)
+    const { id } = await owner.owner.createProject({ clientEmail, name, clientName: 'Bob' })
+    await owner.owner.invite({ id, fromName: 'Bill' })
+    return id
+  }
+  const started = async (id: string, question = 'How do orders arrive?') => {
+    const bob = await callerFor(BOB)
+    script.say(reply([ask(question)]))
+    const view = await bob.client.start({ id })
+    return { bob, view }
+  }
+  const says = (question: number, text: string) => ({ question, text, choice: '', skipped: false })
+  const lastSent = () => JSON.stringify(script.requests.at(-1)!.messages)
+  const sessions = () => db.select().from(schema.interviewSession).orderBy(schema.interviewSession.number)
+
+  beforeAll(async () => {
+    await migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' })
+  })
+  beforeEach(async () => {
+    await db.execute(sql`truncate "user", verification, rate_limit, project cascade`)
+    await ensureAccounts(db, { OWNER_EMAIL: OWNER })
+    script = scripted()
+  })
+  afterAll(() => pool.end())
+
+  it('calls no model until the client presses Start', async () => {
+    const id = await invited(BOB)
+    const bob = await callerFor(BOB)
+    expect(await bob.client.interview({ id })).toMatchObject({ stage: 'intro', ownerName: 'Bill' })
+    expect(script.requests).toHaveLength(0)
+  })
+
+  it('says it is not ready without a key', async () => {
+    const id = await invited(BOB)
+    const bob = await callerFor(BOB, { model: null })
+    expect(await bob.client.interview({ id })).toMatchObject({ stage: 'unavailable' })
+    await expect(bob.client.start({ id })).rejects.toThrow('isn’t ready')
+  })
+
+  it('asks one question at a time and remembers the answers', async () => {
+    const id = await invited(BOB)
+    const { bob, view } = await started(id)
+    expect(view).toMatchObject({ stage: 'question', number: 1, question: 'How do orders arrive?' })
+
+    script.say(reply([call('record_answer', { topic_ref: 't1', summary: 'By phone' }), ask('Who answers?')]))
+    const next = await bob.client.answer({ id, answer: says(1, 'By phone, mostly') })
+    expect(next).toMatchObject({ stage: 'question', number: 2, question: 'Who answers?' })
+    expect(lastSent()).toContain('By phone, mostly')
+    expect(await db.select().from(schema.interviewItem)).toMatchObject([{ ref: 'f1', text: 'By phone' }])
+    const [first] = await db.select().from(schema.exchange).orderBy(schema.exchange.number)
+    expect(first).toMatchObject({ answer: 'By phone, mostly', draft: '' })
+
+    // The history is only added to, so the model's cache and thinking stay good.
+    const earlier = script.requests[0]!.messages
+    expect(JSON.stringify(script.requests[1]!.messages.slice(0, earlier.length))).toBe(JSON.stringify(earlier))
+  })
+
+  it('ignores a second press', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    script.say(reply([ask('Who answers?')]))
+    await bob.client.answer({ id, answer: says(1, 'Phone') })
+    expect(await bob.client.answer({ id, answer: says(1, 'Phone') })).toMatchObject({ number: 2 })
+    expect(script.requests).toHaveLength(2)
+  })
+
+  it('takes one turn at a time', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await db.update(schema.interview).set({ busyUntil: new Date(Date.now() + 60_000) })
+    await expect(bob.client.answer({ id, answer: says(1, 'Phone') })).rejects.toThrow('Still working')
+  })
+
+  it('keeps the answer when the model fails, and takes it the next time', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    script.say(new Error('overloaded'))
+    await expect(bob.client.answer({ id, answer: says(1, 'Phone') })).rejects.toThrow('try again')
+    expect(await bob.client.interview({ id })).toMatchObject({ number: 1, draft: 'Phone' })
+    script.say(reply([ask('Who answers?')]))
+    expect(await bob.client.answer({ id, answer: says(1, 'Phone') })).toMatchObject({ number: 2 })
+    expect(await sessions()).toHaveLength(1)
+  })
+
+  it('comes back after a save with a new session and a recap', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    script.say(reply([ask('Who answers?')]))
+    await bob.client.answer({ id, answer: says(1, 'Phone') })
+    expect(await bob.client.pause({ id, question: 2, draft: 'half typed' })).toMatchObject({ stage: 'paused' })
+
+    script.say(reply([ask('Who answers the phone?', { recap: ['Orders come by phone'] })]))
+    const back = await bob.client.start({ id })
+    expect(back).toMatchObject({ stage: 'question', number: 3, recap: ['Orders come by phone'], draft: 'half typed' })
+    expect(await sessions()).toHaveLength(2)
+    const brief = script.requests.at(-1)!.messages
+    expect(brief).toHaveLength(1)
+    expect(lastSent()).toContain('The client has come back')
+    expect(lastSent()).toContain('How do orders arrive?')
+  })
+
+  it('starts a new session for an answer from a tab left open for hours', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await db.update(schema.interviewSession).set({ lastActivityAt: new Date(Date.now() - 5 * 60 * 60 * 1000) })
+    expect(await bob.client.interview({ id })).toMatchObject({ stage: 'paused' })
+    script.say(reply([ask('Who answers?')]))
+    expect(await bob.client.answer({ id, answer: says(1, 'By carrier pigeon') })).toMatchObject({ number: 2 })
+    expect(await sessions()).toHaveLength(2)
+    expect(lastSent()).toContain('just_answered')
+    expect(lastSent()).toContain('By carrier pigeon')
+  })
+
+  it('finishes when the interviewer is done, or the client says so', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    expect(await bob.client.finish({ id })).toMatchObject({ stage: 'finished' })
+    const topics = await db.select().from(schema.interviewTopic)
+    expect(new Set(topics.map((t) => t.status))).toEqual(new Set(['open']))
+    expect(await bob.client.start({ id })).toMatchObject({ stage: 'finished' })
+
+    const other = await invited(BOB, 'Second idea')
+    await started(other)
+    const marks = (await db.select().from(schema.interviewTopic).where(eq(schema.interviewTopic.projectId, other))).map(
+      (t) => call('mark_topic', { topic_ref: t.ref, status: 'covered' }),
+    )
+    script.say(reply([...marks, call('finish_interview', { closing: 'All done, thank you.' })]))
+    expect(await bob.client.answer({ id: other, answer: says(1, 'Phone') })).toMatchObject({
+      stage: 'finished',
+      closing: 'All done, thank you.',
+    })
+  })
+
+  it('stops calling the model once a project has cost its limit', async () => {
+    const id = await invited(BOB)
+    await started(id)
+    const tight = await callerFor(BOB, { env: { ...env, INTERVIEW_BUDGET_USD: 0.001 } })
+    expect(await tight.client.answer({ id, answer: says(1, 'Phone') })).toMatchObject({ stage: 'budget' })
+    expect(script.requests).toHaveLength(1)
+  })
+
+  it('gives the interviewer the owner’s notes but never the private ones, and the client neither', async () => {
+    const id = await invited(BOB)
+    const owner = await callerFor(OWNER)
+    await owner.owner.addNote({ id, title: 'Email', body: 'Sells sourdough', private: false })
+    await owner.owner.addNote({ id, title: 'Budget', body: 'Keep this to myself', private: true })
+    await owner.owner.addTopic({ id, text: 'Pickup times' })
+    const { view } = await started(id)
+    expect(lastSent()).toContain('sourdough')
+    expect(lastSent()).toContain('Pickup times')
+    expect(lastSent()).not.toContain('myself')
+    expect(JSON.stringify(view)).not.toContain('sourdough')
+  })
+
+  it('keeps each interview to its own client', async () => {
+    const id = await invited(BOB)
+    await invited(ANN, 'Theatre seats')
+    await started(id)
+    const ann = await callerFor(ANN)
+    await expect(ann.client.interview({ id })).rejects.toThrow('isn’t here')
+    await expect(ann.client.answer({ id, answer: says(1, 'Mine now') })).rejects.toThrow('isn’t here')
+    await expect(ann.client.pause({ id, question: 1, draft: '' })).rejects.toThrow('isn’t here')
+    await expect(ann.client.finish({ id })).rejects.toThrow('isn’t here')
+  })
+
+  it('reads an attached file, and stores it sealed', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    const data = Buffer.from('flour,water,salt').toString('base64')
+    const file = { name: 'recipe.csv', type: 'text/csv' as const, data }
+    const view = await bob.client.attach({ id, question: 1, file })
+    expect(view).toMatchObject({ stage: 'question', files: [{ name: 'recipe.csv' }] })
+    const [stored] = await db.select().from(schema.attachment)
+    expect(Buffer.from(stored!.sealed, 'base64').toString()).not.toContain('flour')
+
+    script.say(reply([ask('Anything else?')]))
+    await bob.client.answer({ id, answer: says(1, 'Here is one') })
+    expect(lastSent()).toContain('flour,water,salt')
+    const history = await db.select().from(schema.interviewMessage)
+    expect(JSON.stringify(history)).not.toContain('flour')
+    // Read back the same way on the next turn.
+    script.say(reply([ask('And?')]))
+    await bob.client.answer({ id, answer: says(2, 'No') })
+    const [second, third] = script.requests.slice(-2)
+    expect(JSON.stringify(third!.messages.slice(0, second!.messages.length))).toBe(JSON.stringify(second!.messages))
+  })
+
+  it('refuses a file that is not what it claims, and lets a file be taken back before sending', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    const data = Buffer.from('hello').toString('base64')
+    await expect(
+      bob.client.attach({ id, question: 1, file: { name: 'a.pdf', type: 'application/pdf', data } }),
+    ).rejects.toThrow('doesn’t look like')
+    const view = await bob.client.attach({ id, question: 1, file: { name: 'a.txt', type: 'text/plain', data } })
+    const fileId = view.stage === 'question' ? view.files[0]!.id : ''
+    expect(await bob.client.removeFile({ id, question: 1, fileId })).toMatchObject({ files: [] })
+  })
+
+  it('fills a blank name from the interview without replacing the owner’s', async () => {
+    const owner = await callerFor(OWNER)
+    const { id } = await owner.owner.createProject({ clientEmail: BOB, name: 'Kept' })
+    await owner.owner.invite({ id, fromName: 'Bill' })
+    const bob = await callerFor(BOB)
+    script.say(reply([call('set_names', { client_name: 'Robert', project_name: 'Other' }), ask('Why?')]))
+    expect(await bob.client.start({ id })).toMatchObject({ stage: 'question' })
+    expect((await owner.owner.project({ id })).project).toMatchObject({ clientName: 'Robert', name: 'Kept' })
+  })
+
+  it('starts over, without the note, when the owner makes a note private', async () => {
+    const id = await invited(BOB)
+    const owner = await callerFor(OWNER)
+    await owner.owner.addNote({ id, title: 'Budget', body: 'Keep this to myself', private: false })
+    const { bob } = await started(id)
+    expect(lastSent()).toContain('myself')
+    const [note] = (await owner.owner.project({ id })).notes
+    await owner.owner.setNotePrivate({ id, noteId: note!.id, private: true })
+    await owner.owner.addTopic({ id, text: 'Gift cards' })
+    script.say(reply([ask('Who answers?')]))
+    await bob.client.answer({ id, answer: says(1, 'Phone') })
+    expect(await sessions()).toHaveLength(2)
+    expect(lastSent()).not.toContain('myself')
+    expect(lastSent()).toContain('Gift cards')
+  })
+
+  it('will not hand a started interview to another address', async () => {
+    const id = await invited(BOB)
+    await started(id)
+    const owner = await callerFor(OWNER)
+    const details = { id, clientName: 'Ann', name: '', about: '' }
+    await expect(owner.owner.updateProject({ ...details, clientEmail: ANN })).rejects.toThrow('make a new project')
+    await owner.owner.updateProject({ ...details, clientEmail: BOB })
+  })
+})

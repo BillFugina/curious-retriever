@@ -1,18 +1,21 @@
 import { TRPCError } from '@trpc/server'
 import { and, asc, count, desc, eq, isNotNull, isNull } from 'drizzle-orm'
 import type { z } from 'zod'
+import type { Model } from './agent/model.js'
 import { schema, type Db } from './db/client.js'
 import type { EmailSender } from './email/email.js'
 import { appOrigin, type Env } from './env.js'
 import { LIMITS, type noteInput, type projectDetails, type projectInput, type topicInput } from './inputs.js'
 import { INVITATION_DAYS, issueInvitation, retireOlder, withdraw } from './invitations.js'
 
-const { project, projectNote, projectTopic, invitation, user } = schema
+const { project, projectNote, projectTopic, invitation, user, exchange } = schema
 
 export interface Deps {
   db: Db
   env: Env
   email: EmailSender
+  /** The interviewer's model. Absent when no key is set. */
+  model?: Model
 }
 
 const notFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'That project isn’t here.' })
@@ -89,6 +92,9 @@ export async function updateProject(
     await db.update(project).set(input).where(eq(project.id, id))
     return
   }
+  // The interview belongs to whoever gave the answers, so it can't be handed to someone else.
+  const [asked] = await db.select({ number: exchange.number }).from(exchange).where(eq(exchange.projectId, id)).limit(1)
+  if (asked) throw refuse('The interview has started with this client. For someone else, make a new project.')
   // Access goes first: if the second statement fails, no old link still points at an open project.
   await db
     .update(project)

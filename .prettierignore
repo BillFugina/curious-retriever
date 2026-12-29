@@ -1,3 +1,4 @@
 dist
 drizzle
 package-lock.json
+bench/out

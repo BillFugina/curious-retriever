@@ -1,0 +1,67 @@
+import { readFile } from 'node:fs/promises'
+import { describe, expect, it } from 'vitest'
+import { doubled, parseStandIn, report, runBench } from '../bench/standin.js'
+import { ask, call, reply, scripted } from './scripted.js'
+
+const bakery = async () => parseStandIn(await readFile('bench/clients/bakery.md', 'utf8'))
+
+describe('the test bench', () => {
+  it('reads the invented stand-in', async () => {
+    const standIn = await bakery()
+    expect(standIn).toMatchObject({ name: 'Rosa', project: 'Bakery pre-orders', topics: ['Pickup times'] })
+    expect(standIn.hidden).toHaveLength(5)
+    expect(standIn.persona).toContain('paper slip')
+  })
+
+  it('runs an interview to the end over two sessions', async () => {
+    const standIn = await bakery()
+    const script = scripted()
+    const marks = Array.from({ length: 13 }, (_, i) =>
+      call('mark_topic', { topic_ref: `t${i + 1}`, status: 'covered' }),
+    )
+    script.say(
+      reply([ask('How do orders arrive?')]),
+      reply([ask('How many on a Saturday?')]),
+      reply([ask('What goes wrong?')]),
+      // The second session opens with a recap.
+      reply([ask('What goes wrong most?', { recap: ['Orders come by phone'] })]),
+      reply([...marks, call('finish_interview', { closing: 'Thanks, Rosa.' })]),
+    )
+    const answers = ['By phone', 'About 80', 'Slips fall off']
+    const result = await runBench({
+      interviewer: script.model,
+      client: async () => ({ text: answers.shift()!, costUsd: 0 }),
+      standIn,
+      firstSession: 2,
+      maxQuestions: 10,
+      budgetUsd: 1,
+    })
+    expect(result).toMatchObject({ finished: true, sessions: 2, closing: 'Thanks, Rosa.' })
+    expect(result.transcript.map((e) => [e.session, e.answer])).toEqual([
+      [1, 'By phone'],
+      [1, 'About 80'],
+      [2, 'Slips fall off'],
+    ])
+    expect(script.requests[3]!.messages).toHaveLength(1)
+    expect(report(standIn, result, [true, false, false, false, false], '')).toContain('1 of 5')
+  })
+
+  it('stops at its budget', async () => {
+    const script = scripted()
+    script.say(reply([ask('How do orders arrive?')]))
+    const result = await runBench({
+      interviewer: script.model,
+      client: async () => ({ text: 'x', costUsd: 0 }),
+      standIn: await bakery(),
+      firstSession: 8,
+      maxQuestions: 10,
+      budgetUsd: 0.001,
+    })
+    expect(result).toMatchObject({ finished: false, stopped: 'it reached the $0.001 budget' })
+  })
+
+  it('spots a question that asks two things', () => {
+    expect(doubled('Who takes orders, and how do they write them down?')).toBe(true)
+    expect(doubled('Do you sell bread and cakes?')).toBe(false)
+  })
+})

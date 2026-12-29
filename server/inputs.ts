@@ -11,6 +11,13 @@ export const LIMITS = {
   topic: 200,
   notes: 100,
   topics: 100,
+  answer: 8_000,
+  fileBytes: 3 * 1024 * 1024,
+  files: 10,
+  /** All of a project's files together, so a session's history stays sendable. */
+  allFileBytes: 12 * 1024 * 1024,
+  /** Text is read in full, so it has a much smaller limit than a picture or a PDF. */
+  textFileBytes: 200 * 1024,
 }
 
 const words = (max: number, missing: string) =>
@@ -51,3 +58,37 @@ export const topicInput = z.object({ text: words(LIMITS.topic, 'Name the topic.'
 
 /** The name the client sees on the invitation. */
 export const ownerName = words(LIMITS.name, 'Enter your name, as the client will see it.')
+
+/** What a client can attach: things the interviewer can read as they are. */
+export const TEXT_TYPES: readonly string[] = ['text/plain', 'text/csv', 'text/markdown']
+export const FILE_TYPES = [
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'text/plain',
+  'text/csv',
+  'text/markdown',
+] as const
+export type FileType = (typeof FILE_TYPES)[number]
+
+export const fileInput = z.object({
+  name: z.string().trim().min(1).max(200),
+  type: z.enum(FILE_TYPES, 'Attach a PDF, a picture or a plain text file.'),
+  /** Base64. Four characters for every three bytes. */
+  data: z
+    .string()
+    .min(1, 'That file is empty.')
+    .max(Math.ceil(LIMITS.fileBytes / 3) * 4, 'That file is over 3 MB.'),
+})
+
+export const answerInput = z
+  .object({
+    /** Which question this answers, so a second press can't answer the next one. */
+    question: z.number().int().positive(),
+    text: z.string().trim().max(LIMITS.answer, `Keep it under ${LIMITS.answer} characters.`),
+    choice: z.string().max(200),
+    skipped: z.boolean(),
+  })
+  .refine((a) => a.skipped || a.text || a.choice, { message: 'Pick an answer or type one.', path: ['text'] })

@@ -14,5 +14,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["server", "api", "scripts", "tests", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts"]
+  "include": ["server", "api", "scripts", "bench", "tests", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts"]
 }
