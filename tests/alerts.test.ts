@@ -202,5 +202,15 @@ describe.skipIf(!url)('alerts', () => {
     expect(sent).toMatchObject([{ to: OWNER, subject: 'Bakery is ready for your sign-off' }])
     await run(10)
     expect(sent).toHaveLength(1)
+
+    // The sign-off leaves an event for the agent and no email, and a lost one is found again.
+    const ready = () => db.select().from(schema.alert).where(eq(schema.alert.kind, 'ready_to_build'))
+    await (await callerFor(OWNER)).owner.signOff({ id, version: 1 })
+    expect(await ready()).toHaveLength(1)
+    await db.delete(schema.alert).where(eq(schema.alert.kind, 'ready_to_build'))
+    await run(0)
+    await run(1)
+    expect(await ready()).toMatchObject([{ key: '1' }])
+    expect(sent).toHaveLength(1)
   })
 })

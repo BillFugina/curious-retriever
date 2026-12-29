@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, max } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, isNotNull, isNull, max } from 'drizzle-orm'
 import { answersEmail, quietEmail, reminderEmail, signOffEmail } from './alert-emails.js'
 import type { AlertKind, QuietStep } from './alert-kinds.js'
 import { schema } from './db/client.js'
@@ -16,7 +16,7 @@ import { ownerInterview } from './steer.js'
  * twice sends nothing twice.
  */
 
-const { alert, interviewSession, project, user } = schema
+const { alert, interviewSession, prd, project, user } = schema
 
 const DAY = 24 * 60 * 60 * 1000
 export const REMIND_AFTER_DAYS = 3
@@ -66,15 +66,15 @@ async function sendOwed(deps: Deps, p: Project) {
     )
     .returning({ seq: alert.seq, kind: alert.kind, key: alert.key })
   if (!claimed.length) return
-  const [owner] = await deps.db.select({ email: user.email }).from(user).where(eq(user.id, p.ownerId))
   const owe = (seqs: number[]) => deps.db.update(alert).set({ sentAt: null }).where(inArray(alert.seq, seqs))
   const tried = new Set<number>()
-  const deliver = async (rows: typeof claimed, words: { subject: string; text: string }) => {
-    for (const r of rows) tried.add(r.seq)
-    if ((await send(deps, { to: owner!.email, ...words })) === 'refused') await owe(rows.map((r) => r.seq))
-  }
 
   try {
+    const [owner] = await deps.db.select({ email: user.email }).from(user).where(eq(user.id, p.ownerId))
+    const deliver = async (rows: typeof claimed, words: { subject: string; text: string }) => {
+      for (const r of rows) tried.add(r.seq)
+      if ((await send(deps, { to: owner!.email, ...words })) === 'refused') await owe(rows.map((r) => r.seq))
+    }
     const answers = claimed.filter((r) => r.kind === 'answer_needed')
     if (answers.length) {
       // What has been settled since it was recorded needs no email.
@@ -106,6 +106,15 @@ async function recordSignOffReady(deps: Deps, p: Project) {
   const { current } = await ownerDocument(deps, p.ownerId, p.id)
   if (!current || current.signedOffAt || current.checked < current.total) return
   await record(deps, p.id, 'sign_off_ready', String(current.version))
+}
+
+/** Signing off can't be repeated, so a sign-off whose event was lost is found again here. */
+async function recordSignedOff(deps: Deps, p: Project, now: number) {
+  const signed = await deps.db
+    .select({ version: prd.version })
+    .from(prd)
+    .where(and(eq(prd.projectId, p.id), gt(prd.signedOffAt, new Date(now - TELL_OWNER_AFTER_DAYS * DAY))))
+  for (const { version } of signed) await record(deps, p.id, 'ready_to_build', String(version))
 }
 
 /** A client's action must not fail because an alert did. The daily run picks up what was missed. */
@@ -233,6 +242,7 @@ async function checkProject(deps: Deps, p: Project, now: number) {
   const row = await interviewRow(deps, p.id)
   if (row && (row.status === 'finished' || now - seen >= STOPPED_AFTER_MS)) await recordAnswersNeeded(deps, p)
   if (row) await recordSignOffReady(deps, p)
+  await recordSignedOff(deps, p, now)
   await sendOwed(deps, p)
 
   const waiting = await waitingOn(deps, p, seen)
