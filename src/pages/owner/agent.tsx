@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
 import { Remove } from '@/components/remove'
@@ -10,26 +10,80 @@ import { trpc } from '@/lib/trpc'
 
 const day = (date: Date) => date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 
-/** The command that adds this app to Claude Code, and a button to copy it. */
-function AddIt({ address }: { address: string }) {
-  const command = `claude mcp add --transport http curious-retriever ${address}`
+/** Something to paste somewhere else, and a button to copy it. */
+function CopyBox({ value, what }: { value: string; what: string }) {
   const [copied, setCopied] = useState<boolean | null>(null)
   const copy = () =>
-    navigator.clipboard.writeText(command).then(
+    navigator.clipboard.writeText(value).then(
       () => setCopied(true),
       () => setCopied(false),
     )
   return (
-    <Section title="Add it once" hint="Run this in a terminal, then type /mcp in Claude Code to sign in.">
-      <div className="flex flex-col items-start gap-1 rounded-control bg-track/40 px-4.5 pt-3 pb-1">
-        <code className="text-sm leading-5 break-all">{command}</code>
-        <Button variant="link" onClick={() => void copy()}>
-          Copy
-        </Button>
-        <p role="status" className="text-sm text-muted-foreground empty:hidden">
-          {copied === null ? '' : copied ? 'Copied.' : 'Couldn’t copy. Select the text above instead.'}
-        </p>
+    <div className="flex flex-col items-start gap-1 rounded-control bg-track/40 px-4.5 pt-3 pb-1">
+      <code className="text-sm leading-5 break-all">{value}</code>
+      <Button variant="link" aria-label={`Copy ${what}`} onClick={() => void copy()}>
+        Copy
+      </Button>
+      <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        {copied === null ? '' : copied ? 'Copied.' : 'Couldn’t copy. Select the text above instead.'}
+      </p>
+    </div>
+  )
+}
+
+/** One of the two ways to connect: where it is saved, then what to do. */
+function Way({ title, saved, children }: { title: string; saved: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-control border-2 border-input p-4">
+      <div className="flex flex-col gap-1">
+        <h3 className="text-lg font-bold">{title}</h3>
+        <p className="leading-6 text-muted-foreground">{saved}</p>
       </div>
+      <ol className="flex list-decimal flex-col gap-3 pl-5 leading-6 marker:font-bold">{children}</ol>
+    </div>
+  )
+}
+
+/** The two ways to add this app to Claude, and what differs between them. */
+export function Connect({ address }: { address: string }) {
+  return (
+    <Section
+      title="Connect Claude"
+      hint="There are two ways. Both sign in as you and do the same things. What differs is where the setup is saved."
+    >
+      <Way
+        title="As a connector"
+        saved="Saved in your Claude account. It works in Claude chats, and in Claude Code signed in with that account. Start here."
+      >
+        <li>In Claude’s settings, open Connectors and add a custom connector.</li>
+        <li>
+          <div className="flex flex-col gap-2">
+            <span>Paste this as the server URL:</span>
+            <CopyBox value={address} what="the address" />
+          </div>
+        </li>
+        <li>Leave the OAuth client on automatic registration, add it, then sign in here and approve.</li>
+      </Way>
+      <Way
+        title="With a command, for Claude Code only"
+        saved="Saved on the computer where you run it. Use this if Claude Code signs in with a different account or an API key."
+      >
+        <li>
+          <div className="flex flex-col gap-2">
+            <span>In a terminal, add the app for all your folders:</span>
+            <CopyBox
+              value={`claude mcp add --scope user --transport http curious-retriever ${address}`}
+              what="the add command"
+            />
+          </div>
+        </li>
+        <li>
+          <div className="flex flex-col gap-2">
+            <span>Then sign in and approve:</span>
+            <CopyBox value="claude mcp login curious-retriever" what="the sign-in command" />
+          </div>
+        </li>
+      </Way>
     </Section>
   )
 }
@@ -51,14 +105,14 @@ export function Agent() {
   return (
     <Screen
       title="Your agent"
-      hint="Invite, follow, answer and fetch the document from Claude Code."
+      hint="Invite, follow, answer and fetch the document from Claude."
       action={
         <Button variant="link" asChild>
           <Link to="/">All projects</Link>
         </Button>
       }
     >
-      <AddIt address={address} />
+      <Connect address={address} />
       <Section title="Connected">
         {apps.length === 0 ? (
           <p className="leading-6 text-muted-foreground">Nothing yet.</p>
