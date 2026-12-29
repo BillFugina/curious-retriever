@@ -4,13 +4,13 @@ import type { z } from 'zod'
 import { progress, startingTopics, type Item, type Topic } from './agent/state.js'
 import { unseal } from './attachments.js'
 import { schema } from './db/client.js'
-import { LIMITS, type questionInput } from './inputs.js'
-import { alone, interviewRow, loadState } from './interview.js'
+import { LIMITS, type questionInput, type settleInput } from './inputs.js'
+import { alone, interviewRow, loadState, saveState } from './interview.js'
 import { agentContext, ownProject, type Deps } from './projects.js'
 
 /** What the owner sees of an interview, and how they steer it. */
 
-const { attachment, exchange, interviewItem, interviewSession, ownerQuestion } = schema
+const { attachment, exchange, interviewItem, interviewSession, ownerAnswer, ownerQuestion } = schema
 
 const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
 
@@ -47,7 +47,7 @@ async function load(deps: Deps, ownerId: string, projectId: string) {
   const added: Topic[] = ownerTopics
     .filter((title) => !have.has(title))
     .map((title, i) => ({ ref: `new${i + 1}`, title, status: 'todo', required: true }))
-  return { row, ownerTopics, items: state.items, topics: [...stored, ...added] }
+  return { project, row, ownerTopics, state, items: state.items, topics: [...stored, ...added] }
 }
 
 export async function ownerInterview(deps: Deps, ownerId: string, projectId: string) {
@@ -144,6 +144,53 @@ export async function removeQuestion(deps: Deps, ownerId: string, projectId: str
   } else {
     await remove()
   }
+  return ownerInterview(deps, ownerId, projectId)
+}
+
+const settled = () => refuse('That one is already settled.')
+
+/**
+ * The owner's own answer to an open question or a disagreement. It closes the
+ * record and keeps the answer beside it, where the interviewer and the writer read.
+ */
+export async function answerOpen(
+  deps: Deps,
+  ownerId: string,
+  projectId: string,
+  ref: string,
+  { text }: z.infer<typeof settleInput>,
+) {
+  await ownProject(deps.db, ownerId, projectId)
+  if (!(await interviewRow(deps, projectId))) throw settled()
+  // A turn in progress would save the record as open again, so wait for the lock.
+  await alone(deps, projectId, async () => {
+    const { project, state } = await load(deps, ownerId, projectId)
+    const found = state.items.find(
+      (i) => i.ref === ref && !i.closed && (i.kind === 'conflict' || i.kind === 'question'),
+    )
+    if (!found) throw settled()
+    const [owner] = await deps.db
+      .select({ name: schema.user.name })
+      .from(schema.user)
+      .where(eq(schema.user.id, ownerId))
+    found.closed = true
+    // Past the record limit too: dropped, the answer would be lost.
+    state.items.push({
+      ref: `a${state.items.length + 1}`,
+      topicRef: found.topicRef,
+      kind: 'answer',
+      text: `${found.text} Settled by ${owner?.name || 'the owner'}: ${text}`,
+      priority: '',
+      closed: false,
+    })
+    await saveState(deps, project.id, state)
+    await deps.db.insert(ownerAnswer).values({ projectId, itemRef: ref, text })
+  }).catch((error: unknown) => {
+    if (error instanceof TRPCError && error.code === 'CONFLICT') {
+      throw new TRPCError({ code: 'CONFLICT', message: 'The interview is mid-step. Try again in a moment.' })
+    }
+    throw error
+  })
   return ownerInterview(deps, ownerId, projectId)
 }
 

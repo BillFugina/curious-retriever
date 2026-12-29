@@ -4,6 +4,8 @@ import { auth } from './auth.js'
 import { db } from './db/client.js'
 import { emailSender } from './email/email.js'
 import { env, type Env } from './env.js'
+import { mcpRequest } from './mcp.js'
+import type { Deps } from './projects.js'
 import { appRouter } from './router.js'
 import type { Context, SessionUser } from './trpc.js'
 
@@ -27,10 +29,24 @@ export async function handleAuth(request: Request): Promise<Response> {
   }
 }
 
+function appDeps(): Deps {
+  const config = env()
+  return { db: db(), env: config, email: emailSender(config), model: interviewModel(config) }
+}
+
+export async function handleMcp(request: Request): Promise<Response> {
+  try {
+    return await mcpRequest(auth(), appDeps(), request)
+  } catch (error) {
+    console.error('[mcp] request failed:', error)
+    const failed = { code: -32603, message: 'The connection is not working on the server right now.' }
+    return Response.json({ jsonrpc: '2.0', error: failed, id: null }, { status: 500 })
+  }
+}
+
 async function createContext(request: Request): Promise<Context> {
   const found = await auth().api.getSession({ headers: request.headers })
-  const config = env()
-  const deps = { db: db(), env: config, email: emailSender(config), model: interviewModel(config) }
+  const deps = appDeps()
   if (!found) return { user: null, deps }
   return {
     deps,

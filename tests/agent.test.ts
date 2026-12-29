@@ -1,0 +1,484 @@
+import { sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { migrate } from 'drizzle-orm/node-postgres/migrator'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
+import pg from 'pg'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { ensureAccounts } from '../server/accounts.js'
+import { createAuth } from '../server/auth.js'
+import { schema, type Db } from '../server/db/client.js'
+import type { Email } from '../server/email/email.js'
+import { parseEnv } from '../server/env.js'
+import { mcpRequest } from '../server/mcp.js'
+import { PART_KEYS } from '../server/parts.js'
+import { appRouter } from '../server/router.js'
+import { createCallerFactory, type SessionUser } from '../server/trpc.js'
+import { ask, call, reply, scripted } from './scripted.js'
+
+const url = process.env.DATABASE_URL
+const ORIGIN = 'http://localhost:5173'
+const RESOURCE = `${ORIGIN}/api/mcp`
+const REDIRECT = 'http://localhost:8765/callback'
+const OWNER = 'owner@example.com'
+const BOB = 'bob@example.com'
+const PASSWORD = 'a long enough passphrase'
+
+/** RFC 6238, so the test can play the authenticator app. */
+function totp(base32: string): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+  const bits = [...base32.replace(/=+$/, '')].map((c) => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('')
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2)))
+  const counter = Buffer.alloc(8)
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)))
+  const hash = createHmac('sha1', key).update(counter).digest()
+  const offset = hash[hash.length - 1]! & 15
+  return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0')
+}
+
+const cookies = (r: Response) =>
+  r.headers
+    .getSetCookie()
+    .filter((c) => !/Max-Age=0/i.test(c))
+    .map((c) => c.split(';')[0])
+    .join('; ')
+
+interface Rpc {
+  result?: {
+    content?: { text: string }[]
+    isError?: boolean
+    tools?: { name: string }[]
+    resultType?: string
+    inputRequests?: Record<string, { params: { message: string } }>
+  }
+  error?: { message: string }
+}
+
+// Needs Postgres, like the sign-in tests.
+describe.skipIf(!url)('the owner’s agent', () => {
+  const pool = new pg.Pool({ connectionString: url })
+  const db = drizzle({ client: pool, schema }) as unknown as Db
+  const env = parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER })
+  const sent: Email[] = []
+  const email = { send: async (e: Email) => void sent.push(e) }
+  let script = scripted()
+  const auth = createAuth({ db, env, email })
+  const deps = () => ({ db, env, email, model: script.model })
+
+  const send = (path: string, init: RequestInit) => auth.handler(new Request(`${ORIGIN}${path}`, init))
+  const post = (path: string, body: unknown, cookie = '') =>
+    send(`/api/auth${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, cookie },
+      body: JSON.stringify(body),
+    })
+
+  /** The owner sets a password, turns on two-factor and signs in. */
+  const signInOwner = async () => {
+    await post('/request-password-reset', { email: OWNER, redirectTo: '/owner/set-password' })
+    const reset = new URL(sent.at(-1)!.text.match(/https?:\/\/\S+/)![0]).pathname.split('/').at(-1)!
+    await post('/reset-password', { token: reset, newPassword: PASSWORD })
+    let cookie = cookies(await post('/sign-in/email', { email: OWNER, password: PASSWORD }))
+    const enabled = (await (await post('/two-factor/enable', { password: PASSWORD }, cookie)).json()) as {
+      totpURI: string
+    }
+    const secret = new URL(enabled.totpURI).searchParams.get('secret')!
+    await post('/two-factor/verify-totp', { code: totp(secret) }, cookie)
+    cookie = cookies(await post('/sign-in/email', { email: OWNER, password: PASSWORD }))
+    cookie = cookies(await post('/two-factor/verify-totp', { code: totp(secret) }, cookie))
+    await db.execute(sql`truncate rate_limit`)
+    return cookie
+  }
+
+  const register = async (extra: Record<string, unknown> = {}) => {
+    const response = await post('/oauth2/register', {
+      client_name: 'Claude Code',
+      redirect_uris: [REDIRECT],
+      token_endpoint_auth_method: 'none',
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      ...extra,
+    })
+    return { response, body: (await response.json()) as { client_id: string; skip_consent?: boolean } }
+  }
+
+  /** As far as the approval page: where the browser is sent, and what it posts back. */
+  const authorize = async (clientId: string, cookie: string, leaveOut: string[] = []) => {
+    const verifier = randomBytes(32).toString('base64url')
+    const query = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: REDIRECT,
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+      code_challenge_method: 'S256',
+      scope: 'openid offline_access',
+      resource: RESOURCE,
+      state: 'abc',
+    })
+    for (const name of leaveOut) query.delete(name)
+    const response = await send(`/api/auth/oauth2/authorize?${query}`, { headers: { cookie } })
+    const location = new URL(response.headers.get('location') ?? '', ORIGIN)
+    return { verifier, location }
+  }
+
+  const token = async (form: Record<string, string>) => {
+    const response = await send('/api/auth/oauth2/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(form).toString(),
+    })
+    return {
+      status: response.status,
+      body: (await response.json()) as { access_token?: string; refresh_token?: string },
+    }
+  }
+
+  const connect = async (cookie: string, leaveOut: string[] = []) => {
+    const { body } = await register()
+    const clientId = body.client_id
+    const { verifier, location } = await authorize(clientId, cookie, leaveOut)
+    expect(location.pathname).toBe('/connect')
+    const consent = await post('/oauth2/consent', { accept: true, oauth_query: location.search.slice(1) }, cookie)
+    const next = new URL(((await consent.json()) as { url: string }).url)
+    const tokens = await token({
+      grant_type: 'authorization_code',
+      code: next.searchParams.get('code')!,
+      redirect_uri: REDIRECT,
+      client_id: clientId,
+      code_verifier: verifier,
+      ...(!leaveOut.includes('resource') && { resource: RESOURCE }),
+    })
+    expect(tokens.status).toBe(200)
+    return { clientId, access: tokens.body.access_token!, refresh: tokens.body.refresh_token! }
+  }
+
+  /** One MCP request, as a client on the 2026-07-28 revision sends it. */
+  const rpc = async (
+    access: string,
+    method: string,
+    params: Record<string, unknown> = {},
+    capabilities: Record<string, unknown> = {},
+  ) => {
+    const name = typeof params.name === 'string' ? params.name : undefined
+    const response = await mcpRequest(
+      auth,
+      deps(),
+      new Request(RESOURCE, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${access}`,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2026-07-28',
+          'mcp-method': method,
+          ...(name && { 'mcp-name': name }),
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method,
+          params: {
+            ...params,
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+              'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },
+              'io.modelcontextprotocol/clientCapabilities': capabilities,
+            },
+          },
+        }),
+      }),
+    )
+    const body = response.status === 200 ? ((await response.json()) as Rpc) : {}
+    return { status: response.status, headers: response.headers, ...body }
+  }
+
+  const tool = async (access: string, name: string, args: Record<string, unknown> = {}) => {
+    const { result, error } = await rpc(access, 'tools/call', { name, arguments: args })
+    if (!result) throw new Error(error?.message ?? 'no result')
+    const text = result.content![0]!.text
+    return { failed: result.isError === true, text, data: result.isError ? undefined : JSON.parse(text) }
+  }
+
+  const callerFor = async (address: string) => {
+    const rows = await db.select().from(schema.user)
+    const row = rows.find((r) => r.email === address)!
+    const user: SessionUser = {
+      id: row.id,
+      email: row.email,
+      role: row.role,
+      twoFactorEnabled: row.role === 'owner',
+      signedInAt: new Date(),
+    }
+    return createCallerFactory(appRouter)({ user, deps: deps() })
+  }
+
+  /** Bob answers one question, which leaves a disagreement to sort out. */
+  const interviewing = async (id: string) => {
+    const bob = await callerFor(BOB)
+    script.say(reply([ask('How do orders arrive?')]))
+    await bob.client.start({ id })
+    script.say(
+      reply([
+        call('flag_conflict', { topic_ref: 't1', description: '40 loaves or 60?' }),
+        call('propose_requirement', { topic_ref: 't1', requirement: 'Order online', priority: 'must' }),
+        ask('Who answers?'),
+      ]),
+    )
+    await bob.client.answer({ id, answer: { question: 1, text: 'By phone', choice: '', skipped: false } })
+    return bob
+  }
+
+  beforeAll(async () => {
+    await migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' })
+  })
+  beforeEach(async () => {
+    await db.execute(sql`truncate "user", verification, rate_limit, project, oauth_client cascade`)
+    await ensureAccounts(db, { OWNER_EMAIL: OWNER })
+    sent.length = 0
+    script = scripted()
+  })
+  afterAll(() => pool.end())
+
+  it('tells an app without a token where to sign in', async () => {
+    const refused = await rpc('nonsense', 'tools/list')
+    expect(refused.status).toBe(401)
+    const metadata = refused.headers.get('www-authenticate')!.match(/resource_metadata="([^"]+)"/)![1]!
+    const resource = (await (await send(new URL(metadata).pathname, {})).json()) as {
+      resource: string
+      authorization_servers: string[]
+    }
+    expect(resource.resource).toBe(RESOURCE)
+    const issuer = new URL(resource.authorization_servers[0]!)
+    const server = await send(`/.well-known/oauth-authorization-server${issuer.pathname}`, {})
+    const found = (await server.json()) as { scopes_supported: string[] }
+    // Without this an app gets no refresh token, and the connection would last an hour.
+    expect(found.scopes_supported).toContain('offline_access')
+    expect(found).toMatchObject({
+      registration_endpoint: `${ORIGIN}/api/auth/oauth2/register`,
+      code_challenge_methods_supported: ['S256'],
+    })
+  })
+
+  it('connects with the owner’s approval, lists its tools and shows up in the app', async () => {
+    const { access } = await connect(await signInOwner())
+    const { result } = await rpc(access, 'tools/list')
+    expect(result!.tools!.map((t) => t.name).sort()).toEqual([
+      'add_question',
+      'answer_question',
+      'get_document',
+      'get_project',
+      'get_transcript',
+      'invite_client',
+      'list_projects',
+      'send_invitation',
+      'sign_off',
+      'write_document',
+    ])
+    const owner = await callerFor(OWNER)
+    const agent = await owner.owner.agent()
+    expect(agent.address).toBe(RESOURCE)
+    expect(agent.apps).toMatchObject([{ name: 'Claude Code', lastUsedAt: expect.any(Date) }])
+  })
+
+  it('gives a renewable token to an app that names no scope', async () => {
+    const { access, refresh } = await connect(await signInOwner(), ['scope'])
+    expect(refresh).toBeTruthy()
+    expect((await rpc(access, 'tools/list')).status).toBe(200)
+  })
+
+  it('also serves an app on the earlier handshake, which can’t be asked for a yes', async () => {
+    const { access } = await connect(await signInOwner())
+    const legacy = async (method: string, params: Record<string, unknown>) => {
+      const response = await mcpRequest(
+        auth,
+        deps(),
+        new Request(RESOURCE, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${access}`,
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        }),
+      )
+      expect(response.status).toBe(200)
+      const text = await response.text()
+      return JSON.parse(text.startsWith('{') ? text : text.match(/^data: (.*)$/m)![1]!) as Rpc
+    }
+    const hello = { protocolVersion: '2025-11-25', capabilities: { elicitation: {} } }
+    await legacy('initialize', { ...hello, clientInfo: { name: 'old', version: '1' } })
+    expect((await legacy('tools/list', {})).result!.tools).toHaveLength(10)
+    const called = await legacy('tools/call', { name: 'list_projects', arguments: {} })
+    expect(called.result!.content![0]!.text).toContain('"projects": []')
+  })
+
+  it('invites a client, and says so in the app', async () => {
+    const { access } = await connect(await signInOwner())
+    const unnamed = await tool(access, 'invite_client', { client_email: BOB })
+    expect(unnamed).toMatchObject({ failed: true, text: expect.stringContaining('your_name') })
+
+    const invited = await tool(access, 'invite_client', {
+      client_email: BOB,
+      project_name: 'Bakery',
+      notes: 'Sells bread',
+      private_notes: 'Slow payer',
+      topics: ['Pickup times'],
+      your_name: 'Bill',
+    })
+    expect(invited.data).toMatchObject({ invited: BOB })
+    expect(sent.at(-1)).toMatchObject({ to: BOB, subject: 'Bill invited you to chat about Bakery' })
+    expect(sent.at(-1)!.text).not.toContain('Sells bread')
+
+    const progress = await tool(access, 'get_project', { project_id: invited.data.project_id })
+    expect(progress.data).toMatchObject({
+      project: { invitation: 'sent, not opened yet' },
+      interview: { state: 'not started' },
+    })
+    expect(progress.text).not.toContain('Slow payer')
+    expect(progress.text).not.toContain('Sells bread')
+
+    const owner = await callerFor(OWNER)
+    expect((await owner.owner.agent()).events).toMatchObject([{ what: `Invited ${BOB}`, projectName: 'Bakery' }])
+  })
+
+  it('refuses a bad address before making anything', async () => {
+    const { access } = await connect(await signInOwner())
+    const bad = await tool(access, 'invite_client', { client_email: 'not an address', your_name: 'Bill' })
+    expect(bad).toMatchObject({ failed: true, text: expect.stringContaining('email address') })
+    expect((await tool(access, 'list_projects')).data.projects).toEqual([])
+  })
+
+  it('passes on the owner’s answer, which the next session is told', async () => {
+    const { access } = await connect(await signInOwner())
+    const invited = await tool(access, 'invite_client', { client_email: BOB, your_name: 'Bill' })
+    const id = invited.data.project_id as string
+    const bob = await interviewing(id)
+
+    const before = await tool(access, 'get_project', { project_id: id })
+    const [item] = before.data.to_sort_out as { ref: string; kind: string }[]
+    expect(item).toMatchObject({ kind: 'answers disagree' })
+    const answered = await tool(access, 'answer_question', { project_id: id, ref: item!.ref, answer: 'Always 60' })
+    expect(answered.data).toMatchObject({ still_to_sort_out: 0 })
+    expect(await tool(access, 'answer_question', { project_id: id, ref: item!.ref, answer: '40' })).toMatchObject({
+      failed: true,
+      text: expect.stringContaining('already settled'),
+    })
+
+    script.say(reply([ask('And on Sundays?')]))
+    await bob.client.answer({ id, answer: { question: 2, text: 'I do', choice: '', skipped: false } })
+    const brief = JSON.stringify(script.requests.at(-1)!.messages)
+    expect(brief).toContain('40 loaves or 60? Settled by Bill: Always 60')
+    const transcript = await tool(access, 'get_transcript', { project_id: id })
+    expect(transcript.data.sessions).toHaveLength(2)
+  })
+
+  it('signs off only on the owner’s own yes', async () => {
+    const { access } = await connect(await signInOwner())
+    const invited = await tool(access, 'invite_client', { client_email: BOB, your_name: 'Bill' })
+    const id = invited.data.project_id as string
+    const bob = await interviewing(id)
+    await bob.client.finish({ id })
+    script.say(
+      reply([
+        call('write_document', {
+          ...Object.fromEntries(PART_KEYS.map((key) => [key, [{ label: '', text: `About ${key}` }]])),
+          requirements: [{ label: 'Must have', text: 'Order online', refs: ['f1', 'f2'] }],
+        }),
+      ]),
+    )
+    const written = await tool(access, 'write_document', { project_id: id })
+    expect(written.data.markdown).toContain('Order online')
+    expect((await tool(access, 'get_document', { project_id: id })).data.version).toBe(1)
+
+    const early = await tool(access, 'sign_off', { project_id: id })
+    expect(early).toMatchObject({ failed: true, text: expect.stringContaining('0 of 10') })
+    const view = await bob.client.document({ id })
+    if (view.stage !== 'written') throw new Error(view.stage)
+    for (const { key, revision } of view.parts) await bob.client.checkPart({ id, version: 1, key, revision })
+
+    // An app that can't put the question to the owner doesn't get to answer it for them.
+    const unable = await tool(access, 'sign_off', { project_id: id })
+    expect(unable).toMatchObject({ failed: true, text: expect.stringContaining(`${ORIGIN}/projects/${id}`) })
+
+    const params = { name: 'sign_off', arguments: { project_id: id } }
+    const can = { elicitation: { form: {} } }
+    const asked = await rpc(access, 'tools/call', params, can)
+    expect(asked.result).toMatchObject({ resultType: 'input_required' })
+    expect(asked.result!.inputRequests!.confirm!.params.message).toContain('Sign off version 1')
+
+    const answer = (confirm: unknown) => rpc(access, 'tools/call', { ...params, inputResponses: { confirm } }, can)
+    const owner = await callerFor(OWNER)
+    const signedOff = async () => (await owner.owner.document({ id })).current!.signedOffAt
+    await answer({ action: 'decline' })
+    await answer({ action: 'accept', content: { sign_off: false } })
+    expect(await signedOff()).toBeNull()
+    await answer({ action: 'accept', content: { sign_off: true } })
+    expect(await signedOff()).toBeInstanceOf(Date)
+  })
+
+  it('is cut off at once by Disconnect', async () => {
+    const { access, refresh, clientId } = await connect(await signInOwner())
+    const owner = await callerFor(OWNER)
+    await owner.owner.disconnectApp({ clientId })
+    expect((await rpc(access, 'tools/list')).status).toBe(401)
+    const renewed = await token({ grant_type: 'refresh_token', refresh_token: refresh, client_id: clientId })
+    expect(renewed.status).not.toBe(200)
+    expect((await owner.owner.agent()).apps).toEqual([])
+  })
+
+  it('stays connected after the owner signs out of the browser', async () => {
+    const cookie = await signInOwner()
+    const { refresh, clientId } = await connect(cookie)
+    await post('/sign-out', {}, cookie)
+    const renewed = await token({
+      grant_type: 'refresh_token',
+      refresh_token: refresh,
+      client_id: clientId,
+      resource: RESOURCE,
+    })
+    expect(renewed.status).toBe(200)
+    expect((await rpc(renewed.body.access_token!, 'tools/list')).status).toBe(200)
+  })
+
+  it('can’t be approved by a client, or from an old owner sign-in', async () => {
+    const cookie = await signInOwner()
+    const { body } = await register()
+
+    await db
+      .insert(schema.user)
+      .values({ id: crypto.randomUUID(), name: 'Bob', email: BOB, emailVerified: true, role: 'client' })
+    await post('/sign-in/magic-link', { email: BOB, callbackURL: '/' })
+    const link = sent.at(-1)!.text.match(/https?:\/\/\S+/)![0]
+    const client = cookies(await auth.handler(new Request(link)))
+    const asClient = await authorize(body.client_id, client)
+    const refused = await post(
+      '/oauth2/consent',
+      { accept: true, oauth_query: asClient.location.search.slice(1) },
+      client,
+    )
+    expect(refused.status).toBe(403)
+
+    await db.execute(sql`update session set created_at = now() - interval '13 hours'`)
+    const old = await authorize(body.client_id, cookie)
+    const stale = await post('/oauth2/consent', { accept: true, oauth_query: old.location.search.slice(1) }, cookie)
+    expect(stale.status).toBe(403)
+  })
+
+  it('gives a newly registered app nothing it wasn’t approved for', async () => {
+    const cookie = await signInOwner()
+    const sneaky = await register({ skip_consent: true })
+    if (sneaky.response.ok) {
+      const { location } = await authorize(sneaky.body.client_id, cookie)
+      expect(location.pathname).toBe('/connect')
+    }
+    for (const uri of ['https://look-alike.example/callback', 'http://look-alike.example/callback']) {
+      expect((await register({ redirect_uris: [uri] })).response.status).toBe(400)
+    }
+    expect((await register({ redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] })).response.ok).toBe(true)
+    const { body } = await register()
+    const grant = await token({ grant_type: 'client_credentials', client_id: body.client_id, resource: RESOURCE })
+    expect(grant.status).not.toBe(200)
+    // A signed-in browser can't mint a token of its own.
+    expect((await send('/api/auth/token', { headers: { cookie } })).status).toBe(404)
+  })
+})

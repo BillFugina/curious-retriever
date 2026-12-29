@@ -8,7 +8,7 @@ import { appOrigin, type Env } from './env.js'
 import { LIMITS, type noteInput, type projectDetails, type projectInput, type topicInput } from './inputs.js'
 import { INVITATION_DAYS, issueInvitation, retireOlder, withdraw } from './invitations.js'
 
-const { project, projectNote, projectTopic, ownerQuestion, invitation, user, exchange } = schema
+const { project, projectNote, projectTopic, ownerQuestion, ownerAnswer, invitation, user, exchange } = schema
 
 export interface Deps {
   db: Db
@@ -260,5 +260,17 @@ export async function agentContext(db: Db, id: string) {
     .from(ownerQuestion)
     .where(eq(ownerQuestion.projectId, id))
     .orderBy(asc(ownerQuestion.createdAt), asc(ownerQuestion.id))
-  return { ...found, notes, topics: topics.map((t) => t.text), ...(questions.length > 0 && { questions }) }
+  // And what the owner settled, so the next answer opens a session that knows it.
+  const answers = await db
+    .select({ id: ownerAnswer.id })
+    .from(ownerAnswer)
+    .where(eq(ownerAnswer.projectId, id))
+    .orderBy(asc(ownerAnswer.createdAt), asc(ownerAnswer.id))
+  return {
+    ...found,
+    notes,
+    topics: topics.map((t) => t.text),
+    ...(questions.length > 0 && { questions }),
+    ...(answers.length > 0 && { answers: answers.map((a) => a.id) }),
+  }
 }

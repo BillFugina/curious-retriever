@@ -168,7 +168,7 @@ export async function takeInQuestions(deps: Deps, project: Project, questions: {
   return taken.map((t) => t.ref)
 }
 
-async function saveState(deps: Deps, projectId: string, state: State) {
+export async function saveState(deps: Deps, projectId: string, state: State) {
   if (state.topics.length) {
     await deps.db
       .insert(interviewTopic)
