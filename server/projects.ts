@@ -1,14 +1,15 @@
 import { TRPCError } from '@trpc/server'
-import { and, asc, count, desc, eq, isNotNull, isNull } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { Model } from './agent/model.js'
+import { REMINDER_KINDS } from './alert-kinds.js'
 import { schema, type Db } from './db/client.js'
 import type { EmailSender } from './email/email.js'
 import { appOrigin, type Env } from './env.js'
 import { LIMITS, type noteInput, type projectDetails, type projectInput, type topicInput } from './inputs.js'
 import { INVITATION_DAYS, issueInvitation, retireOlder, withdraw } from './invitations.js'
 
-const { project, projectNote, projectTopic, ownerQuestion, ownerAnswer, invitation, user, exchange } = schema
+const { project, projectNote, projectTopic, ownerQuestion, ownerAnswer, invitation, user, exchange, alert } = schema
 
 export interface Deps {
   db: Db
@@ -76,7 +77,18 @@ export async function getProject(db: Db, ownerId: string, id: string) {
     .where(eq(projectTopic.projectId, id))
     .orderBy(asc(projectTopic.createdAt))
   const [owner] = await db.select({ name: user.name }).from(user).where(eq(user.id, ownerId))
-  return { project: found, notes, topics, ownerName: owner?.name ?? '' }
+  const [reminder] = await db
+    .select({ kind: alert.kind, sentAt: alert.sentAt })
+    .from(alert)
+    .where(and(eq(alert.projectId, id), inArray(alert.kind, [...REMINDER_KINDS]), isNotNull(alert.sentAt)))
+    .orderBy(desc(alert.sentAt))
+    .limit(1)
+  return { project: found, notes, topics, ownerName: owner?.name ?? '', reminder: reminder ?? null }
+}
+
+export async function setReminders(db: Db, ownerId: string, id: string, remind: boolean) {
+  await ownProject(db, ownerId, id)
+  await db.update(project).set({ remind }).where(eq(project.id, id))
 }
 
 /** A new address takes the project away from the old one until a fresh invitation is sent. */
@@ -98,9 +110,11 @@ export async function updateProject(
   // Access goes first: if the second statement fails, no old link still points at an open project.
   await db
     .update(project)
-    .set({ ...input, clientId: null, invitedAt: null, openedAt: null })
+    .set({ ...input, clientId: null, invitedAt: null, openedAt: null, clientSeenAt: null })
     .where(eq(project.id, id))
   await db.delete(invitation).where(eq(invitation.projectId, id))
+  // Nor were the new one's reminders used up by the old one's.
+  await db.delete(alert).where(and(eq(alert.projectId, id), inArray(alert.kind, [...REMINDER_KINDS])))
 }
 
 export async function addNote(db: Db, ownerId: string, id: string, input: z.infer<typeof noteInput>) {
@@ -230,10 +244,11 @@ export async function clientProject(db: Db, clientId: string, id: string) {
     .innerJoin(user, eq(user.id, project.ownerId))
     .where(and(eq(project.id, id), theirs(clientId)))
   if (!found) throw notFound()
+  const now = new Date()
   await db
     .update(project)
-    .set({ openedAt: new Date() })
-    .where(and(eq(project.id, id), isNull(project.openedAt)))
+    .set({ clientSeenAt: now, openedAt: sql`coalesce(${project.openedAt}, ${now.toISOString()}::timestamptz)` })
+    .where(eq(project.id, id))
   return found
 }
 

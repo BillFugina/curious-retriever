@@ -47,6 +47,8 @@ interface Rpc {
     content?: { text: string }[]
     isError?: boolean
     tools?: { name: string }[]
+    events?: { name?: string; delivery?: string[]; data?: Record<string, unknown> }[]
+    cursor?: string
     resultType?: string
     inputRequests?: Record<string, { params: { message: string } }>
   }
@@ -309,6 +311,29 @@ describe.skipIf(!url)('the owner’s agent', () => {
     expect((await legacy('tools/list', {})).result!.tools).toHaveLength(10)
     const called = await legacy('tools/call', { name: 'list_projects', arguments: {} })
     expect(called.result!.content![0]!.text).toContain('"projects": []')
+  })
+
+  it('tells a subscribed agent what needs the owner, with none of the client’s words', async () => {
+    const { access } = await connect(await signInOwner())
+    const listed = await rpc(access, 'events/list')
+    expect(listed.result!.events).toMatchObject([
+      { name: 'needs_input', delivery: ['poll'] },
+      { name: 'ready_to_build', delivery: ['poll'] },
+    ])
+
+    const owner = await callerFor(OWNER)
+    const { id } = await owner.owner.createProject({ clientEmail: BOB, name: 'Bakery', clientName: 'Bob' })
+    await owner.owner.invite({ id, fromName: 'Bill' })
+    const first = await rpc(access, 'events/poll', { name: 'needs_input', arguments: {}, cursor: null })
+    expect(first.result).toMatchObject({ events: [], cursor: '0' })
+
+    const bob = await interviewing(id)
+    await bob.client.pause({ id, question: 2, draft: '' })
+    const next = await rpc(access, 'events/poll', { name: 'needs_input', arguments: {}, cursor: first.result!.cursor })
+    expect(next.result!.events).toMatchObject([{ data: { project_id: id, reason: 'questions', waiting: 1 } }])
+    expect(JSON.stringify(next.result)).not.toContain('loaves')
+    const again = await rpc(access, 'events/poll', { name: 'needs_input', arguments: {}, cursor: next.result!.cursor })
+    expect(again.result!.events).toEqual([])
   })
 
   it('invites a client, and says so in the app', async () => {

@@ -11,6 +11,7 @@ import {
   settleInput,
   topicInput,
 } from './inputs.js'
+import * as alerts from './alerts.js'
 import { agentEvents, connectedApps, disconnectApp } from './connections.js'
 import * as documents from './document.js'
 import { mcpResource } from './env.js'
@@ -24,6 +25,13 @@ import { ownerProcedure, protectedProcedure, publicProcedure, router } from './t
 const byId = z.object({ id: z.uuid() })
 const version = byId.extend({ version: z.number().int().positive() })
 const part = version.extend({ key: z.enum(PART_KEYS) })
+
+/** An answer or a new session can end the interview, which the owner may need to hear about. */
+async function thenAlert<T extends interviews.View>(deps: projects.Deps, id: string, shown: Promise<T>) {
+  const view = await shown
+  if (view.stage === 'finished') await alerts.clientStopped(deps, id)
+  return view
+}
 
 const ownerRouter = router({
   projects: ownerProcedure.query(({ ctx }) => projects.listProjects(ctx.deps.db, ctx.user.id)),
@@ -68,9 +76,14 @@ const ownerRouter = router({
   exportDocument: ownerProcedure
     .input(version)
     .mutation(({ ctx, input }) => documents.exportDocument(ctx.deps, ctx.user.id, input.id, input.version)),
-  signOff: ownerProcedure
-    .input(version)
-    .mutation(({ ctx, input }) => documents.signOff(ctx.deps, ctx.user.id, input.id, input.version)),
+  signOff: ownerProcedure.input(version).mutation(async ({ ctx, input }) => {
+    const document = await documents.signOff(ctx.deps, ctx.user.id, input.id, input.version)
+    await alerts.signedOff(ctx.deps, input.id, input.version)
+    return document
+  }),
+  setReminders: ownerProcedure
+    .input(byId.extend({ remind: z.boolean() }))
+    .mutation(({ ctx, input }) => projects.setReminders(ctx.deps.db, ctx.user.id, input.id, input.remind)),
   reopen: ownerProcedure.input(byId).mutation(({ ctx, input }) => documents.reopen(ctx.deps, ctx.user.id, input.id)),
   interview: ownerProcedure
     .input(byId)
@@ -106,16 +119,24 @@ const clientRouter = router({
     .input(byId)
     .query(({ ctx, input }) => projects.clientProject(ctx.deps.db, ctx.user.id, input.id)),
   interview: protectedProcedure.input(byId).query(({ ctx, input }) => interviews.view(ctx.deps, ctx.user.id, input.id)),
-  start: protectedProcedure.input(byId).mutation(({ ctx, input }) => interviews.start(ctx.deps, ctx.user.id, input.id)),
+  start: protectedProcedure
+    .input(byId)
+    .mutation(({ ctx, input }) => thenAlert(ctx.deps, input.id, interviews.start(ctx.deps, ctx.user.id, input.id))),
   answer: protectedProcedure
     .input(byId.extend({ answer: answerInput }))
-    .mutation(({ ctx, input }) => interviews.answer(ctx.deps, ctx.user.id, input.id, input.answer)),
+    .mutation(({ ctx, input }) =>
+      thenAlert(ctx.deps, input.id, interviews.answer(ctx.deps, ctx.user.id, input.id, input.answer)),
+    ),
   pause: protectedProcedure
     .input(byId.extend({ question: z.number().int().positive(), draft: z.string().max(LIMITS.answer) }))
-    .mutation(({ ctx, input }) => interviews.pause(ctx.deps, ctx.user.id, input.id, input.question, input.draft)),
+    .mutation(async ({ ctx, input }) => {
+      const view = await interviews.pause(ctx.deps, ctx.user.id, input.id, input.question, input.draft)
+      await alerts.clientStopped(ctx.deps, input.id)
+      return view
+    }),
   finish: protectedProcedure
     .input(byId)
-    .mutation(({ ctx, input }) => interviews.finish(ctx.deps, ctx.user.id, input.id)),
+    .mutation(({ ctx, input }) => thenAlert(ctx.deps, input.id, interviews.finish(ctx.deps, ctx.user.id, input.id))),
   attach: protectedProcedure
     .input(byId.extend({ question: z.number().int().positive(), file: fileInput }))
     .mutation(({ ctx, input }) => interviews.attach(ctx.deps, ctx.user.id, input.id, input.question, input.file)),
@@ -130,7 +151,11 @@ const clientRouter = router({
     .mutation(({ ctx, input }) => documents.writeForClient(ctx.deps, ctx.user.id, input.id)),
   checkPart: protectedProcedure
     .input(part.extend({ revision: z.number().int().positive() }))
-    .mutation(({ ctx, input: { id, ...which } }) => documents.checkPart(ctx.deps, ctx.user.id, id, which)),
+    .mutation(async ({ ctx, input: { id, ...which } }) => {
+      const document = await documents.checkPart(ctx.deps, ctx.user.id, id, which)
+      await alerts.partChecked(ctx.deps, id)
+      return document
+    }),
   fixPart: protectedProcedure
     .input(part.extend({ correction: z.string().trim().min(1, 'Say what should change.').max(LIMITS.answer) }))
     .mutation(({ ctx, input: { id, ...which } }) => documents.fixPart(ctx.deps, ctx.user.id, id, which)),

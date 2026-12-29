@@ -1,5 +1,6 @@
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch'
 import { anthropicModel, DEFAULT_EFFORT, DEFAULT_MODEL } from './agent/model.js'
+import { dailyRun } from './alerts.js'
 import { auth } from './auth.js'
 import { db } from './db/client.js'
 import { emailSender } from './email/email.js'
@@ -41,6 +42,22 @@ export async function handleMcp(request: Request): Promise<Response> {
     console.error('[mcp] request failed:', error)
     const failed = { code: -32603, message: 'The connection is not working on the server right now.' }
     return Response.json({ jsonrpc: '2.0', error: failed, id: null }, { status: 500 })
+  }
+}
+
+/** The daily run, started by Vercel (vercel.json). */
+export async function handleCron(request: Request): Promise<Response> {
+  try {
+    const deps = appDeps()
+    const secret = deps.env.CRON_SECRET
+    if (secret && request.headers.get('authorization') !== `Bearer ${secret}`) {
+      return Response.json({ ok: false }, { status: 401 })
+    }
+    const { failed } = await dailyRun(deps)
+    return Response.json({ ok: failed === 0 }, { status: failed ? 500 : 200 })
+  } catch (error) {
+    console.error('[cron] failed:', error)
+    return Response.json({ ok: false }, { status: 500 })
   }
 }
 

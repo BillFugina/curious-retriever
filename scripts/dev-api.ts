@@ -1,7 +1,7 @@
 /** Local stand-in for Vercel functions: serves /api/* and /.well-known/* on port 3001. */
 import { createServer, type IncomingMessage } from 'node:http'
 import { Readable } from 'node:stream'
-import { handleAuth, handleMcp, handleTrpc } from '../server/handlers.js'
+import { handleAuth, handleCron, handleMcp, handleTrpc } from '../server/handlers.js'
 
 const PORT = Number(process.env.API_PORT ?? 3001)
 
@@ -33,7 +33,9 @@ createServer(async (req, res) => {
         ? handleAuth
         : path === '/api/mcp'
           ? handleMcp
-          : null
+          : path === '/api/cron'
+            ? handleCron
+            : null
     const response = handler ? await handler(request) : new Response('Not found', { status: 404 })
     res.statusCode = response.status
     response.headers.forEach((value, key) => {
