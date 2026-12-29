@@ -2,7 +2,7 @@
 
 An agent interviews a client and writes the requirements document they confirm.
 
-Steps 1 and 2 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), then projects and invitations.
+Steps 1 to 3 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, then the interview and its test bench.
 
 ## Run it locally
 
@@ -29,6 +29,28 @@ The owner creates a project, adds notes and topics, then sends the invitation. N
 - The invitation link works once, for seven days, and needs a button press, so a mail scanner can't use it up. After that the client asks for an ordinary sign-in link.
 - A client can open only the projects they were invited to. Changing a project's address closes it to the old one.
 - Notes are never shown to a client. Private notes are also never given to the interviewer or reviewer: both read a project through `agentContext` in `server/projects.ts`.
+
+## The interview
+
+The client presses Start and gets one question at a time. They can save and leave, and come back to a short recap.
+
+- It needs `ANTHROPIC_API_KEY`. Without it, everything else works and the client is told the questions aren't ready.
+- Each turn's model history is only ever added to (`interview_message`). What carries between sessions is the topics and records in `interview_topic` and `interview_item`, plus the last few answers.
+- A new session starts after four hours away, after "Save and exit", after 40 answers, or when the model, instructions or tools change.
+- A project stops at `INTERVIEW_BUDGET_USD` (10 dollars unless set).
+- Attached example files are encrypted before they are stored, with a key derived from `BETTER_AUTH_SECRET`. Changing that secret makes them unreadable.
+- If the model declines a request, the API retries it on a fallback model (`server-side-fallback`).
+- The model keeps what clients type for 30 days, and the interview says so before it starts.
+
+## Test bench
+
+```sh
+ANTHROPIC_API_KEY=... npm run bench -- --effort medium --budget 5
+```
+
+It interviews the invented client in `bench/clients/bakery.md` over two sessions and writes a report to `bench/out/`: whether it finished, topics covered, hidden facts drawn out, the transcript and the cost. It calls the real model, so it costs money. "Test bench" under the repository's Actions does the same, using an `ANTHROPIC_API_KEY` repository secret.
+
+Keep real clients out of `bench/clients/`. Point `--client` at a file outside the repository instead.
 
 ## Checks
 

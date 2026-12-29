@@ -1,4 +1,17 @@
-import { bigint, boolean, index, integer, pgEnum, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import {
+  bigint,
+  boolean,
+  index,
+  integer,
+  json,
+  jsonb,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core'
 
 /** Sign-in tables, as Better Auth expects them. */
 
@@ -97,7 +110,7 @@ export const rateLimit = pgTable('rate_limit', {
   lastRequest: bigint('last_request', { mode: 'number' }).notNull(),
 })
 
-/** Projects and invitations. Interviews arrive in later steps. */
+/** Projects and invitations. */
 
 export const project = pgTable(
   'project',
@@ -165,4 +178,126 @@ export const invitation = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('invitation_project_idx').on(t.projectId)],
+)
+
+/** Interviews. A project has at most one, spread over as many sessions as it takes. */
+
+export const interview = pgTable('interview', {
+  projectId: projectId().primaryKey(),
+  status: text('status', { enum: ['open', 'finished'] })
+    .notNull()
+    .default('open'),
+  /** The interviewer's last words, once finished. */
+  closing: text('closing').notNull().default(''),
+  /** Millionths of a dollar, spent on the model for this project. */
+  costMicros: bigint('cost_micros', { mode: 'number' }).notNull().default(0),
+  /** Held while one turn runs, so two presses can't both write to the history. */
+  busyUntil: timestamp('busy_until', { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+})
+
+export const interviewSession = pgTable(
+  'interview_session',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: projectId(),
+    number: integer('number').notNull(),
+    /** The model, instructions and tools it started with. A session never outlives a change to them. */
+    version: text('version').notNull(),
+    /** What the model is still owed, and the number of the question it asked. */
+    pending: json('pending'),
+    answers: integer('answers').notNull().default(0),
+    startedAt: createdAt(),
+    lastActivityAt: timestamp('last_activity_at', { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+  },
+  (t) => [index('interview_session_project_idx').on(t.projectId)],
+)
+
+/**
+ * The model's own history, only ever added to. Attached files are stored as
+ * references. `json`, not `jsonb`: a replayed history must be the same text,
+ * and `jsonb` reorders an object's keys.
+ */
+export const interviewMessage = pgTable(
+  'interview_message',
+  {
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => interviewSession.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    payload: json('payload').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.sessionId, t.seq] })],
+)
+
+export const interviewTopic = pgTable(
+  'interview_topic',
+  {
+    projectId: projectId(),
+    ref: text('ref').notNull(),
+    position: integer('position').notNull(),
+    title: text('title').notNull(),
+    status: text('status', { enum: ['todo', 'active', 'covered', 'open'] }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.ref] })],
+)
+
+/** What the interview has established: answers, open questions, conflicts and requirements. */
+export const interviewItem = pgTable(
+  'interview_item',
+  {
+    projectId: projectId(),
+    ref: text('ref').notNull(),
+    position: integer('position').notNull(),
+    topicRef: text('topic_ref').notNull(),
+    kind: text('kind', { enum: ['answer', 'question', 'conflict', 'requirement'] }).notNull(),
+    text: text('text').notNull(),
+    priority: text('priority', { enum: ['', 'must', 'should', 'could'] })
+      .notNull()
+      .default(''),
+    closed: boolean('closed').notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.ref] })],
+)
+
+/** The transcript as people read it. The newest one without an answer is the question on screen. */
+export const exchange = pgTable(
+  'exchange',
+  {
+    projectId: projectId(),
+    number: integer('number').notNull(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => interviewSession.id, { onDelete: 'cascade' }),
+    topicRef: text('topic_ref').notNull(),
+    recap: jsonb('recap').$type<string[]>().notNull(),
+    question: text('question').notNull(),
+    why: text('why').notNull().default(''),
+    choices: jsonb('choices').$type<string[]>().notNull(),
+    /** What the client typed but the interviewer hasn't taken in yet, so a failure loses nothing. */
+    draft: text('draft').notNull().default(''),
+    answer: text('answer'),
+    askedAt: createdAt(),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.number] })],
+)
+
+/** Blank example files from the client, encrypted before they are stored. */
+export const attachment = pgTable(
+  'attachment',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: projectId(),
+    /** The question it was attached to. */
+    exchangeNumber: integer('exchange_number').notNull(),
+    name: text('name').notNull(),
+    type: text('type').notNull(),
+    size: integer('size').notNull(),
+    sealed: text('sealed').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('attachment_project_idx').on(t.projectId)],
 )

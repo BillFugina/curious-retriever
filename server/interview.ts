@@ -1,0 +1,547 @@
+import { TRPCError } from '@trpc/server'
+import { and, asc, count, desc, eq, inArray, isNull, lt, or, sql, sum } from 'drizzle-orm'
+import type { z } from 'zod'
+import type { Anthropic } from '@anthropic-ai/sdk'
+import { runTurn, TurnFailed, versionOf, type Pending, type Turn } from './agent/engine.js'
+import type { Model, ModelMessage } from './agent/model.js'
+import { briefFor } from './agent/prompt.js'
+import { progress, startingTopics, TOPIC_LIMIT, type State } from './agent/state.js'
+import { contentBlock, looksRight, seal, unseal } from './attachments.js'
+import { schema } from './db/client.js'
+import { LIMITS, TEXT_TYPES, type answerInput, type FileType, type fileInput } from './inputs.js'
+import { agentContext, clientProject, type Deps } from './projects.js'
+
+/** The interview as the client drives it: start, answer, leave, come back, finish. */
+
+const { interview, interviewSession, interviewMessage, interviewTopic, interviewItem, exchange, attachment } = schema
+
+/** After this long, coming back starts a new session, with a recap. */
+export const IDLE_MS = 4 * 60 * 60 * 1000
+/** A session's history is started afresh after this many answers. */
+export const SESSION_ANSWERS = 40
+/** Just longer than the function may run (vercel.json), so a killed turn frees the project. */
+const BUSY_MS = 310 * 1000
+export const DEFAULT_BUDGET_USD = 10
+const RECENT = 6
+
+const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
+const budgetOf = (deps: Deps) => deps.env.INTERVIEW_BUDGET_USD ?? DEFAULT_BUDGET_USD
+
+type Project = Awaited<ReturnType<typeof clientProject>>
+type Row = typeof interview.$inferSelect
+type Session = typeof interviewSession.$inferSelect
+type Exchange = typeof exchange.$inferSelect
+
+export type View = { ownerName: string; clientName: string; projectName: string } & (
+  | { stage: 'unavailable' | 'intro' | 'paused' | 'budget' }
+  | { stage: 'finished'; closing: string }
+  | {
+      stage: 'question'
+      number: number
+      recap: string[]
+      question: string
+      why: string
+      choices: string[]
+      draft: string
+      files: { id: string; name: string }[]
+      progress: { done: number; total: number; current: string }
+    }
+)
+
+async function interviewRow(deps: Deps, projectId: string): Promise<Row | undefined> {
+  const [row] = await deps.db.select().from(interview).where(eq(interview.projectId, projectId))
+  return row
+}
+
+async function latest(deps: Deps, projectId: string) {
+  const [session] = await deps.db
+    .select()
+    .from(interviewSession)
+    .where(eq(interviewSession.projectId, projectId))
+    .orderBy(desc(interviewSession.number))
+    .limit(1)
+  const [asked] = await deps.db
+    .select()
+    .from(exchange)
+    .where(eq(exchange.projectId, projectId))
+    .orderBy(desc(exchange.number))
+    .limit(1)
+  return { session, asked }
+}
+
+const fresh = (session: Session) => !session.endedAt && Date.now() - session.lastActivityAt.getTime() < IDLE_MS
+
+/** The question on screen: the newest one, still unanswered, in a session that is still going. */
+function onScreen(session: Session | undefined, asked: Exchange | undefined) {
+  if (!session || !asked || asked.answer !== null || asked.sessionId !== session.id || !fresh(session)) return null
+  return asked
+}
+
+async function loadState(deps: Deps, project: Project): Promise<State> {
+  const topics = await deps.db
+    .select({ ref: interviewTopic.ref, title: interviewTopic.title, status: interviewTopic.status })
+    .from(interviewTopic)
+    .where(eq(interviewTopic.projectId, project.id))
+    .orderBy(asc(interviewTopic.position))
+  const items = await deps.db
+    .select({
+      ref: interviewItem.ref,
+      topicRef: interviewItem.topicRef,
+      kind: interviewItem.kind,
+      text: interviewItem.text,
+      priority: interviewItem.priority,
+      closed: interviewItem.closed,
+    })
+    .from(interviewItem)
+    .where(eq(interviewItem.projectId, project.id))
+    .orderBy(asc(interviewItem.position))
+  return { clientName: project.clientName, projectName: project.name, topics, items }
+}
+
+async function saveState(deps: Deps, projectId: string, state: State) {
+  if (state.topics.length) {
+    await deps.db
+      .insert(interviewTopic)
+      .values(state.topics.map((t, position) => ({ ...t, projectId, position })))
+      .onConflictDoUpdate({
+        target: [interviewTopic.projectId, interviewTopic.ref],
+        set: { status: sql`excluded.status` },
+      })
+  }
+  if (state.items.length) {
+    await deps.db
+      .insert(interviewItem)
+      .values(state.items.map((i, position) => ({ ...i, projectId, position })))
+      .onConflictDoUpdate({
+        target: [interviewItem.projectId, interviewItem.ref],
+        set: { closed: sql`excluded.closed` },
+      })
+  }
+  // Fills a name the owner left blank, and never replaces one.
+  const { project } = schema
+  await deps.db
+    .update(project)
+    .set({
+      clientName: sql`coalesce(nullif(${project.clientName}, ''), ${state.clientName})`,
+      name: sql`coalesce(nullif(${project.name}, ''), ${state.projectName})`,
+    })
+    .where(eq(project.id, projectId))
+}
+
+export async function view(deps: Deps, clientId: string, projectId: string): Promise<View> {
+  const project = await clientProject(deps.db, clientId, projectId)
+  const names = { ownerName: project.ownerName, clientName: project.clientName, projectName: project.name }
+  const row = await interviewRow(deps, projectId)
+  if (row?.status === 'finished') return { ...names, stage: 'finished', closing: row.closing }
+  if (!deps.model) return { ...names, stage: 'unavailable' }
+  if (!row) return { ...names, stage: 'intro' }
+  if (row.costMicros >= budgetOf(deps) * 1e6) return { ...names, stage: 'budget' }
+  const { session, asked } = await latest(deps, projectId)
+  if (!session) return { ...names, stage: 'intro' }
+  const current = onScreen(session, asked)
+  if (!current) return { ...names, stage: 'paused' }
+  const state = await loadState(deps, project)
+  const files = await deps.db
+    .select({ id: attachment.id, name: attachment.name })
+    .from(attachment)
+    .where(and(eq(attachment.projectId, projectId), eq(attachment.exchangeNumber, current.number)))
+    .orderBy(asc(attachment.createdAt))
+  const { number, recap, question, why, choices, draft, topicRef } = current
+  return {
+    ...names,
+    stage: 'question',
+    number,
+    recap,
+    question,
+    why,
+    choices,
+    draft,
+    files,
+    progress: progress(state.topics, topicRef),
+  }
+}
+
+/** Runs `work` alone: a second call for the same project is turned away until this one ends. */
+async function alone<T>(deps: Deps, projectId: string, work: (row: Row) => Promise<T>): Promise<T> {
+  await deps.db.insert(interview).values({ projectId }).onConflictDoNothing()
+  const [row] = await deps.db
+    .update(interview)
+    .set({ busyUntil: new Date(Date.now() + BUSY_MS) })
+    .where(
+      and(eq(interview.projectId, projectId), or(isNull(interview.busyUntil), lt(interview.busyUntil, new Date()))),
+    )
+    .returning()
+  if (!row) throw new TRPCError({ code: 'CONFLICT', message: 'Still working on your last step. Give it a moment.' })
+  try {
+    return await work(row)
+  } finally {
+    await deps.db.update(interview).set({ busyUntil: null }).where(eq(interview.projectId, projectId))
+  }
+}
+
+const spend = (deps: Deps, projectId: string, costUsd: number) =>
+  deps.db
+    .update(interview)
+    .set({ costMicros: sql`${interview.costMicros} + ${Math.ceil(costUsd * 1e6)}` })
+    .where(eq(interview.projectId, projectId))
+
+type Block = Anthropic.Beta.Messages.BetaContentBlockParam
+/** Stands where a file will go; `withFiles` replaces it before anything is sent. */
+interface FileRef {
+  type: 'file_ref'
+  id: string
+}
+const isRef = (block: Block | FileRef): block is FileRef => block.type === 'file_ref'
+const fileRef = (id: string) => ({ type: 'file_ref', id }) as unknown as Block
+const blocks = (message: ModelMessage) =>
+  Array.isArray(message.content) ? (message.content as (Block | FileRef)[]) : []
+
+/** Swaps stored file references for the files themselves. The same every time, so the cache holds. */
+async function withFiles(deps: Deps, projectId: string, messages: ModelMessage[]): Promise<ModelMessage[]> {
+  const refs = messages.flatMap((m) => blocks(m).filter(isRef))
+  if (!refs.length) return messages
+  const found = await deps.db
+    .select()
+    .from(attachment)
+    .where(
+      and(
+        eq(attachment.projectId, projectId),
+        inArray(
+          attachment.id,
+          refs.map((r) => r.id),
+        ),
+      ),
+    )
+  const byId = new Map(found.map((f) => [f.id, f]))
+  return messages.map((m) => {
+    if (!Array.isArray(m.content)) return m
+    const content = blocks(m).map((b) => {
+      if (!isRef(b)) return b
+      const file = byId.get(b.id)!
+      return contentBlock(file.name, file.type as FileType, unseal(deps.env.BETTER_AUTH_SECRET, file.sealed))
+    })
+    return { ...m, content } as ModelMessage
+  })
+}
+
+const answerText = (input: z.infer<typeof answerInput>) =>
+  input.skipped ? 'Skipped: not sure, come back to this.' : [input.choice, input.text].filter(Boolean).join('\n\n')
+
+/**
+ * Takes one turn and stores it. Without `reply` this opens a new session; with
+ * it, the client's answer goes into the session that asked the question.
+ */
+async function takeTurn(
+  deps: Deps & { model: Model },
+  project: Project,
+  reply?: { session: Session; history: ModelMessage[]; pending: Pending; answer: string; files: { id: string }[] },
+  carried?: { question: string; answer: string; files: { id: string }[] },
+) {
+  const state = await loadState(deps, project)
+  const { session: previous, asked } = await latest(deps, project.id)
+  const number = previous ? previous.number + (reply ? 0 : 1) : 1
+  const files = (reply ?? carried)?.files ?? []
+  const context = await agentContext(deps.db, project.id)
+
+  let history: ModelMessage[] = []
+  let message: ModelMessage
+  if (reply) {
+    history = reply.history
+    message = {
+      role: 'user',
+      content: [
+        ...reply.pending.results,
+        { type: 'tool_result', tool_use_id: reply.pending.askId, content: reply.answer },
+        ...files.map((f) => fileRef(f.id)),
+      ],
+    }
+  } else {
+    const recent = await deps.db
+      .select({ question: exchange.question, answer: exchange.answer })
+      .from(exchange)
+      .where(and(eq(exchange.projectId, project.id), sql`${exchange.answer} is not null`))
+      .orderBy(desc(exchange.number))
+      .limit(RECENT)
+    const brief = briefFor({
+      session: number,
+      ownerName: project.ownerName,
+      about: context.about,
+      notes: context.notes,
+      state,
+      recent: recent.reverse().map((e) => ({ question: e.question, answer: e.answer! })),
+      justAnswered: carried && { question: carried.question, answer: carried.answer },
+    })
+    message = { role: 'user', content: [{ type: 'text', text: brief }, ...files.map((f) => fileRef(f.id))] }
+  }
+
+  let turn: Turn
+  try {
+    const sent = await withFiles(deps, project.id, [...history, message])
+    turn = await runTurn(deps.model, { history: sent.slice(0, -1), message: sent.at(-1)!, state })
+  } catch (error) {
+    if (!(error instanceof TurnFailed)) throw error
+    console.error('[interview]', error.message)
+    await spend(deps, project.id, error.costUsd)
+    throw error.reason === 'refused'
+      ? refuse('The interviewer couldn’t respond to that. Try putting it another way.')
+      : new TRPCError({
+          code: 'INTERNAL_SERVER_ERROR',
+          message: files.length
+            ? 'Try again. If it keeps happening, take the file off.'
+            : 'Check your connection and try again.',
+        })
+  }
+  await spend(deps, project.id, turn.costUsd)
+
+  const nextNumber = asked ? asked.number + 1 : 1
+  const pending = turn.pending && { ...turn.pending, number: nextNumber }
+  let sessionId = reply?.session.id
+  if (!sessionId) {
+    const [created] = await deps.db
+      .insert(interviewSession)
+      .values({ projectId: project.id, number, version: versionOf(deps.model, context) })
+      .returning({ id: interviewSession.id })
+    sessionId = created!.id
+  }
+  // The history holds the references, not the files. One statement, so it is all there or none of it.
+  const added = [message, ...turn.added.slice(1)]
+  await deps.db
+    .insert(interviewMessage)
+    .values(added.map((payload, i) => ({ sessionId, seq: history.length + i, payload })))
+  await deps.db
+    .update(interviewSession)
+    .set({
+      pending,
+      lastActivityAt: new Date(),
+      answers: sql`${interviewSession.answers} + ${reply ? 1 : 0}`,
+    })
+    .where(eq(interviewSession.id, sessionId))
+  await saveState(deps, project.id, turn.state)
+  const answered = reply?.answer ?? carried?.answer
+  if (asked && answered !== undefined) {
+    await deps.db
+      .update(exchange)
+      .set({ answer: answered, draft: '', answeredAt: new Date() })
+      .where(and(eq(exchange.projectId, project.id), eq(exchange.number, asked.number)))
+  }
+  if (turn.ask) {
+    const { topicRef, recap, question, why, choices } = turn.ask
+    await deps.db.insert(exchange).values({
+      projectId: project.id,
+      number: nextNumber,
+      sessionId,
+      topicRef,
+      recap,
+      question,
+      why,
+      choices,
+    })
+  } else {
+    await deps.db
+      .update(interview)
+      .set({ status: 'finished', closing: turn.closing! })
+      .where(eq(interview.projectId, project.id))
+  }
+}
+
+/** The first time, the whole list. Later, any topic the owner has added since. */
+async function addOwnersTopics(deps: Deps, projectId: string) {
+  const { topics } = await agentContext(deps.db, projectId)
+  const existing = await deps.db
+    .select({ title: interviewTopic.title })
+    .from(interviewTopic)
+    .where(eq(interviewTopic.projectId, projectId))
+  const have = new Set(existing.map((t) => t.title))
+  const added = existing.length
+    ? topics
+        .filter((title) => !have.has(title))
+        .slice(0, TOPIC_LIMIT - existing.length)
+        .map((title, i) => ({ ref: `t${existing.length + i + 1}`, title, status: 'todo' as const }))
+    : startingTopics(topics)
+  if (!added.length) return
+  await deps.db
+    .insert(interviewTopic)
+    .values(added.map((t, i) => ({ ...t, projectId, position: existing.length + i })))
+    .onConflictDoNothing()
+}
+
+/** Checks everything an interviewer turn needs, and hands `work` the lock. */
+async function turnFor(
+  deps: Deps,
+  clientId: string,
+  projectId: string,
+  work: (deps: Deps & { model: Model }, project: Project) => Promise<void>,
+) {
+  const project = await clientProject(deps.db, clientId, projectId)
+  const { model } = deps
+  if (!model) throw refuse('The interview isn’t ready yet.')
+  await alone(deps, projectId, async (row) => {
+    if (row.status === 'finished' || row.costMicros >= budgetOf(deps) * 1e6) return
+    await addOwnersTopics(deps, projectId)
+    await work({ ...deps, model }, project)
+  })
+  return view(deps, clientId, projectId)
+}
+
+async function hasFiles(deps: Deps, projectId: string, question: number) {
+  const [found] = await deps.db
+    .select({ id: attachment.id })
+    .from(attachment)
+    .where(and(eq(attachment.projectId, projectId), eq(attachment.exchangeNumber, question)))
+    .limit(1)
+  return Boolean(found)
+}
+
+/** Opens the first session, or a new one for someone coming back. */
+export function start(deps: Deps, clientId: string, projectId: string) {
+  return turnFor(deps, clientId, projectId, async (deps, project) => {
+    const { session, asked } = await latest(deps, projectId)
+    // Already at a question, under the same instructions: nothing to do.
+    const context = await agentContext(deps.db, projectId)
+    if (onScreen(session, asked) && session!.version === versionOf(deps.model, context)) return
+    // Something typed or attached belongs to the question it was for, so that one comes back as it was.
+    const open = session && asked?.sessionId === session.id && asked.answer === null
+    if (open && (asked.draft || (await hasFiles(deps, projectId, asked.number)))) {
+      await deps.db
+        .update(interviewSession)
+        .set({ endedAt: null, lastActivityAt: new Date() })
+        .where(eq(interviewSession.id, session.id))
+      return
+    }
+    await takeTurn(deps, project)
+  })
+}
+
+export function answer(deps: Deps, clientId: string, projectId: string, input: z.infer<typeof answerInput>) {
+  return turnFor(deps, clientId, projectId, async (deps, project) => {
+    const { session, asked } = await latest(deps, projectId)
+    // A second press, or a tab left behind: show where things are instead.
+    if (!session || !asked || asked.number !== input.question || asked.answer !== null) return
+    const text = answerText(input)
+    await deps.db
+      .update(exchange)
+      .set({ draft: [input.choice, input.text].filter(Boolean).join('\n\n') })
+      .where(and(eq(exchange.projectId, projectId), eq(exchange.number, asked.number)))
+    const files = await deps.db
+      .select({ id: attachment.id })
+      .from(attachment)
+      .where(and(eq(attachment.projectId, projectId), eq(attachment.exchangeNumber, asked.number)))
+      .orderBy(asc(attachment.createdAt))
+
+    const rows = await deps.db
+      .select({ payload: interviewMessage.payload })
+      .from(interviewMessage)
+      .where(eq(interviewMessage.sessionId, session.id))
+      .orderBy(asc(interviewMessage.seq))
+    const history = rows.map((r) => r.payload as ModelMessage)
+    const pending = session.pending as (Pending & { number: number }) | null
+
+    const context = await agentContext(deps.db, projectId)
+    // Carry on in the same session only if its history can take this answer.
+    const carryOn =
+      asked.sessionId === session.id &&
+      fresh(session) &&
+      session.version === versionOf(deps.model, context) &&
+      session.answers < SESSION_ANSWERS &&
+      pending?.number === asked.number &&
+      endsAsking(history, pending.askId)
+
+    if (carryOn) {
+      const { askId, results } = pending!
+      await takeTurn(deps, project, { session, history, pending: { askId, results }, answer: text, files })
+    } else {
+      await takeTurn(deps, project, undefined, { question: asked.question, answer: text, files })
+    }
+  })
+}
+
+function endsAsking(history: ModelMessage[], askId: string) {
+  const last = history.at(-1)
+  if (last?.role !== 'assistant' || !Array.isArray(last.content)) return false
+  return last.content.some((b) => b.type === 'tool_use' && b.id === askId)
+}
+
+/** Save and exit: what's typed is kept, and the next visit opens with a recap. */
+export async function pause(deps: Deps, clientId: string, projectId: string, question: number, draft: string) {
+  await clientProject(deps.db, clientId, projectId)
+  await deps.db
+    .update(exchange)
+    .set({ draft })
+    .where(and(eq(exchange.projectId, projectId), eq(exchange.number, question), isNull(exchange.answer)))
+  await deps.db
+    .update(interviewSession)
+    .set({ endedAt: new Date() })
+    .where(and(eq(interviewSession.projectId, projectId), isNull(interviewSession.endedAt)))
+  return view(deps, clientId, projectId)
+}
+
+/** The client says they're done. What wasn't covered stays open. No model call, so it always works. */
+export async function finish(deps: Deps, clientId: string, projectId: string) {
+  await clientProject(deps.db, clientId, projectId)
+  await alone(deps, projectId, async () => {
+    await deps.db
+      .update(interviewTopic)
+      .set({ status: 'open' })
+      .where(and(eq(interviewTopic.projectId, projectId), inArray(interviewTopic.status, ['todo', 'active'])))
+    await deps.db
+      .update(interview)
+      .set({ status: 'finished', closing: 'Thank you. What we didn’t get to is noted as still open.' })
+      .where(and(eq(interview.projectId, projectId), eq(interview.status, 'open')))
+  })
+  return view(deps, clientId, projectId)
+}
+
+/** The unanswered question a file is being added to or taken from. */
+async function openQuestion(deps: Deps, projectId: string, number: number) {
+  const { session, asked } = await latest(deps, projectId)
+  if (!session || asked?.number !== number || asked.answer !== null) throw refuse('That question has moved on.')
+}
+
+export async function attach(
+  deps: Deps,
+  clientId: string,
+  projectId: string,
+  question: number,
+  file: z.infer<typeof fileInput>,
+) {
+  await clientProject(deps.db, clientId, projectId)
+  const data = Buffer.from(file.data, 'base64')
+  if (!data.length) throw refuse('That file is empty.')
+  if (data.length > LIMITS.fileBytes) throw refuse('That file is over 3 MB.')
+  if (!looksRight(file.type, data)) throw refuse('That file doesn’t look like what its name says.')
+  if (TEXT_TYPES.includes(file.type) && data.length > LIMITS.textFileBytes) {
+    throw refuse('That text file is over 200 KB.')
+  }
+  await alone(deps, projectId, async () => {
+    await openQuestion(deps, projectId, question)
+    const [{ total, bytes }] = (await deps.db
+      .select({ total: count(), bytes: sum(attachment.size).mapWith(Number) })
+      .from(attachment)
+      .where(eq(attachment.projectId, projectId))) as [{ total: number; bytes: number | null }]
+    if (total >= LIMITS.files) throw refuse(`A project holds up to ${LIMITS.files} files.`)
+    if ((bytes ?? 0) + data.length > LIMITS.allFileBytes) throw refuse('There’s no room for more files here.')
+    await deps.db.insert(attachment).values({
+      projectId,
+      exchangeNumber: question,
+      name: file.name,
+      type: file.type,
+      size: data.length,
+      sealed: seal(deps.env.BETTER_AUTH_SECRET, data),
+    })
+  })
+  return view(deps, clientId, projectId)
+}
+
+/** Only before the answer it belongs to is sent: after that it is part of the history. */
+export async function removeFile(deps: Deps, clientId: string, projectId: string, question: number, fileId: string) {
+  await clientProject(deps.db, clientId, projectId)
+  await alone(deps, projectId, async () => {
+    await openQuestion(deps, projectId, question)
+    await deps.db
+      .delete(attachment)
+      .where(
+        and(eq(attachment.id, fileId), eq(attachment.projectId, projectId), eq(attachment.exchangeNumber, question)),
+      )
+  })
+  return view(deps, clientId, projectId)
+}

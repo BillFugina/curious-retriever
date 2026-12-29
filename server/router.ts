@@ -1,5 +1,15 @@
 import { z } from 'zod'
-import { noteInput, ownerName, projectDetails, projectInput, topicInput } from './inputs.js'
+import {
+  answerInput,
+  fileInput,
+  LIMITS,
+  noteInput,
+  ownerName,
+  projectDetails,
+  projectInput,
+  topicInput,
+} from './inputs.js'
+import * as interviews from './interview.js'
 import { peekInvitation } from './invitations.js'
 import * as projects from './projects.js'
 import { ownerProcedure, protectedProcedure, publicProcedure, router } from './trpc.js'
@@ -44,6 +54,23 @@ const clientRouter = router({
   project: protectedProcedure
     .input(byId)
     .query(({ ctx, input }) => projects.clientProject(ctx.deps.db, ctx.user.id, input.id)),
+  interview: protectedProcedure.input(byId).query(({ ctx, input }) => interviews.view(ctx.deps, ctx.user.id, input.id)),
+  start: protectedProcedure.input(byId).mutation(({ ctx, input }) => interviews.start(ctx.deps, ctx.user.id, input.id)),
+  answer: protectedProcedure
+    .input(byId.extend({ answer: answerInput }))
+    .mutation(({ ctx, input }) => interviews.answer(ctx.deps, ctx.user.id, input.id, input.answer)),
+  pause: protectedProcedure
+    .input(byId.extend({ question: z.number().int().positive(), draft: z.string().max(LIMITS.answer) }))
+    .mutation(({ ctx, input }) => interviews.pause(ctx.deps, ctx.user.id, input.id, input.question, input.draft)),
+  finish: protectedProcedure
+    .input(byId)
+    .mutation(({ ctx, input }) => interviews.finish(ctx.deps, ctx.user.id, input.id)),
+  attach: protectedProcedure
+    .input(byId.extend({ question: z.number().int().positive(), file: fileInput }))
+    .mutation(({ ctx, input }) => interviews.attach(ctx.deps, ctx.user.id, input.id, input.question, input.file)),
+  removeFile: protectedProcedure
+    .input(byId.extend({ question: z.number().int().positive(), fileId: z.uuid() }))
+    .mutation(({ ctx, input }) => interviews.removeFile(ctx.deps, ctx.user.id, input.id, input.question, input.fileId)),
 })
 
 export const appRouter = router({
