@@ -4,6 +4,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ensureAccounts } from '../server/accounts.js'
+import { ITEM_LIMIT } from '../server/agent/state.js'
 import { schema, type Db } from '../server/db/client.js'
 import type { Email } from '../server/email/email.js'
 import { parseEnv } from '../server/env.js'
@@ -112,6 +113,70 @@ describe.skipIf(!url)('the owner’s view of an interview', () => {
     await answer(setup, 2, 'Yes, until 4')
     expect(await sessions()).toHaveLength(2)
     expect((await owner.owner.interview({ id })).waiting).toEqual([])
+  })
+
+  /** Everything covered, so the interviewer may finish. */
+  const wrapUp = async (stopped = false) => {
+    const topics = await db.select().from(schema.interviewTopic)
+    return [
+      ...topics.map((t) => call('mark_topic', { topic_ref: t.ref, status: 'covered' })),
+      call('finish_interview', { closing: 'All done.', client_asked_to_stop: stopped }),
+    ]
+  }
+  /** Runs `meanwhile` while the model is writing its next reply. */
+  const during = (meanwhile: () => Promise<unknown>) => {
+    const { respond } = script.model
+    script.model.respond = async (request) => {
+      script.model.respond = respond
+      await meanwhile()
+      return respond(request)
+    }
+  }
+
+  it('stays open for a question added while the last turn was running', async () => {
+    const setup = await invited()
+    const { id, owner, bob } = setup
+    await start(setup)
+    script.say(reply(await wrapUp()), reply([call('queue_follow_ups', { follow_ups: [] })]))
+    during(() => owner.owner.addQuestion({ id, text: 'Do cafes pay monthly?' }))
+    expect(await answer(setup, 1, 'That is all')).toMatchObject({ stage: 'paused' })
+    expect((await owner.owner.interview({ id })).waiting).toHaveLength(1)
+
+    script.say(reply([ask('Do the cafes pay monthly?')]))
+    expect(await bob.client.start({ id })).toMatchObject({ stage: 'question' })
+    expect(lastSent()).toContain('Do cafes pay monthly?')
+  })
+
+  it('still ends for a client who asked to stop, and keeps that question on record', async () => {
+    const setup = await invited()
+    const { id, owner } = setup
+    await start(setup)
+    script.say(reply(await wrapUp(true)))
+    during(() => owner.owner.addQuestion({ id, text: 'Do cafes pay monthly?' }))
+    expect(await answer(setup, 1, 'I want to stop')).toMatchObject({ stage: 'finished' })
+    const view = await owner.owner.interview({ id })
+    expect(view.waiting).toEqual([])
+    expect(view.toSortOut).toMatchObject([{ kind: 'question', text: 'Do cafes pay monthly?' }])
+  })
+
+  it('takes a question even when the records are full', async () => {
+    const setup = await invited()
+    const { id, owner } = setup
+    await start(setup)
+    await db.insert(schema.interviewItem).values(
+      Array.from({ length: ITEM_LIMIT }, (_, i) => ({
+        projectId: id,
+        ref: `f${i + 1}`,
+        position: i,
+        topicRef: 't1',
+        kind: 'answer' as const,
+        text: 'x',
+      })),
+    )
+    await owner.owner.addQuestion({ id, text: 'Do cafes pay monthly?' })
+    script.say(reply([ask('Do the cafes pay monthly?')]))
+    await answer(setup, 1, 'By phone')
+    expect(lastSent()).toContain('Do cafes pay monthly?')
   })
 
   it('takes a question added before the start into the first session', async () => {

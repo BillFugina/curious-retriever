@@ -55,10 +55,10 @@ export interface FollowUp {
 }
 
 /** Queues follow-ups for the interviewer, and says which ones there was room for. */
-export function addFollowUps(state: State, followUps: FollowUp[]): Item[] {
+export function addFollowUps(state: State, followUps: FollowUp[], limit = ITEM_LIMIT): Item[] {
   const added: Item[] = []
   for (const { topicRef, question, missing } of followUps) {
-    if (state.items.length >= ITEM_LIMIT) break
+    if (state.items.length >= limit) break
     const topic = state.topics.find((t) => t.ref === topicRef) ?? state.topics[0]
     if (!topic) break
     const item: Item = {

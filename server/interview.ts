@@ -1,5 +1,5 @@
 import { TRPCError } from '@trpc/server'
-import { and, asc, count, desc, eq, inArray, isNull, lt, or, sql, sum } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNull, lt, notExists, or, sql, sum } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { Anthropic } from '@anthropic-ai/sdk'
 import { runTurn, TurnFailed, versionOf, type Pending, type Turn } from './agent/engine.js'
@@ -157,7 +157,8 @@ export async function takeInQuestions(deps: Deps, project: Project, questions: {
   const state = await loadState(deps, project)
   const taken = waiting.flatMap((q) => {
     const topicRef = state.topics.find((t) => t.title === q.topic)?.ref ?? ''
-    const [item] = addFollowUps(state, [{ topicRef, question: q.text, missing: '' }])
+    // The owner's questions are taken even when the records are full: dropped, one would never be asked.
+    const [item] = addFollowUps(state, [{ topicRef, question: q.text, missing: '' }], Infinity)
     return item ? [{ id: q.id, ref: item.ref }] : []
   })
   await saveState(deps, project.id, state)
@@ -487,11 +488,35 @@ async function takeTurn(
       choices,
     })
   } else {
-    await deps.db
-      .update(interview)
-      .set({ status: 'finished', closing: turn.closing! })
-      .where(eq(interview.projectId, project.id))
+    await finishAfterTurn(deps, project, turn.closing!, turn.stopped)
   }
+}
+
+/**
+ * Ends the interview, unless the owner added a question while this turn ran.
+ * Then it stays open, and the client's next visit opens a session that asks it.
+ * A client who asked to stop is done either way.
+ */
+async function finishAfterTurn(deps: Deps, project: Project, closing: string, stopped: boolean) {
+  const unseen = deps.db
+    .select({ id: ownerQuestion.id })
+    .from(ownerQuestion)
+    .where(and(eq(ownerQuestion.projectId, project.id), eq(ownerQuestion.itemRef, '')))
+  // One statement, so a question can't slip in between the check and the change.
+  await deps.db
+    .update(interview)
+    .set({ status: 'finished', closing })
+    .where(and(eq(interview.projectId, project.id), stopped ? undefined : notExists(unseen)))
+  if (stopped) await leaveQuestionsOpen(deps, project)
+}
+
+/** Questions the owner was still waiting on stay on record as open ones. */
+async function leaveQuestionsOpen(deps: Deps, project: Project) {
+  const { questions } = await agentContext(deps.db, project.id)
+  await takeInQuestions(deps, project, questions ?? [])
+  const state = await loadState(deps, project)
+  leaveFollowUpsOpen(state)
+  await saveState(deps, project.id, state)
 }
 
 /** The first time, the whole list. Later, any topic the owner has added since. */
@@ -634,9 +659,7 @@ export async function pause(deps: Deps, clientId: string, projectId: string, que
 export async function finish(deps: Deps, clientId: string, projectId: string) {
   const project = await clientProject(deps.db, clientId, projectId)
   await alone(deps, projectId, async () => {
-    // Questions the owner was still waiting on stay on record as open ones.
-    const { questions } = await agentContext(deps.db, projectId)
-    await takeInQuestions(deps, project, questions ?? [])
+    await leaveQuestionsOpen(deps, project)
     const state = await loadState(deps, project)
     for (const t of state.topics) if (t.status === 'todo' || t.status === 'active') t.status = 'open'
     leaveFollowUpsOpen(state)
