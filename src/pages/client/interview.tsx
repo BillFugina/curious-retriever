@@ -7,17 +7,16 @@ import { ErrorNote, Screen } from '@/components/screen'
 import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { ACCEPTED_FILES, readPicked } from '@/lib/read-file'
 import { trpc } from '@/lib/trpc'
 import { Review } from '@/pages/client/review'
 import { TrialSummary } from '@/pages/client/trial-summary'
-import { fileInput, LIMITS } from '../../../server/inputs'
+import { LIMITS } from '../../../server/inputs'
 import type { AppRouter } from '../../../server/router'
 import { TRIAL_ANSWER_LIMIT, TRIAL_QUESTIONS } from '../../../server/trial-limits'
 
 type View = inferRouterOutputs<AppRouter>['client']['interview']
 type Question = Extract<View, { stage: 'question' }>
-
-const BY_EXTENSION: Record<string, string> = { md: 'text/markdown', csv: 'text/csv', txt: 'text/plain' }
 
 /** Every step returns where the interview now stands, so the page just shows it. */
 function useStep(id: string) {
@@ -310,18 +309,9 @@ function Files({ id, view }: { id: string; view: Question }) {
     event.target.value = ''
     if (!picked) return
     setProblem(null)
-    if (picked.size > LIMITS.fileBytes) return setProblem('That file is over 3 MB.')
-    const type = BY_EXTENSION[picked.name.split('.').pop()?.toLowerCase() ?? ''] ?? picked.type
-    const data = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
-      reader.onerror = () => reject(reader.error)
-      reader.readAsDataURL(picked)
-    }).catch(() => null)
-    if (data === null) return setProblem('We couldn’t read that file.')
-    const file = fileInput.safeParse({ name: picked.name, type, data })
-    if (!file.success) return setProblem(file.error.issues[0]!.message)
-    attach.mutate({ id, question: view.number, file: file.data })
+    const read = await readPicked(picked)
+    if ('problem' in read) return setProblem(read.problem)
+    attach.mutate({ id, question: view.number, file: read.file })
   }
 
   return (
@@ -348,7 +338,7 @@ function Files({ id, view }: { id: string; view: Question }) {
         <input
           type="file"
           className="sr-only"
-          accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.md"
+          accept={ACCEPTED_FILES}
           disabled={attach.isPending}
           onChange={(event) => void pick(event)}
         />

@@ -16,6 +16,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { ALERT_KINDS } from '../alert-kinds.js'
 import { PART_KEYS, type Line } from '../parts.js'
+import { PROJECT_KINDS, type AppSummary } from '../app-summary.js'
 import { TRIAL_STATUSES, type TrialSummary } from '../trial-limits.js'
 
 /** Sign-in tables, as Better Auth expects them. */
@@ -316,6 +317,8 @@ export const project = pgTable(
     about: text('about').notNull().default(''),
     clientName: text('client_name').notNull(),
     clientEmail: text('client_email').notNull(),
+    /** Whether the interview is about a new app or changes to one that exists. Set when the project is made. */
+    kind: text('kind', { enum: PROJECT_KINDS }).notNull().default('new'),
     /** Set only when an invitation goes out. It alone decides which client can open the project. */
     clientId: text('client_id').references(() => user.id, { onDelete: 'set null' }),
     invitedAt: timestamp('invited_at', { withTimezone: true }),
@@ -347,6 +350,41 @@ export const projectNote = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index('project_note_project_idx').on(t.projectId)],
+)
+
+/**
+ * For changes to an app that exists: what the owner gave, and the summary of
+ * what the app does today. The client is only ever shown the summary's lines.
+ */
+export const existingApp = pgTable('existing_app', {
+  projectId: projectId().primaryKey(),
+  /** What the owner pasted: a requirements document, notes, an email. */
+  pasted: text('pasted').notNull().default(''),
+  /** Null until the sources have been read. */
+  summary: jsonb('summary').$type<AppSummary>(),
+  /** Set while the sources are being read. It only counts while the project is busy, so a killed call clears itself. */
+  readingSince: timestamp('reading_since', { withTimezone: true }),
+  /** One more on every change to the summary, so a yes is to what was on screen. */
+  revision: integer('revision').notNull().default(0),
+  /** When the owner said the summary is right. Cleared by any later change. */
+  checkedAt: timestamp('checked_at', { withTimezone: true }),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+})
+
+/** A file the owner gave about the app, sealed like a client's. The client never sees it. */
+export const appSource = pgTable(
+  'app_source',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: projectId(),
+    name: text('name').notNull(),
+    type: text('type').notNull(),
+    size: integer('size').notNull(),
+    data: text('data').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('app_source_project_idx').on(t.projectId)],
 )
 
 /** Topics the interview must cover. */

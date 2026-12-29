@@ -2,6 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Remove } from '@/components/remove'
 import { queryClient, trpc } from '@/lib/trpc'
 import { Connect } from '@/pages/owner/agent'
 import { Ask } from '@/pages/owner/ask'
@@ -91,11 +92,46 @@ describe('the owner’s screens', () => {
     expect(html).toContain('Pick a time when ordering')
   })
 
+  it('shows the summary of an existing app to check', () => {
+    const changes = { ...project, project: { ...project.project, kind: 'changes', invitedAt: null, openedAt: null } }
+    queryClient.setQueryData(trpc.owner.project.queryKey({ id }), changes as never)
+    queryClient.setQueryData(trpc.owner.app.queryKey({ id }), {
+      pasted: 'Orders.',
+      files: [],
+      revision: 1,
+      checkedAt: null,
+      reading: false,
+      canRead: true,
+      summary: {
+        lines: [{ id, section: 'can', text: 'Customers order online.', from: ['Your pasted text'] }],
+        mismatches: [{ id, section: 'can', text: 'They disagree.', claim: 'Orders stop at 40.', answer: '' }],
+      },
+    } as never)
+    const html = page(`/projects/${id}`)
+    for (const words of [
+      'The app',
+      'Customers order online.',
+      'From your pasted text',
+      'It is built',
+      'This is right',
+    ]) {
+      expect(html).toContain(words)
+    }
+    expect(html).not.toContain('Transcript')
+  })
+
   it('lists what is waiting under the new question', () => {
     const html = page(`/projects/${id}/ask`)
     expect(html).toContain('Ask Rosa something')
     expect(html).toContain('the next time Rosa answers or comes back')
     expect(html).toContain('Do cafes pay monthly?')
+  })
+})
+
+describe('removing from inside a form', () => {
+  it('never submits it', () => {
+    const html = renderToStaticMarkup(<Remove what="this line" disabled={false} onRemove={() => {}} />)
+    expect(html).toContain('type="button"')
   })
 })
 

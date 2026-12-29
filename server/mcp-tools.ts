@@ -150,6 +150,7 @@ export function buildServer({ deps, owner, clientId }: AgentSession): McpServer 
           projects.push({
             project_id: p.id,
             name: p.name,
+            about_changes_to_an_existing_app: p.kind === 'changes',
             client_name: p.clientName,
             client_email: p.clientEmail,
             invitation: invitation(p),

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PROJECT_KINDS } from './app-summary.js'
 
 /** What the owner can type. The screens and the API share these, so both say the same thing. */
 
@@ -21,6 +22,11 @@ export const LIMITS = {
   files: 10,
   /** All of a project's files together, so a session's history stays sendable. */
   allFileBytes: 12 * 1024 * 1024,
+  /** What the owner gives about an existing app. */
+  appText: 50_000,
+  appFiles: 5,
+  /** One line of the summary of an existing app. */
+  appLine: 400,
   /** Text is read in full, so it has a much smaller limit than a picture or a PDF. */
   textFileBytes: 200 * 1024,
 }
@@ -48,6 +54,7 @@ export const projectDetails = z.object({
 
 /** A new project can be made from the address alone. */
 export const projectInput = projectDetails.extend({
+  kind: z.enum(PROJECT_KINDS).default('new'),
   clientName: projectDetails.shape.clientName.default(''),
   name: projectDetails.shape.name.default(''),
   about: projectDetails.shape.about.default(''),
@@ -71,6 +78,11 @@ export const questionInput = z.object({
 export const settleInput = z.object({
   text: words(LIMITS.answer, 'Type your answer first.'),
 })
+
+/** What the owner pastes about an existing app. Blank clears it. */
+export const appTextInput = z.object({ pasted: extra(LIMITS.appText) })
+
+export const appLineInput = z.object({ text: words(LIMITS.appLine, 'Type the line first.') })
 
 /** The name the client sees on the invitation. */
 export const ownerName = words(LIMITS.name, 'Enter your name, as the client will see it.')

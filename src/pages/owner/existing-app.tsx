@@ -1,0 +1,349 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { inferRouterOutputs } from '@trpc/server'
+import { useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { LoadProblem } from '@/components/load-problem'
+import { Remove } from '@/components/remove'
+import { ErrorNote } from '@/components/screen'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
+import { ACCEPTED_FILES, readPicked } from '@/lib/read-file'
+import { trpc } from '@/lib/trpc'
+import { APP_SECTIONS, PASTED, type AppLine, type Mismatch } from '../../../server/app-summary'
+import { LIMITS } from '../../../server/inputs'
+import type { AppRouter } from '../../../server/router'
+
+type App = inferRouterOutputs<AppRouter>['owner']['app']
+
+/** Reload this app after any change, whether or not it worked: the server may have moved on. */
+function useReload(id: string) {
+  const queries = useQueryClient()
+  return () => queries.invalidateQueries(trpc.owner.app.queryFilter({ id }))
+}
+
+function Heading({ title, hint }: { title: string; hint: ReactNode }) {
+  return (
+    <div className="mt-4 flex flex-col gap-1">
+      <h2 className="text-xl font-bold">{title}</h2>
+      <p className="leading-6 text-muted-foreground">{hint}</p>
+    </div>
+  )
+}
+
+function size(bytes: number) {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+/** What the owner gives: pasted text, files, or both. */
+function Sources({ id, app, onRead, back }: { id: string; app: App; onRead: () => void; back?: () => void }) {
+  const reload = useReload(id)
+  const [pasted, setPasted] = useState(app.pasted)
+  const [problem, setProblem] = useState<string | null>(null)
+  const save = useMutation(trpc.owner.saveAppText.mutationOptions({ onSettled: reload }))
+  const add = useMutation(trpc.owner.addAppFile.mutationOptions({ onSettled: reload }))
+  const remove = useMutation(trpc.owner.removeAppFile.mutationOptions({ onSettled: reload }))
+
+  const pick = async (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = event.target.files?.[0]
+    event.target.value = ''
+    if (!picked) return
+    setProblem(null)
+    const read = await readPicked(picked)
+    if ('problem' in read) return setProblem(read.problem)
+    add.mutate({ id, file: read.file })
+  }
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    const saved = await save.mutateAsync({ id, pasted }).then(
+      () => true,
+      () => false,
+    )
+    if (saved) onRead()
+  }
+
+  const nothing = !pasted.trim() && !app.files.length
+
+  return (
+    <form className="flex flex-col gap-4.5" onSubmit={(event) => void submit(event)}>
+      <Heading title="What is there today?" hint="Give either or both. Your client never sees these." />
+      <label className="flex flex-col gap-2">
+        <span className="text-base font-bold">Paste text</span>
+        <span className="text-sm leading-5 text-muted-foreground">A requirements document, notes or an email.</span>
+        <Textarea value={pasted} maxLength={LIMITS.appText} onChange={(event) => setPasted(event.target.value)} />
+      </label>
+      <div className="flex flex-col gap-2">
+        <span className="text-base font-bold">Files</span>
+        {app.files.map((file) => (
+          <div
+            key={file.id}
+            className="flex flex-wrap items-center justify-between gap-x-4 rounded-control border-2 border-input px-4 py-1"
+          >
+            <span className="min-w-0 break-words">
+              {file.name} · {size(file.size)}
+            </span>
+            <Button
+              type="button"
+              variant="link"
+              aria-label={`Remove ${file.name}`}
+              disabled={remove.isPending}
+              onClick={() => remove.mutate({ id, fileId: file.id })}
+            >
+              Remove
+            </Button>
+          </div>
+        ))}
+        <label className="flex min-h-12 cursor-pointer items-center justify-center rounded-control border-2 border-dashed border-input font-bold text-link has-focus-visible:ring-3 has-focus-visible:ring-ring">
+          {add.isPending ? 'Adding…' : 'Add a file'}
+          <input
+            type="file"
+            className="sr-only"
+            accept={ACCEPTED_FILES}
+            disabled={add.isPending}
+            onChange={(event) => void pick(event)}
+          />
+        </label>
+        <p className="text-sm leading-5 text-muted-foreground">PDF, pictures or plain text, 3 MB each.</p>
+      </div>
+      <ErrorNote message={problem ?? add.error?.message ?? remove.error?.message ?? save.error?.message} />
+      {app.summary && (
+        <p className="text-sm leading-5 font-bold">Reading again replaces the summary, your changes included.</p>
+      )}
+      <Button type="submit" disabled={nothing || !app.canRead || save.isPending || add.isPending}>
+        Read these
+      </Button>
+      <p className="text-center text-sm leading-5 text-muted-foreground">
+        {app.canRead ? 'Reading uses your Anthropic key.' : 'Reading needs your Anthropic key, and none is set.'}
+      </p>
+      {back && (
+        <Button type="button" variant="link" onClick={back}>
+          Back to the summary
+        </Button>
+      )}
+    </form>
+  )
+}
+
+function Reading({ app }: { app: App }) {
+  const names = [...(app.pasted ? [PASTED] : []), ...app.files.map((f) => f.name)]
+  return (
+    <div className="flex flex-col gap-4.5" role="status">
+      <Heading title="Reading what you gave" hint="This can take a few minutes. You can leave and come back." />
+      <ul className="flex flex-col">
+        {names.map((name) => (
+          <li key={name} className="border-b border-track py-2.5 leading-6 break-words">
+            {name}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+/** The text of a line, being typed. */
+function LineForm({
+  label,
+  start,
+  busy,
+  onSave,
+  onCancel,
+  extra,
+}: {
+  label: string
+  start: string
+  busy: boolean
+  onSave: (text: string) => void
+  onCancel: () => void
+  extra?: ReactNode
+}) {
+  const [text, setText] = useState(start)
+  return (
+    <form
+      className="flex flex-col gap-2 py-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        onSave(text)
+      }}
+    >
+      <Textarea
+        aria-label={label}
+        className="min-h-20"
+        autoFocus
+        maxLength={LIMITS.appLine}
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+      />
+      <div className="flex flex-wrap justify-between gap-x-4">
+        <Button type="submit" variant="link" disabled={busy || !text.trim()}>
+          Save
+        </Button>
+        {extra}
+        <Button type="button" variant="link" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function from(line: AppLine) {
+  const names = line.from.map((name) => (name === PASTED ? 'your pasted text' : name))
+  return names.length ? `From ${names.join(' and ')}` : ''
+}
+
+function Summary({ id, app, who, onChange }: { id: string; app: App; who: string; onChange: () => void }) {
+  const reload = useReload(id)
+  /** A line's id, or the section a new line is going into. */
+  const [editing, setEditing] = useState<string | null>(null)
+  const done = { onSuccess: () => setEditing(null), onSettled: reload }
+  const add = useMutation(trpc.owner.addAppLine.mutationOptions(done))
+  const edit = useMutation(trpc.owner.editAppLine.mutationOptions(done))
+  const remove = useMutation(trpc.owner.removeAppLine.mutationOptions(done))
+  const answer = useMutation(trpc.owner.answerAppMismatch.mutationOptions({ onSettled: reload }))
+  const confirm = useMutation(trpc.owner.confirmApp.mutationOptions({ onSettled: reload }))
+
+  const summary = app.summary!
+  const open = summary.mismatches.filter((m: Mismatch) => !m.answer)
+  const problem = [add, edit, remove, answer, confirm].find((m) => m.error)?.error?.message
+
+  return (
+    <div className="flex flex-col gap-4.5">
+      <Heading title="What it does today" hint={`Fix anything wrong. ${who} will see these lines.`} />
+      {APP_SECTIONS.map((section) => (
+        <section key={section.key} className="flex flex-col">
+          <h3 className="text-lg font-bold">{section.title}</h3>
+          <ul className="flex flex-col">
+            {summary.lines
+              .filter((line) => line.section === section.key)
+              .map((line) => (
+                <li key={line.id} className="border-b border-track">
+                  {editing === line.id ? (
+                    <LineForm
+                      label="Change this line"
+                      start={line.text}
+                      busy={edit.isPending}
+                      onSave={(text) => edit.mutate({ id, lineId: line.id, text })}
+                      onCancel={() => setEditing(null)}
+                      extra={
+                        <Remove
+                          what="this line"
+                          disabled={remove.isPending}
+                          onRemove={() => remove.mutate({ id, lineId: line.id })}
+                        />
+                      }
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring"
+                      onClick={() => setEditing(line.id)}
+                    >
+                      <span className="flex min-w-0 flex-col break-words">
+                        <span className="leading-6">{line.text}</span>
+                        <span className="text-[13px] leading-5 font-extrabold text-link">{from(line)}</span>
+                      </span>
+                      <span className="shrink-0 text-[13px] font-extrabold text-link">Edit ›</span>
+                    </button>
+                  )}
+                </li>
+              ))}
+          </ul>
+          {editing === section.key ? (
+            <LineForm
+              label={`New line under ${section.title}`}
+              start=""
+              busy={add.isPending}
+              onSave={(text) => add.mutate({ id, section: section.key, text })}
+              onCancel={() => setEditing(null)}
+            />
+          ) : (
+            <Button
+              variant="link"
+              className="self-start"
+              aria-label={`Add a line under ${section.title}`}
+              onClick={() => setEditing(section.key)}
+            >
+              Add a line
+            </Button>
+          )}
+        </section>
+      ))}
+      {open.map((mismatch) => (
+        <div key={mismatch.id} className="flex flex-col gap-1 rounded-control bg-track/40 px-4 pt-3 pb-1">
+          <p className="text-[13px] leading-5 font-extrabold text-link">These don’t match</p>
+          <p className="leading-6 break-words">{mismatch.text}</p>
+          <p className="leading-6 break-words text-muted-foreground">If it’s built, we add: “{mismatch.claim}”</p>
+          <div className="flex flex-wrap gap-x-6">
+            <Button
+              variant="link"
+              disabled={answer.isPending}
+              onClick={() => answer.mutate({ id, mismatchId: mismatch.id, built: false })}
+            >
+              It’s not built
+            </Button>
+            <Button
+              variant="link"
+              disabled={answer.isPending}
+              onClick={() => answer.mutate({ id, mismatchId: mismatch.id, built: true })}
+            >
+              It is built
+            </Button>
+          </div>
+        </div>
+      ))}
+      <ErrorNote message={problem} />
+      {app.checkedAt ? (
+        <p role="status" className="leading-6 font-bold">
+          You said this is right. Inviting {who} arrives with a later update.
+        </p>
+      ) : (
+        <>
+          <Button disabled={confirm.isPending} onClick={() => confirm.mutate({ id, revision: app.revision })}>
+            This is right
+          </Button>
+          <p className="text-center text-sm leading-5 text-muted-foreground">
+            What you gave may not match what people use.
+          </p>
+        </>
+      )}
+      <Button variant="link" onClick={onChange}>
+        Change what you gave
+      </Button>
+    </div>
+  )
+}
+
+/** What an existing app does today: given, read, then checked by the owner. */
+export function ExistingApp({ id, who }: { id: string; who: string }) {
+  const reload = useReload(id)
+  const [changing, setChanging] = useState(false)
+  const found = useQuery({
+    ...trpc.owner.app.queryOptions({ id }),
+    // Someone who reloads during a reading sees it arrive.
+    refetchInterval: (query) => (query.state.data?.reading ? 5000 : false),
+  })
+  const read = useMutation(
+    trpc.owner.readApp.mutationOptions({ onSuccess: () => setChanging(false), onSettled: reload }),
+  )
+
+  if (!found.data) {
+    if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
+    return <p className="leading-6">One moment…</p>
+  }
+  const app = found.data
+
+  if (read.isPending || app.reading) return <Reading app={app} />
+  if (app.summary && !changing) {
+    return <Summary id={id} app={app} who={who} onChange={() => setChanging(true)} />
+  }
+  return (
+    <>
+      <ErrorNote message={read.error?.message} />
+      <Sources
+        id={id}
+        app={app}
+        onRead={() => read.mutate({ id })}
+        back={app.summary ? () => setChanging(false) : undefined}
+      />
+    </>
+  )
+}

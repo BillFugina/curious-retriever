@@ -1,11 +1,18 @@
 import { useForm } from '@tanstack/react-form'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router'
+import { z } from 'zod'
 import { SHOWN_TO_CLIENT, TextAreaField, TextField } from '@/components/form-fields'
 import { ErrorNote, Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { trpc } from '@/lib/trpc'
+import { PROJECT_KINDS, type ProjectKind } from '../../../server/app-summary'
 import { projectDetails } from '../../../server/inputs'
+
+const KINDS = [
+  { kind: 'new', title: 'A new app', hint: 'Start from a blank page.' },
+  { kind: 'changes', title: 'Changes to an app that exists', hint: 'Start from what it does today.' },
+] as const
 
 export function NewProject() {
   const navigate = useNavigate()
@@ -13,8 +20,8 @@ export function NewProject() {
   const create = useMutation(trpc.owner.createProject.mutationOptions())
 
   const form = useForm({
-    defaultValues: { clientEmail: '', clientName: '', name: '', about: '' },
-    validators: { onSubmit: projectDetails },
+    defaultValues: { kind: 'new' as ProjectKind, clientEmail: '', clientName: '', name: '', about: '' },
+    validators: { onSubmit: projectDetails.extend({ kind: z.enum(PROJECT_KINDS) }) },
     onSubmit: async ({ value }) => {
       const created = await create.mutateAsync(value).catch(() => null)
       if (!created) return
@@ -41,6 +48,33 @@ export function NewProject() {
           void form.handleSubmit()
         }}
       >
+        <form.Field name="kind">
+          {(field) => (
+            <fieldset className="flex flex-col gap-2.5">
+              <legend className="mb-2 text-base font-bold">What is it for?</legend>
+              {KINDS.map(({ kind, title, hint }) => (
+                <label
+                  key={kind}
+                  className={`flex cursor-pointer items-start gap-3 rounded-control border-2 px-4 py-3 has-focus-visible:ring-3 has-focus-visible:ring-ring ${
+                    field.state.value === kind ? 'border-ring bg-track/40' : 'border-input'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name={field.name}
+                    className="mt-0.5 size-5 shrink-0 accent-link"
+                    checked={field.state.value === kind}
+                    onChange={() => field.handleChange(kind)}
+                  />
+                  <span className="flex flex-col gap-0.5">
+                    <span className="text-[17px] leading-6 font-bold">{title}</span>
+                    <span className="text-sm leading-5 text-muted-foreground">{hint}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+        </form.Field>
         <form.Field name="clientEmail">
           {(field) => <TextField field={field} label="Client’s email" type="email" autoComplete="off" />}
         </form.Field>
@@ -48,15 +82,29 @@ export function NewProject() {
           {(field) => <TextField field={field} label="Client’s name (optional)" autoComplete="off" />}
         </form.Field>
         <form.Field name="name">
-          {(field) => <TextField field={field} label="Project name (optional)" help={SHOWN_TO_CLIENT} />}
+          {(field) => (
+            <form.Subscribe selector={(state) => state.values.kind}>
+              {(kind) => (
+                <TextField
+                  field={field}
+                  label={kind === 'changes' ? 'App’s name (optional)' : 'Project name (optional)'}
+                  help={SHOWN_TO_CLIENT}
+                />
+              )}
+            </form.Subscribe>
+          )}
         </form.Field>
         <form.Field name="about">
           {(field) => <TextAreaField field={field} label="About the project (optional)" help={SHOWN_TO_CLIENT} />}
         </form.Field>
         <ErrorNote message={create.error?.message} />
-        <Button type="submit" disabled={create.isPending}>
-          {create.isPending ? 'Creating…' : 'Create project'}
-        </Button>
+        <form.Subscribe selector={(state) => state.values.kind}>
+          {(kind) => (
+            <Button type="submit" disabled={create.isPending}>
+              {create.isPending ? 'Creating…' : kind === 'changes' ? 'Next: what’s there today' : 'Create project'}
+            </Button>
+          )}
+        </form.Subscribe>
       </form>
     </Screen>
   )

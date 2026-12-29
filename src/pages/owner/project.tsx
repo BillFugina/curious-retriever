@@ -8,17 +8,24 @@ import { ago } from '@/lib/ago'
 import { invitationStatus, projectLabels } from '@/lib/project-status'
 import { trpc } from '@/lib/trpc'
 import { useWide } from '@/lib/use-wide'
+import { ExistingApp } from '@/pages/owner/existing-app'
 import { Overview, statusOf, TopicDetail, type Interview, type Topic } from '@/pages/owner/overview'
 import { Setup } from '@/pages/owner/setup'
 import { Transcript } from '@/pages/owner/transcript'
 
-const TABS = { interview: 'Interview', transcript: 'Transcript', setup: 'Setup' } as const
+const TABS = { interview: 'Interview', transcript: 'Transcript', setup: 'Setup', app: 'The app' } as const
 type Tab = keyof typeof TABS
 
-function Tabs({ on }: { on: Tab }) {
+/** Changes to an app have no interview to follow yet. */
+const TABS_FOR = { new: ['interview', 'transcript', 'setup'], changes: ['app', 'setup'] } as const
+
+function Tabs({ tabs, on }: { tabs: readonly Tab[]; on: Tab }) {
   return (
-    <nav aria-label="Project" className="grid max-w-[440px] grid-cols-3 border-b border-track">
-      {(Object.keys(TABS) as Tab[]).map((tab) => (
+    <nav
+      aria-label="Project"
+      className={`grid max-w-[440px] border-b border-track ${tabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}
+    >
+      {tabs.map((tab) => (
         <Link
           key={tab}
           to={{ search: `?tab=${tab}` }}
@@ -87,8 +94,10 @@ export function Project() {
   const { name, clientName, clientEmail } = project
   const { stage } = interview.data
   const asked = search.get('tab')
+  const tabs: readonly Tab[] = TABS_FOR[project.kind ?? 'new']
   // Before the start there is nothing to follow yet, only things to set up.
-  const tab: Tab = asked && Object.hasOwn(TABS, asked) ? (asked as Tab) : stage === 'none' ? 'setup' : 'interview'
+  const usual: Tab = project.kind === 'changes' ? 'app' : stage === 'none' ? 'setup' : 'interview'
+  const tab: Tab = tabs.find((t) => t === asked) ?? usual
   const title = projectLabels(project)[0]!
   const allProjects = (
     <Button variant="link" asChild>
@@ -106,7 +115,7 @@ export function Project() {
   const who = name ? [clientName || clientEmail] : []
   const { answered, sessions } = interview.data
   const about =
-    tab === 'setup'
+    tab === 'setup' || tab === 'app'
       ? invitationStatus(project)
       : tab === 'transcript' && answered
         ? `${answered} ${answered === 1 ? 'answer' : 'answers'} over ${sessions} ${sessions === 1 ? 'session' : 'sessions'}`
@@ -119,7 +128,12 @@ export function Project() {
 
   return (
     <Screen title={title} hint={line.charAt(0).toUpperCase() + line.slice(1)} action={allProjects} wide>
-      <Tabs on={tab} />
+      <Tabs tabs={tabs} on={tab} />
+      {tab === 'app' && (
+        <div className="flex w-full max-w-[600px] flex-col gap-4.5">
+          <ExistingApp id={id} who={clientName || 'your client'} />
+        </div>
+      )}
       {tab === 'interview' && (
         <Overview id={id} interview={interview.data} who={clientName || 'your client'} wide={wide} selected={topic} />
       )}

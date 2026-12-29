@@ -59,6 +59,7 @@ export function listProjects(db: Db, ownerId: string) {
     .select({
       id: project.id,
       name: project.name,
+      kind: project.kind,
       clientName: project.clientName,
       clientEmail: project.clientEmail,
       invitedAt: project.invitedAt,
@@ -197,6 +198,8 @@ function invitationEmail(
   }
 }
 
+export const CHANGES_NOT_YET = 'Interviews about changes to an app aren’t ready yet, so nobody can be invited.'
+
 /**
  * Emails the client a link into their project. Sending again replaces the old
  * link. The project opens to them only once the email has been accepted.
@@ -204,6 +207,8 @@ function invitationEmail(
 export async function sendInvitation({ db, env, email }: Deps, ownerId: string, id: string, fromName: string) {
   const found = await ownProject(db, ownerId, id)
   notTheOwner(env, found.clientEmail)
+  // The interview still asks about a new app. This goes once it can ask about changes.
+  if (found.kind === 'changes') throw refuse(CHANGES_NOT_YET)
   await db.update(user).set({ name: fromName }).where(eq(user.id, ownerId))
   const client = await clientAccount(db, found.clientName, found.clientEmail)
   const token = await issueInvitation(db, id, client.id)

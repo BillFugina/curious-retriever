@@ -1,6 +1,10 @@
 import { z } from 'zod'
+import { APP_SECTION_KEYS } from './app-summary.js'
+import * as apps from './existing-app.js'
 import {
   answerInput,
+  appLineInput,
+  appTextInput,
   email,
   fileInput,
   LIMITS,
@@ -72,6 +76,32 @@ const ownerRouter = router({
   removeTopic: ownerProcedure
     .input(byId.extend({ topicId: z.uuid() }))
     .mutation(({ ctx, input }) => projects.removeTopic(ctx.deps.db, ctx.user.id, input.id, input.topicId)),
+  app: ownerProcedure.input(byId).query(({ ctx, input }) => apps.ownerApp(ctx.deps, ctx.user.id, input.id)),
+  saveAppText: ownerProcedure
+    .input(byId.extend(appTextInput.shape))
+    .mutation(({ ctx, input }) => apps.saveText(ctx.deps, ctx.user.id, input.id, input.pasted)),
+  addAppFile: ownerProcedure
+    .input(byId.extend({ file: fileInput }))
+    .mutation(({ ctx, input }) => apps.addFile(ctx.deps, ctx.user.id, input.id, input.file)),
+  removeAppFile: ownerProcedure
+    .input(byId.extend({ fileId: z.uuid() }))
+    .mutation(({ ctx, input }) => apps.removeFile(ctx.deps, ctx.user.id, input.id, input.fileId)),
+  readApp: ownerProcedure.input(byId).mutation(({ ctx, input }) => apps.readApp(ctx.deps, ctx.user.id, input.id)),
+  addAppLine: ownerProcedure
+    .input(byId.extend({ section: z.enum(APP_SECTION_KEYS), ...appLineInput.shape }))
+    .mutation(({ ctx, input }) => apps.addLine(ctx.deps, ctx.user.id, input.id, input.section, input.text)),
+  editAppLine: ownerProcedure
+    .input(byId.extend({ lineId: z.uuid(), ...appLineInput.shape }))
+    .mutation(({ ctx, input }) => apps.editLine(ctx.deps, ctx.user.id, input.id, input.lineId, input.text)),
+  removeAppLine: ownerProcedure
+    .input(byId.extend({ lineId: z.uuid() }))
+    .mutation(({ ctx, input }) => apps.removeLine(ctx.deps, ctx.user.id, input.id, input.lineId)),
+  answerAppMismatch: ownerProcedure
+    .input(byId.extend({ mismatchId: z.uuid(), built: z.boolean() }))
+    .mutation(({ ctx, input }) => apps.answerMismatch(ctx.deps, ctx.user.id, input.id, input.mismatchId, input.built)),
+  confirmApp: ownerProcedure
+    .input(byId.extend({ revision: z.number().int().nonnegative() }))
+    .mutation(({ ctx, input }) => apps.confirm(ctx.deps, ctx.user.id, input.id, input.revision)),
   invite: ownerProcedure
     .input(byId.extend({ fromName: ownerName }))
     .mutation(({ ctx, input }) => projects.sendInvitation(ctx.deps, ctx.user.id, input.id, input.fromName)),

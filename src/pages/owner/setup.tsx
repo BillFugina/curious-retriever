@@ -279,8 +279,17 @@ export function Setup({ detail }: { detail: Detail }) {
     <>
       <Notes id={project.id} notes={notes} />
       <Topics id={project.id} topics={topics} />
-      <Invitation project={project} savedName={detail.ownerName} />
-      <Reminders project={project} reminder={detail.reminder} />
+      {project.kind === 'changes' ? (
+        <Section
+          title="Invitation"
+          hint="You can’t invite anyone yet. Interviews about changes arrive with a later update."
+        />
+      ) : (
+        <>
+          <Invitation project={project} savedName={detail.ownerName} />
+          <Reminders project={project} reminder={detail.reminder} />
+        </>
+      )}
       <Details key={project.id} project={project} />
     </>
   )

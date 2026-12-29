@@ -1,3 +1,4 @@
+import type { Anthropic } from '@anthropic-ai/sdk'
 import { z } from 'zod'
 import { PART_KEYS, partTitle, PRIORITIES, type Line, type PartKey } from '../parts.js'
 import { costOf } from './cost.js'
@@ -142,7 +143,7 @@ export async function handOver<T>(
   model: Model,
   system: string,
   tools: ModelTool[],
-  request: string,
+  request: string | Anthropic.Beta.Messages.BetaContentBlockParam[],
   name: string,
   schema: z.ZodType<T>,
   timeMs: number,
