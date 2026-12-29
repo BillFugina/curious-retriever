@@ -19,6 +19,8 @@ export interface Deps {
   email: EmailSender
   /** The interviewer's model. Absent when no key is set. */
   model?: Model
+  /** How a repository is downloaded. Only tests swap it. */
+  fetch?: typeof fetch
 }
 
 const notFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'That project isn’t here.' })

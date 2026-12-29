@@ -97,6 +97,7 @@ describe('the owner’s screens', () => {
     queryClient.setQueryData(trpc.owner.project.queryKey({ id }), changes as never)
     queryClient.setQueryData(trpc.owner.app.queryKey({ id }), {
       pasted: 'Orders.',
+      repo: '',
       files: [],
       revision: 1,
       checkedAt: null,

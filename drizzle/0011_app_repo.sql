@@ -1,0 +1,1 @@
+ALTER TABLE "existing_app" ADD COLUMN "repo" text DEFAULT '' NOT NULL;

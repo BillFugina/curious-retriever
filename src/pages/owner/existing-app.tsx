@@ -5,11 +5,13 @@ import { LoadProblem } from '@/components/load-problem'
 import { Remove } from '@/components/remove'
 import { ErrorNote } from '@/components/screen'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ACCEPTED_FILES, readPicked } from '@/lib/read-file'
 import { trpc } from '@/lib/trpc'
-import { APP_SECTIONS, PASTED, type AppLine, type Mismatch } from '../../../server/app-summary'
+import { APP_SECTIONS, CODE, PASTED, type AppLine, type Mismatch } from '../../../server/app-summary'
 import { LIMITS } from '../../../server/inputs'
+import { parseRepo } from '../../../server/repo-link'
 import type { AppRouter } from '../../../server/router'
 
 type App = inferRouterOutputs<AppRouter>['owner']['app']
@@ -33,12 +35,13 @@ function size(bytes: number) {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-/** What the owner gives: pasted text, files, or both. */
+/** What the owner gives: pasted text, a repository, files, or any mix. */
 function Sources({ id, app, onRead, back }: { id: string; app: App; onRead: () => void; back?: () => void }) {
   const reload = useReload(id)
   const [pasted, setPasted] = useState(app.pasted)
+  const [repo, setRepo] = useState(app.repo ? `github.com/${app.repo}` : '')
   const [problem, setProblem] = useState<string | null>(null)
-  const save = useMutation(trpc.owner.saveAppText.mutationOptions({ onSettled: reload }))
+  const save = useMutation(trpc.owner.saveAppSources.mutationOptions({ onSettled: reload }))
   const add = useMutation(trpc.owner.addAppFile.mutationOptions({ onSettled: reload }))
   const remove = useMutation(trpc.owner.removeAppFile.mutationOptions({ onSettled: reload }))
 
@@ -54,22 +57,37 @@ function Sources({ id, app, onRead, back }: { id: string; app: App; onRead: () =
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    const saved = await save.mutateAsync({ id, pasted }).then(
+    setProblem(null)
+    if (repo.trim() && !parseRepo(repo)) return setProblem('Paste a link like github.com/you/your-app.')
+    const saved = await save.mutateAsync({ id, pasted, repo }).then(
       () => true,
       () => false,
     )
     if (saved) onRead()
   }
 
-  const nothing = !pasted.trim() && !app.files.length
+  const nothing = !pasted.trim() && !repo.trim() && !app.files.length
 
   return (
     <form className="flex flex-col gap-4.5" onSubmit={(event) => void submit(event)}>
-      <Heading title="What is there today?" hint="Give either or both. Your client never sees these." />
+      <Heading title="What is there today?" hint="Give any of these, or all three. Your client never sees them." />
       <label className="flex flex-col gap-2">
         <span className="text-base font-bold">Paste text</span>
         <span className="text-sm leading-5 text-muted-foreground">A requirements document, notes or an email.</span>
         <Textarea value={pasted} maxLength={LIMITS.appText} onChange={(event) => setPasted(event.target.value)} />
+      </label>
+      <label className="flex flex-col gap-2">
+        <span className="text-base font-bold">GitHub repository</span>
+        <Input
+          value={repo}
+          maxLength={300}
+          inputMode="url"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="github.com/you/your-app"
+          onChange={(event) => setRepo(event.target.value)}
+        />
+        <span className="text-sm leading-5 text-muted-foreground">Public repositories only for now.</span>
       </label>
       <div className="flex flex-col gap-2">
         <span className="text-base font-bold">Files</span>
@@ -123,8 +141,16 @@ function Sources({ id, app, onRead, back }: { id: string; app: App; onRead: () =
   )
 }
 
+function given(app: App) {
+  return [
+    ...(app.pasted ? [PASTED] : []),
+    ...app.files.map((f) => f.name),
+    ...(app.repo ? [`github.com/${app.repo}`] : []),
+  ]
+}
+
 function Reading({ app }: { app: App }) {
-  const names = [...(app.pasted ? [PASTED] : []), ...app.files.map((f) => f.name)]
+  const names = given(app)
   return (
     <div className="flex flex-col gap-4.5" role="status">
       <Heading title="Reading what you gave" hint="This can take a few minutes. You can leave and come back." />
@@ -135,6 +161,22 @@ function Reading({ app }: { app: App }) {
           </li>
         ))}
       </ul>
+    </div>
+  )
+}
+
+/** The repository couldn't be opened: fix the link, or read the rest. */
+function RepoFailed({ message, onChange, onSkip }: { message: string; onChange: () => void; onSkip?: () => void }) {
+  return (
+    <div className="flex flex-col gap-4.5">
+      <Heading title="Reading what you gave" hint="One of these didn’t open." />
+      <ErrorNote message={message} />
+      <Button onClick={onChange}>Change the link</Button>
+      {onSkip && (
+        <Button variant="link" onClick={onSkip}>
+          Go on without it
+        </Button>
+      )}
     </div>
   )
 }
@@ -185,8 +227,10 @@ function LineForm({
   )
 }
 
+const SAID: Record<string, string> = { [PASTED]: 'your pasted text', [CODE]: 'the code' }
+
 function from(line: AppLine) {
-  const names = line.from.map((name) => (name === PASTED ? 'your pasted text' : name))
+  const names = line.from.map((name) => SAID[name] ?? name)
   return names.length ? `From ${names.join(' and ')}` : ''
 }
 
@@ -301,7 +345,9 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
             This is right
           </Button>
           <p className="text-center text-sm leading-5 text-muted-foreground">
-            What you gave may not match what people use.
+            {summary.lines.some((line) => line.from.includes(CODE))
+              ? 'Code shows what’s built, not what people use.'
+              : 'What you gave may not match what people use.'}
           </p>
         </>
       )}
@@ -332,8 +378,22 @@ export function ExistingApp({ id, who }: { id: string; who: string }) {
   const app = found.data
 
   if (read.isPending || app.reading) return <Reading app={app} />
+  const change = () => {
+    read.reset()
+    setChanging(true)
+  }
+  if (read.error?.data?.code === 'UNPROCESSABLE_CONTENT') {
+    const others = Boolean(app.pasted || app.files.length)
+    return (
+      <RepoFailed
+        message={read.error.message}
+        onChange={change}
+        onSkip={others ? () => read.mutate({ id, skipRepo: true }) : undefined}
+      />
+    )
+  }
   if (app.summary && !changing) {
-    return <Summary id={id} app={app} who={who} onChange={() => setChanging(true)} />
+    return <Summary id={id} app={app} who={who} onChange={change} />
   }
   return (
     <>

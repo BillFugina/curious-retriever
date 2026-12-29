@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { PROJECT_KINDS } from './app-summary.js'
+import { parseRepo } from './repo-link.js'
 
 /** What the owner can type. The screens and the API share these, so both say the same thing. */
 
@@ -79,8 +80,16 @@ export const settleInput = z.object({
   text: words(LIMITS.answer, 'Type your answer first.'),
 })
 
-/** What the owner pastes about an existing app. Blank clears it. */
-export const appTextInput = z.object({ pasted: extra(LIMITS.appText) })
+/** What the owner types about an existing app. Blank clears it. A link is stored as "owner/name". */
+export const appSourcesInput = z.object({
+  pasted: extra(LIMITS.appText),
+  repo: z
+    .string()
+    .trim()
+    .max(300, 'That link is too long.')
+    .refine((link) => !link || parseRepo(link), 'Paste a link like github.com/you/your-app.')
+    .transform((link) => (link ? parseRepo(link)! : '')),
+})
 
 export const appLineInput = z.object({ text: words(LIMITS.appLine, 'Type the line first.') })
 

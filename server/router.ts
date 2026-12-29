@@ -4,7 +4,7 @@ import * as apps from './existing-app.js'
 import {
   answerInput,
   appLineInput,
-  appTextInput,
+  appSourcesInput,
   email,
   fileInput,
   LIMITS,
@@ -77,16 +77,18 @@ const ownerRouter = router({
     .input(byId.extend({ topicId: z.uuid() }))
     .mutation(({ ctx, input }) => projects.removeTopic(ctx.deps.db, ctx.user.id, input.id, input.topicId)),
   app: ownerProcedure.input(byId).query(({ ctx, input }) => apps.ownerApp(ctx.deps, ctx.user.id, input.id)),
-  saveAppText: ownerProcedure
-    .input(byId.extend(appTextInput.shape))
-    .mutation(({ ctx, input }) => apps.saveText(ctx.deps, ctx.user.id, input.id, input.pasted)),
+  saveAppSources: ownerProcedure
+    .input(byId.extend(appSourcesInput.shape))
+    .mutation(({ ctx, input: { id, ...typed } }) => apps.saveSources(ctx.deps, ctx.user.id, id, typed)),
   addAppFile: ownerProcedure
     .input(byId.extend({ file: fileInput }))
     .mutation(({ ctx, input }) => apps.addFile(ctx.deps, ctx.user.id, input.id, input.file)),
   removeAppFile: ownerProcedure
     .input(byId.extend({ fileId: z.uuid() }))
     .mutation(({ ctx, input }) => apps.removeFile(ctx.deps, ctx.user.id, input.id, input.fileId)),
-  readApp: ownerProcedure.input(byId).mutation(({ ctx, input }) => apps.readApp(ctx.deps, ctx.user.id, input.id)),
+  readApp: ownerProcedure
+    .input(byId.extend({ skipRepo: z.boolean().default(false) }))
+    .mutation(({ ctx, input }) => apps.readApp(ctx.deps, ctx.user.id, input.id, input)),
   addAppLine: ownerProcedure
     .input(byId.extend({ section: z.enum(APP_SECTION_KEYS), ...appLineInput.shape }))
     .mutation(({ ctx, input }) => apps.addLine(ctx.deps, ctx.user.id, input.id, input.section, input.text)),
