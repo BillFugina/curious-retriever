@@ -173,12 +173,15 @@ export async function runTurn(
     message,
     state: before,
     review,
+    until,
   }: {
     history: ModelMessage[]
     message: ModelMessage
     state: State
     /** Reads the interview before it ends, and can send the interviewer back to ask more. */
     review?: Reviewer
+    /** When every model call must be over, so there is time left to store the turn. */
+    until?: number
   },
 ): Promise<Turn> {
   const state = structuredClone(before)
@@ -190,7 +193,8 @@ export async function runTurn(
   for (let step = 0; step < MAX_STEPS && Date.now() < deadline; step++) {
     let response: ModelResponse
     try {
-      response = await model.respond({ system: SYSTEM, tools: TOOLS, messages: [...history, ...added] })
+      const signal = until === undefined ? undefined : AbortSignal.timeout(Math.max(0, until - Date.now()))
+      response = await model.respond({ system: SYSTEM, tools: TOOLS, messages: [...history, ...added], signal })
     } catch (error) {
       throw new TurnFailed('broken', costUsd, error instanceof Error ? error.message : String(error))
     }

@@ -42,6 +42,17 @@ describe('the reviewer', () => {
     expect(await review(script.model, input())).toMatchObject({ ok: false, followUps: [] })
   })
 
+  it('gives up when its time runs out', async () => {
+    const slow = {
+      id: 'claude-opus-5-6',
+      respond: ({ signal }: { signal?: AbortSignal }) =>
+        new Promise<never>((_, reject) => {
+          signal!.addEventListener('abort', () => reject(new Error('aborted')))
+        }),
+    }
+    expect(await review(slow, { ...input(), timeMs: 5 })).toMatchObject({ ok: false, followUps: [] })
+  })
+
   it('reads three times at most, the last one only at the end', () => {
     expect(isDue('between', 0, 5)).toBe(false)
     expect(isDue('between', 1, 6)).toBe(true)
@@ -71,8 +82,12 @@ describe('the reviewer', () => {
     addFollowUps(some, [{ topicRef: 't2', question: 'One?', missing: 'numbers' }])
     leaveFollowUpsOpen(some)
     expect(some.items).toMatchObject([
-      { ref: 'f1', kind: 'follow_up', closed: true },
-      { ref: 'f2', kind: 'question', closed: false, topicRef: 't2', text: 'One? (Missing: numbers)' },
+      { ref: 'f1', kind: 'question', closed: false, topicRef: 't2', text: 'One? (Missing: numbers)' },
     ])
+
+    // With the records full, the waiting one is still left open.
+    leaveFollowUpsOpen(full)
+    expect(full.items).toHaveLength(ITEM_LIMIT)
+    expect(full.items.at(-1)).toMatchObject({ kind: 'question', closed: false, text: 'One?' })
   })
 })

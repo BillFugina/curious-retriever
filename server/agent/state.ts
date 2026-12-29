@@ -77,13 +77,12 @@ export function addFollowUps(state: State, followUps: FollowUp[]): Item[] {
 
 export const waitingFollowUps = (state: State) => state.items.filter((i) => i.kind === 'follow_up' && !i.closed)
 
-/** For an interview that ends first: what was still to be asked stays on record as open questions. */
+/**
+ * For an interview that ends first: what was still to be asked stays on record as
+ * open questions. In place, so none is lost when the records are full.
+ */
 export function leaveFollowUpsOpen(state: State) {
-  for (const item of waitingFollowUps(state)) {
-    item.closed = true
-    if (state.items.length >= ITEM_LIMIT) continue
-    state.items.push({ ...item, ref: `f${state.items.length + 1}`, kind: 'question', closed: false })
-  }
+  for (const item of waitingFollowUps(state)) item.kind = 'question'
 }
 
 /** Every project covers these, whatever the owner adds. Together they're the quality bar. */

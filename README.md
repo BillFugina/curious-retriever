@@ -50,7 +50,7 @@ A second agent reads the interview fresh, without the interviewer's reasoning, a
 - It reads as a new session starts, once there are six new answers, and again when the interviewer is about to finish. No background job runs it.
 - It reads three times at most, and the last one is kept for the end. After that the interview ends on what it has.
 - The interviewer can't finish while a follow-up is waiting. If the client wants to stop, what is left stays on record as open questions.
-- If it fails, the interview carries on without it.
+- If it fails, or takes more than 75 seconds, the interview carries on without it. A request reads once at most.
 
 ## Test bench
 

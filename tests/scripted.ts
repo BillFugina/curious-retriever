@@ -30,7 +30,8 @@ export function scripted() {
   const model: Model = {
     id: 'claude-opus-5-6',
     respond: async (request) => {
-      requests.push(structuredClone(request))
+      const { signal, ...sent } = request
+      requests.push({ ...structuredClone(sent), signal })
       const next = queue.shift()
       if (!next) throw new Error('the script ran out')
       if (next instanceof Error) throw next

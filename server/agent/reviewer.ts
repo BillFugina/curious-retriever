@@ -17,6 +17,8 @@ export const BETWEEN_PASSES = REVIEW_PASSES - 1
 export const MIN_NEW_ANSWERS = 6
 /** The most follow-ups one reading can queue. */
 export const FOLLOW_UP_LIMIT = 6
+/** The longest one reading may take, both tries together: the client is waiting. */
+export const REVIEW_MS = 75_000
 
 /** `between` two sessions, or as the interview is about to end. */
 export type ReviewStage = 'between' | 'ending'
@@ -97,6 +99,8 @@ export interface ReviewInput {
   transcript: { question: string; answer: string }[]
   /** The names of the files the client has already sent. */
   files?: string[]
+  /** How long this reading may take. */
+  timeMs?: number
 }
 
 export interface Review {
@@ -131,6 +135,7 @@ export function reviewRequest({ stage, about, notes, state, transcript, files = 
 export async function review(model: Model, input: ReviewInput): Promise<Review> {
   const messages: ModelMessage[] = [{ role: 'user', content: reviewRequest(input) }]
   let costUsd = 0
+  const signal = AbortSignal.timeout(input.timeMs ?? REVIEW_MS)
   const failed = (detail: string): Review => {
     console.error('[review]', detail)
     return { ok: false, followUps: [], costUsd }
@@ -140,7 +145,7 @@ export async function review(model: Model, input: ReviewInput): Promise<Review> 
   for (let step = 0; step < 2; step++) {
     let response: ModelResponse
     try {
-      response = await model.respond({ system: REVIEWER_SYSTEM, tools: REVIEW_TOOLS, messages, once: true })
+      response = await model.respond({ system: REVIEWER_SYSTEM, tools: REVIEW_TOOLS, messages, once: true, signal })
     } catch (error) {
       return failed(error instanceof Error ? error.message : String(error))
     }

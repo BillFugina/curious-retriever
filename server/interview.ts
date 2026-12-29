@@ -5,7 +5,7 @@ import type { Anthropic } from '@anthropic-ai/sdk'
 import { runTurn, TurnFailed, versionOf, type Pending, type Turn } from './agent/engine.js'
 import type { Model, ModelMessage } from './agent/model.js'
 import { briefFor } from './agent/prompt.js'
-import { isDue, review, type ReviewStage } from './agent/reviewer.js'
+import { isDue, review, REVIEW_MS, type ReviewStage } from './agent/reviewer.js'
 import {
   addFollowUps,
   isRequired,
@@ -32,6 +32,12 @@ export const SESSION_ANSWERS = 40
 const BUSY_MS = 310 * 1000
 export const DEFAULT_BUDGET_USD = 10
 const RECENT = 6
+/** Model calls must be over this soon into a request, leaving time to store the turn (vercel.json). */
+const MODEL_MS = 270 * 1000
+/** A reading leaves the interviewer at least this long to ask the next question. */
+const AFTER_REVIEW_MS = 60 * 1000
+/** With less time than this, a reading isn't worth starting. */
+const LEAST_REVIEW_MS = 15 * 1000
 
 const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
 const budgetOf = (deps: Deps) => deps.env.INTERVIEW_BUDGET_USD ?? DEFAULT_BUDGET_USD
@@ -133,7 +139,7 @@ async function saveState(deps: Deps, projectId: string, state: State) {
       .values(state.items.map((i, position) => ({ ...i, projectId, position })))
       .onConflictDoUpdate({
         target: [interviewItem.projectId, interviewItem.ref],
-        set: { closed: sql`excluded.closed` },
+        set: { kind: sql`excluded.kind`, closed: sql`excluded.closed` },
       })
   }
   // Fills a name the owner left blank, and never replaces one.
@@ -263,8 +269,11 @@ async function readBack(
   project: Project,
   stage: ReviewStage,
   state: State,
+  until: number,
   current?: { question: string; answer: string },
 ) {
+  const timeMs = Math.min(REVIEW_MS, until - Date.now() - AFTER_REVIEW_MS)
+  if (timeMs < LEAST_REVIEW_MS) return null
   const row = (await interviewRow(deps, project.id))!
   if (row.costMicros >= budgetOf(deps) * 1e6) return null
   const transcript = await transcriptFor(deps, project.id, current)
@@ -276,7 +285,7 @@ async function readBack(
     .where(eq(attachment.projectId, project.id))
     .orderBy(asc(attachment.createdAt))
   const files = sent.map((f) => f.name)
-  const result = await review(deps.model, { stage, about, notes, state, transcript, files })
+  const result = await review(deps.model, { stage, about, notes, state, transcript, files, timeMs })
   return { ...result, counted: { reviewPasses: row.reviewPasses + 1, reviewedAnswers: transcript.length } }
 }
 
@@ -293,6 +302,7 @@ async function takeTurn(
   reply?: { session: Session; history: ModelMessage[]; pending: Pending; answer: string; files: { id: string }[] },
   carried?: { question: string; answer: string; files: { id: string }[] },
 ) {
+  const until = Date.now() + MODEL_MS
   const state = await loadState(deps, project)
   const { session: previous, asked } = await latest(deps, project.id)
   const number = previous ? previous.number + (reply ? 0 : 1) : 1
@@ -303,6 +313,8 @@ async function takeTurn(
 
   let history: ModelMessage[] = []
   let message: ModelMessage
+  // One reading in a request at most, so two can't use up its time.
+  let read = false
   if (reply) {
     history = reply.history
     message = {
@@ -315,8 +327,9 @@ async function takeTurn(
     }
   } else {
     // A new session is when the reviewer reads what the last one covered, so its follow-ups are in the brief.
-    const found = await readBack(deps, project, 'between', state, current)
+    const found = await readBack(deps, project, 'between', state, until, current)
     if (found) {
+      read = true
       await spend(deps, project.id, found.costUsd)
       if (found.ok) {
         addFollowUps(state, found.followUps)
@@ -351,8 +364,10 @@ async function takeTurn(
       history: sent.slice(0, -1),
       message: sent.at(-1)!,
       state,
+      until,
       review: async (latestState) => {
-        const found = await readBack(deps, project, 'ending', latestState, current)
+        if (read) return null
+        const found = await readBack(deps, project, 'ending', latestState, until, current)
         if (found?.ok) counted = found.counted
         return found
       },
