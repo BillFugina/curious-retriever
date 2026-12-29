@@ -1,7 +1,10 @@
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
+import { Navigate } from 'react-router'
 import { ErrorNote, Field, Form, Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { authClient, errorWords } from '@/lib/auth-client'
+import { trpc } from '@/lib/trpc'
 
 function EmailLinkForm({ button }: { button: string }) {
   const [sentTo, setSentTo] = useState<string | null>(null)
@@ -52,7 +55,15 @@ export function SignIn() {
   )
 }
 
+/**
+ * A link works once, so opening it a second time lands here, sometimes right
+ * after it signed the person in. Then there's nothing to renew.
+ */
 export function LinkExpired() {
+  const me = useQuery(trpc.me.queryOptions())
+
+  if (me.isPending) return <Screen title="One moment…" />
+  if (me.data) return <Navigate to="/" replace />
   return (
     <Screen
       title="This sign-in link has expired"
