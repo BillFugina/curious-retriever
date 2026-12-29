@@ -1,7 +1,8 @@
 import { runTurn, TurnFailed, type Pending, type Turn } from '../server/agent/engine.js'
 import type { Model, ModelMessage, ModelResponse } from '../server/agent/model.js'
 import { briefFor } from '../server/agent/prompt.js'
-import { startingTopics, type Ask, type State } from '../server/agent/state.js'
+import { isDue, review, type ReviewStage } from '../server/agent/reviewer.js'
+import { addFollowUps, startingTopics, type Ask, type State } from '../server/agent/state.js'
 
 /**
  * Runs the interviewer against a stand-in client, without a database. It uses
@@ -63,6 +64,8 @@ export interface Result {
   transcript: Exchange[]
   state: State
   sessions: number
+  /** How many times the reviewer read the interview. */
+  reviews: number
   finished: boolean
   closing: string
   costUsd: number
@@ -96,6 +99,26 @@ export async function runBench(options: Options): Promise<Result> {
   let costUsd = 0
   let closing = ''
   let stopped = 'the interviewer finished'
+  let reviews = 0
+  let reviewedAnswers = 0
+
+  /** The reviewer, on the same rules as the app. */
+  const readBack = async (stage: ReviewStage, latest: State) => {
+    if (!isDue(stage, reviews, transcript.length - reviewedAnswers)) return null
+    const found = await review(interviewer, {
+      stage,
+      about: standIn.about,
+      notes,
+      state: latest,
+      transcript: transcript.map(({ question, answer }) => ({ question, answer })),
+    })
+    if (found.ok) {
+      reviews++
+      reviewedAnswers = transcript.length
+    }
+    return found
+  }
+  const notes = standIn.notes ? [{ title: '', body: standIn.notes }] : []
 
   const apply = (turn: Turn) => {
     state = turn.state
@@ -109,13 +132,18 @@ export async function runBench(options: Options): Promise<Result> {
   const open = async () => {
     session++
     history = []
+    const found = await readBack('between', state)
+    if (found) {
+      costUsd += found.costUsd
+      addFollowUps(state, found.followUps)
+    }
     const message: ModelMessage = {
       role: 'user',
       content: briefFor({
         session,
         ownerName: 'Bill',
         about: standIn.about,
-        notes: standIn.notes ? [{ title: '', body: standIn.notes }] : [],
+        notes,
         state,
         recent: transcript.slice(-6).map(({ question, answer }) => ({ question, answer })),
       }),
@@ -147,14 +175,14 @@ export async function runBench(options: Options): Promise<Result> {
         role: 'user',
         content: [...owed.results, { type: 'tool_result', tool_use_id: owed.askId, content: said.text }],
       }
-      apply(await runTurn(interviewer, { history, message, state }))
+      apply(await runTurn(interviewer, { history, message, state, review: (latest) => readBack('ending', latest) }))
       if (ask && session === 1 && transcript.length === options.firstSession) await open()
     }
   } catch (error) {
     stopped = error instanceof Error ? error.message : String(error)
     if (error instanceof TurnFailed) costUsd += error.costUsd
   }
-  return { transcript, state, sessions: session, finished: closing !== '', closing, costUsd, stopped }
+  return { transcript, state, sessions: session, reviews, finished: closing !== '', closing, costUsd, stopped }
 }
 
 /** A question that asks two things is the interviewer's most common slip. */
@@ -172,6 +200,7 @@ export function report(standIn: StandIn, result: Result, drawn: boolean[] | null
   const count = (status: string) => result.state.topics.filter((t) => t.status === status).length
   const items = (kind: string) => result.state.items.filter((i) => i.kind === kind && !i.closed)
   const two = result.transcript.filter((e) => doubled(e.question))
+  const followUps = result.state.items.filter((i) => i.kind === 'follow_up')
   const list = (kind: string) =>
     items(kind)
       .map((i) => `- ${i.priority ? `(${i.priority}) ` : ''}${i.text}`)
@@ -187,6 +216,7 @@ ${settings}
 | Questions answered | ${result.transcript.length} |
 | Topics covered / left open / skipped / total | ${count('covered')} / ${count('open')} / ${count('skipped')} / ${result.state.topics.length} |
 | Requirements / open questions / conflicts | ${items('requirement').length} / ${items('question').length} / ${items('conflict').length} |
+| Reviewer passes / follow-ups queued | ${result.reviews} / ${followUps.length} |
 | Questions that may ask two things | ${two.length} |
 | Hidden facts drawn out | ${drawn ? `${drawn.filter(Boolean).length} of ${drawn.length}` : 'not judged'} |
 | Cost | $${result.costUsd.toFixed(2)} |
@@ -202,6 +232,10 @@ ${list('requirement')}
 ## Open questions
 
 ${list('question')}
+
+## Follow-ups from the reviewer
+
+${followUps.map((i) => `- ${i.text}`).join('\n') || '- none'}
 
 ## Skipped topics
 

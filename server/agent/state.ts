@@ -1,8 +1,8 @@
 /** What carries from one session to the next, apart from the transcript. */
 
 export type TopicStatus = 'todo' | 'active' | 'covered' | 'open' | 'skipped'
-/** `skipped` holds why a topic was left out. */
-export type ItemKind = 'answer' | 'question' | 'conflict' | 'requirement' | 'skipped'
+/** `skipped` holds why a topic was left out. `follow_up` is a question the reviewer queued. */
+export type ItemKind = 'answer' | 'question' | 'conflict' | 'requirement' | 'skipped' | 'follow_up'
 export type Priority = '' | 'must' | 'should' | 'could'
 
 export interface Topic {
@@ -46,6 +46,44 @@ export const ITEM_LIMIT = 600
  * standard ones, with some left for the interviewer's own.
  */
 export const TOPIC_LIMIT = 160
+
+/** A question the reviewer wants asked, and what is missing without it. */
+export interface FollowUp {
+  topicRef: string
+  question: string
+  missing: string
+}
+
+/** Queues follow-ups for the interviewer, and says which ones there was room for. */
+export function addFollowUps(state: State, followUps: FollowUp[]): Item[] {
+  const added: Item[] = []
+  for (const { topicRef, question, missing } of followUps) {
+    if (state.items.length >= ITEM_LIMIT) break
+    const topic = state.topics.find((t) => t.ref === topicRef) ?? state.topics[0]
+    if (!topic) break
+    const item: Item = {
+      ref: `f${state.items.length + 1}`,
+      topicRef: topic.ref,
+      kind: 'follow_up',
+      text: missing ? `${question} (Missing: ${missing})` : question,
+      priority: '',
+      closed: false,
+    }
+    state.items.push(item)
+    added.push(item)
+  }
+  return added
+}
+
+export const waitingFollowUps = (state: State) => state.items.filter((i) => i.kind === 'follow_up' && !i.closed)
+
+/**
+ * For an interview that ends first: what was still to be asked stays on record as
+ * open questions. In place, so none is lost when the records are full.
+ */
+export function leaveFollowUpsOpen(state: State) {
+  for (const item of waitingFollowUps(state)) item.kind = 'question'
+}
 
 /** Every project covers these, whatever the owner adds. Together they're the quality bar. */
 export const STANDARD_TOPICS = [

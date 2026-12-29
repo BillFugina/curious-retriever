@@ -3,7 +3,18 @@ import { z } from 'zod'
 import { costOf } from './cost.js'
 import type { Model, ModelMessage, ModelResponse, ToolResult } from './model.js'
 import { SYSTEM, TOOLS } from './prompt.js'
-import { ITEM_LIMIT, TOPIC_LIMIT, type Ask, type Item, type ItemKind, type State } from './state.js'
+import type { Reviewer } from './reviewer.js'
+import {
+  addFollowUps,
+  ITEM_LIMIT,
+  leaveFollowUpsOpen,
+  TOPIC_LIMIT,
+  waitingFollowUps,
+  type Ask,
+  type Item,
+  type ItemKind,
+  type State,
+} from './state.js'
 
 /**
  * One turn of the interviewer: everything between the client's answer and the
@@ -74,7 +85,7 @@ const INPUTS = {
     choices: z.array(line(200)).max(6),
     topic_ref: z.string(),
   }),
-  finish_interview: z.object({ closing: line(1500) }),
+  finish_interview: z.object({ closing: line(1500), client_asked_to_stop: z.boolean().default(false) }),
 }
 type ToolName = keyof typeof INPUTS
 
@@ -157,17 +168,33 @@ const isTool = (name: string): name is ToolName => Object.hasOwn(INPUTS, name)
 
 export async function runTurn(
   model: Model,
-  { history, message, state: before }: { history: ModelMessage[]; message: ModelMessage; state: State },
+  {
+    history,
+    message,
+    state: before,
+    review,
+    until,
+  }: {
+    history: ModelMessage[]
+    message: ModelMessage
+    state: State
+    /** Reads the interview before it ends, and can send the interviewer back to ask more. */
+    review?: Reviewer
+    /** When every model call must be over, so there is time left to store the turn. */
+    until?: number
+  },
 ): Promise<Turn> {
   const state = structuredClone(before)
   const added: ModelMessage[] = [message]
-  const deadline = Date.now() + TURN_DEADLINE_MS
+  let deadline = Date.now() + TURN_DEADLINE_MS
   let costUsd = 0
+  let reviewed = false
 
   for (let step = 0; step < MAX_STEPS && Date.now() < deadline; step++) {
     let response: ModelResponse
     try {
-      response = await model.respond({ system: SYSTEM, tools: TOOLS, messages: [...history, ...added] })
+      const signal = until === undefined ? undefined : AbortSignal.timeout(Math.max(0, until - Date.now()))
+      response = await model.respond({ system: SYSTEM, tools: TOOLS, messages: [...history, ...added], signal })
     } catch (error) {
       throw new TurnFailed('broken', costUsd, error instanceof Error ? error.message : String(error))
     }
@@ -186,7 +213,7 @@ export async function runTurn(
 
     const results: ToolResult[] = []
     let ask: (Ask & { id: string }) | null = null
-    let closing: { id: string; text: string } | null = null
+    let closing: { id: string; text: string; stopped: boolean } | null = null
     const failed = (id: string, why: string) =>
       results.push({ type: 'tool_result', tool_use_id: id, content: why, is_error: true })
 
@@ -205,8 +232,13 @@ export async function runTurn(
             const list = untouched.map((t) => t.ref).join(', ')
             throw new Refusal(`Not yet: ${list} are not covered or open. Ask about them, or mark them open.`)
           }
-          const { closing: text } = INPUTS.finish_interview.parse(call.input)
-          closing = { id: call.id, text }
+          const { closing: text, client_asked_to_stop: stopped } = INPUTS.finish_interview.parse(call.input)
+          const waiting = waitingFollowUps(state).map((i) => i.ref)
+          if (waiting.length && !stopped) {
+            const list = waiting.join(', ')
+            throw new Refusal(`Not yet: ${list} are follow-ups still to ask. Ask them, or close any already answered.`)
+          }
+          closing = { id: call.id, text, stopped }
         } else {
           results.push({ type: 'tool_result', tool_use_id: call.id, content: record(state, call.name, call.input) })
         }
@@ -217,7 +249,27 @@ export async function runTurn(
       }
     }
 
+    // The reviewer reads the interview before it ends, unless the client asked to stop.
+    if (closing && !closing.stopped && review && !reviewed) {
+      reviewed = true
+      const started = Date.now()
+      const found = await review(structuredClone(state))
+      // The reviewer's time isn't the interviewer's.
+      deadline += Date.now() - started
+      costUsd += found?.costUsd ?? 0
+      const queued = addFollowUps(state, found?.followUps ?? [])
+      if (queued.length) {
+        const list = queued.map((i) => `${i.ref} (topic ${i.topicRef}): ${i.text}`).join('\n')
+        failed(
+          closing.id,
+          `Not yet. A second reader found gaps:\n${list}\nAsk about them one at a time. In your next recap, tell the client there are a few last things to check.`,
+        )
+        closing = null
+      }
+    }
+
     if (closing) {
+      if (closing.stopped) leaveFollowUpsOpen(state)
       if (ask) failed(ask.id, 'The interview is finished, so this was not shown.')
       return { added, state, ask: null, closing: closing.text, pending: null, costUsd }
     }
