@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
@@ -317,7 +318,11 @@ describe.skipIf(!url)('changes to an app that exists', () => {
     expect(sent.at(-1)!.text).toContain('confirmed the list of changes')
 
     await app.signOff({ id, version: 1 })
+    // What the owner confirms later isn't what this list was written against.
+    await app.addAppLine({ id, section: 'can', text: 'Added after signing.' })
+    await app.confirmApp({ id, revision: (await app.app({ id })).revision })
     const { markdown } = await app.exportDocument({ id, version: 1 })
+    expect(markdown).not.toContain('Added after signing')
     expect(markdown).toContain('# Bakery: changes')
     expect(markdown).toContain('## What it does today')
     expect(markdown).toContain('1. **Change:** Print the list on one page.\n2. **New:** Add a phone order yourself.')
@@ -339,5 +344,16 @@ describe.skipIf(!url)('changes to an app that exists', () => {
     if (fixed.stage !== 'written') throw new Error(fixed.stage)
     expect(fixed.parts[0]!.lines).toEqual([{ label: 'Change', text: 'Text me.', changed: true }])
     await expect(client.fixPart({ id, version: 1, key: 'goals', correction: 'x' })).rejects.toThrow('moved on')
+  })
+
+  it('gives a summary confirmed before the upgrade to the client', async () => {
+    const id = await project()
+    await (await owner()).saveAppSources({ id, repo: '', pasted: 'Orders.' })
+    const found = await read(id)
+    await db.update(schema.existingApp).set({ checkedAt: new Date() }).where(eq(schema.existingApp.projectId, id))
+    const migration = readFileSync('drizzle/0013_list_app.sql', 'utf8')
+    await db.execute(sql.raw(migration.split('--> statement-breakpoint')[1]!))
+    const [row] = await db.select().from(schema.existingApp).where(eq(schema.existingApp.projectId, id))
+    expect(row!.checked).toEqual(found.summary!.lines.map(({ section, text }) => ({ section, text })))
   })
 })

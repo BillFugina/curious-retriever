@@ -92,6 +92,13 @@
       "when": 1798584043215,
       "tag": "0012_checked_app",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798584571433,
+      "tag": "0013_list_app",
+      "breakpoints": true
     }
   ]
 }

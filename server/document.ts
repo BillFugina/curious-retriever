@@ -103,7 +103,7 @@ async function writeVersion(deps: Deps, projectId: string) {
       .insert(prdPart)
       .values(keys.map((key) => ({ projectId, version, key, lines: parts[key] ?? [] })))
       .onConflictDoNothing()
-    await deps.db.insert(prd).values({ projectId, version, records })
+    await deps.db.insert(prd).values({ projectId, version, records, app })
   })
 }
 
@@ -222,6 +222,8 @@ export async function fixPart(
     }
     const revised = await reviseDocument(model, {
       ...(await sourceFor(deps, projectId)),
+      // The app as it was when this list was written, whatever has been confirmed since.
+      ...(document.app && { app: document.app }),
       parts: document.parts,
       reading: key,
       correction,
@@ -313,8 +315,10 @@ export async function exportDocument(deps: Deps, ownerId: string, projectId: str
   const document = await documentVersion(deps.db, projectId, version)
   if (!document) throw refuse('That version isn’t here.')
   const heading = { projectName: found.name, clientName: found.clientName, status: statusOf(document) }
-  const { app } = await agentContext(deps.db, projectId)
-  return file(`${found.name || 'requirements'} v${version}`, toMarkdown(heading, document.parts, app))
+  return file(
+    `${found.name || 'requirements'} v${version}`,
+    toMarkdown(heading, document.parts, document.app ?? undefined),
+  )
 }
 
 /** The document as it would read now, while the interview is still going. Nothing is stored. */

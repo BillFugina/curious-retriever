@@ -574,6 +574,8 @@ export const prd = pgTable(
     version: integer('version').notNull(),
     /** How many records the interview held when it was written. */
     records: integer('records').notNull(),
+    /** For a list of changes to an app: what it did when the list was written. */
+    app: jsonb('app').$type<ShownLine[]>(),
     /** What the client said was wrong, oldest first. */
     corrections: jsonb('corrections').$type<string[]>().notNull().default([]),
     signedOffAt: timestamp('signed_off_at', { withTimezone: true }),

@@ -1,5 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm'
 import { schema, type Db } from './db/client.js'
+import type { ShownLine } from './app-summary.js'
 import { ALL_KEYS, type Line, type PartKey } from './parts.js'
 
 /** Reading the stored document. A version exists once its `prd` row does: its parts are written first. */
@@ -16,6 +17,8 @@ export interface StoredPart {
 export interface StoredDocument {
   version: number
   records: number
+  /** For a list of changes: what the app did when it was written. Null for a requirements document. */
+  app: ShownLine[] | null
   corrections: string[]
   signedOffAt: Date | null
   createdAt: Date
