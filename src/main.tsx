@@ -13,6 +13,7 @@ import { OwnerSetPassword } from '@/pages/owner-set-password'
 import { OwnerSignIn } from '@/pages/owner-sign-in'
 import { OwnerTwoFactor } from '@/pages/owner-two-factor'
 import { LinkExpired } from '@/pages/sign-in'
+import { Ask } from '@/pages/owner/ask'
 import './index.css'
 
 createRoot(document.getElementById('root')!).render(
@@ -27,6 +28,7 @@ createRoot(document.getElementById('root')!).render(
           <Route element={<OwnerOnly />}>
             <Route path="/projects/new" element={<NewProject />} />
             <Route path="/projects/:id" element={<Project />} />
+            <Route path="/projects/:id/ask" element={<Ask />} />
           </Route>
           <Route path="/invite" element={<Invite />} />
           <Route path="/interview/:id" element={<Interview />} />

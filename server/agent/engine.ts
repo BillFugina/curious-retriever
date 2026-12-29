@@ -38,6 +38,8 @@ export interface Turn {
   state: State
   ask: Ask | null
   closing: string | null
+  /** True when it closed because the client asked to stop. */
+  stopped: boolean
   pending: Pending | null
   costUsd: number
 }
@@ -271,11 +273,11 @@ export async function runTurn(
     if (closing) {
       if (closing.stopped) leaveFollowUpsOpen(state)
       if (ask) failed(ask.id, 'The interview is finished, so this was not shown.')
-      return { added, state, ask: null, closing: closing.text, pending: null, costUsd }
+      return { added, state, ask: null, closing: closing.text, stopped: closing.stopped, pending: null, costUsd }
     }
     if (ask) {
       const { id, ...shown } = ask
-      return { added, state, ask: shown, closing: null, pending: { askId: id, results }, costUsd }
+      return { added, state, ask: shown, closing: null, stopped: false, pending: { askId: id, results }, costUsd }
     }
     added.push({ role: 'user', content: results })
   }

@@ -1,0 +1,99 @@
+import { QueryClientProvider } from '@tanstack/react-query'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { queryClient, trpc } from '@/lib/trpc'
+import { Ask } from '@/pages/owner/ask'
+import { Project } from '@/pages/owner/project'
+
+const id = '00000000-0000-4000-8000-000000000000'
+
+/** Draws a page from data already in the cache, the way it would look once loaded. */
+function page(path: string, wide = false) {
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: wide }) })
+  return renderToStaticMarkup(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/projects/:id" element={<Project />} />
+          <Route path="/projects/:id/ask" element={<Ask />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+const project = {
+  project: { id, name: 'Bakery pre-orders', clientName: 'Rosa', clientEmail: 'rosa@example.com', about: '' },
+  notes: [],
+  topics: [],
+  ownerName: 'Bill',
+}
+const interview = {
+  stage: 'open',
+  answered: 3,
+  sessions: 2,
+  lastAnsweredAt: new Date(),
+  done: 1,
+  total: 2,
+  currentRef: 't2',
+  topics: [
+    { ref: 't1', title: 'The problem today', status: 'covered', yours: false, records: [] },
+    {
+      ref: 't2',
+      title: 'Pickup times',
+      status: 'active',
+      yours: true,
+      records: [{ ref: 'f1', kind: 'requirement', text: 'Pick a time when ordering', priority: 'must' }],
+    },
+  ],
+  toSortOut: [{ ref: 'f2', kind: 'conflict', text: '40 loaves or 60?', priority: '', topic: 'Pickup times' }],
+  waiting: [{ id, text: 'Do cafes pay monthly?', topic: '' }],
+}
+
+describe('the owner’s screens', () => {
+  beforeEach(() => {
+    queryClient.setQueryData(trpc.owner.project.queryKey({ id }), project as never)
+    queryClient.setQueryData(trpc.owner.interview.queryKey({ id }), interview as never)
+  })
+  afterEach(() => {
+    queryClient.clear()
+    vi.unstubAllGlobals()
+  })
+
+  it('shows how the interview is going on a phone', () => {
+    const html = page(`/projects/${id}`)
+    for (const words of [
+      'last answered just now',
+      'of 2 topics done',
+      '40 loaves or 60?',
+      'Ask Rosa',
+      'Talking about it',
+      'Add a question',
+      'waiting to be asked',
+    ]) {
+      expect(html).toContain(words)
+    }
+    expect(html).not.toContain('Pick a time when ordering')
+  })
+
+  it('gives one topic its own screen on a phone', () => {
+    const html = page(`/projects/${id}?tab=interview&topic=t2`)
+    expect(html).toContain('You asked for this topic · Talking about it')
+    expect(html).toContain('Must have')
+    expect(html).not.toContain('To sort out')
+  })
+
+  it('puts the current topic beside the list on a laptop', () => {
+    const html = page(`/projects/${id}`, true)
+    expect(html).toContain('To sort out')
+    expect(html).toContain('Pick a time when ordering')
+  })
+
+  it('lists what is waiting under the new question', () => {
+    const html = page(`/projects/${id}/ask`)
+    expect(html).toContain('Ask Rosa something')
+    expect(html).toContain('the next time Rosa answers or comes back')
+    expect(html).toContain('Do cafes pay monthly?')
+  })
+})

@@ -7,8 +7,11 @@ export function Screen({
   hint,
   action,
   above,
+  wide,
   children,
 }: {
+  /** On a laptop, room for two columns. */
+  wide?: boolean
   title: string
   hint?: ReactNode
   /** A quiet link in the header, like "Sign out". */
@@ -18,7 +21,9 @@ export function Screen({
   children?: ReactNode
 }) {
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-[640px] flex-col gap-4.5 px-5 pt-4 pb-6">
+    <main
+      className={`mx-auto flex min-h-dvh w-full max-w-[640px] flex-col gap-4.5 px-5 pt-4 pb-6 ${wide ? 'lg:max-w-[1040px]' : ''}`}
+    >
       <header className="flex min-h-11 items-center justify-between gap-4 text-base font-bold">
         <span>Curious Retriever</span>
         {action}

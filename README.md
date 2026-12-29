@@ -2,7 +2,7 @@
 
 An agent interviews a client and writes the requirements document they confirm.
 
-Steps 1 to 5 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, the interview and its test bench, the reviewer, then the requirements document.
+Steps 1 to 6 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, the interview and its test bench, the reviewer, the requirements document, then the owner’s screens.
 
 ## Run it locally
 
@@ -51,6 +51,14 @@ A second agent reads the interview fresh, without the interviewer's reasoning, a
 - It reads three times at most, and the last one is kept for the end. After that the interview ends on what it has.
 - The interviewer can't finish while a follow-up is waiting. If the client wants to stop, what is left stays on record as open questions.
 - If it fails, or takes more than 75 seconds, the interview carries on without it. A request reads once at most.
+
+## Following and steering an interview
+
+A project has three tabs for the owner: how the interview is going (topics, what is still open and what disagrees), the transcript with the files the client sent, and the setup.
+
+- The owner can add a question at any time. It becomes one of the reviewer's kind of follow-up, asked in the interviewer's words without the owner's name, and the interview can't finish while it waits. The client's next answer opens a new session, which carries it.
+- A question added after the interview has ended waits for another round.
+- The transcript never shows what a client has typed or attached but not sent.
 
 ## The requirements document
 
