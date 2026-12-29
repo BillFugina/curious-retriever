@@ -1,5 +1,5 @@
 import { TRPCError } from '@trpc/server'
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, notExists, or, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { ProjectKind } from './app-summary.js'
 import type { Model } from './agent/model.js'
@@ -144,6 +144,31 @@ export async function updateProject(
   await db.delete(invitation).where(eq(invitation.projectId, id))
   // Nor were the new one's reminders used up by the old one's.
   await db.delete(alert).where(and(eq(alert.projectId, id), inArray(alert.kind, [...REMINDER_KINDS])))
+}
+
+/**
+ * Removes a project for good. What is kept about it hangs off its row, so the database takes that with it.
+ * The client's sign-in goes too, unless another project uses it.
+ */
+export async function deleteProject(db: Db, ownerId: string, id: string) {
+  const found = await ownProject(db, ownerId, id)
+  // A try the owner approved keeps its row, so that address still gets only one. Its words about the idea go.
+  await db.update(trial).set({ summary: null }).where(eq(trial.projectId, id))
+  const elsewhere = db
+    .select({ id: project.id })
+    .from(project)
+    .where(and(ne(project.id, id), or(eq(project.clientId, user.id), eq(project.clientEmail, user.email))))
+  // The account goes first: should this stop halfway, the project is still listed and can be deleted again.
+  await db.delete(user).where(
+    and(
+      or(eq(user.email, found.clientEmail), found.clientId ? eq(user.id, found.clientId) : undefined),
+      // Never an owner, past or present: theirs would take their projects with it. A former one keeps two factors.
+      ne(user.role, 'owner'),
+      sql`${user.twoFactorEnabled} is not true`,
+      notExists(elsewhere),
+    ),
+  )
+  await db.delete(project).where(eq(project.id, id))
 }
 
 export async function addNote(db: Db, ownerId: string, id: string, input: z.infer<typeof noteInput>) {

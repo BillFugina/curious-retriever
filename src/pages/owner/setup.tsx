@@ -11,6 +11,7 @@ import { ago } from '@/lib/ago'
 import { useRefresh } from '@/lib/owner-refresh'
 import { submitting } from '@/lib/submitting'
 import { trpc } from '@/lib/trpc'
+import { DeleteProject } from '@/pages/owner/delete-project'
 import { noteInput, ownerName, projectDetails, topicInput } from '../../../server/inputs'
 import type { AppRouter } from '../../../server/router'
 
@@ -274,7 +275,7 @@ function Reminders({ project, reminder }: { project: Detail['project']; reminder
 }
 
 /** What the owner tells the interview before and while it runs, and the invitation. */
-export function Setup({ detail }: { detail: Detail }) {
+export function Setup({ detail, answered }: { detail: Detail; answered: number }) {
   const { project, notes, topics } = detail
   return (
     <>
@@ -293,6 +294,7 @@ export function Setup({ detail }: { detail: Detail }) {
         </>
       )}
       <Details key={project.id} project={project} />
+      <DeleteProject key={`delete-${project.id}`} project={project} answered={answered} />
     </>
   )
 }

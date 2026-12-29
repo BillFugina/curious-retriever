@@ -6,6 +6,7 @@ import { Remove } from '@/components/remove'
 import { queryClient, trpc } from '@/lib/trpc'
 import { Connect } from '@/pages/owner/agent'
 import { Ask } from '@/pages/owner/ask'
+import { DeleteWarning } from '@/pages/owner/delete-project'
 import { Project } from '@/pages/owner/project'
 
 const id = '00000000-0000-4000-8000-000000000000'
@@ -121,6 +122,14 @@ describe('the owner’s screens', () => {
       expect(html).toContain(words)
     }
     expect(html).not.toContain('Transcript')
+  })
+
+  it('offers to delete the project, and says what goes first', () => {
+    expect(page(`/projects/${id}?tab=setup`)).toContain('Delete project')
+    const html = renderToStaticMarkup(<DeleteWarning project={project.project} answered={3} />)
+    for (const words of ['Delete Bakery pre-orders?', 'Rosa has given 3 answers.', 'You can’t undo it.']) {
+      expect(html).toContain(words)
+    }
   })
 
   it('lists what is waiting under the new question', () => {

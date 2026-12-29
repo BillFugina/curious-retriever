@@ -278,6 +278,45 @@ describe.skipIf(!url)('projects and invitations', () => {
     expect(sent.at(-1)!.text).not.toContain('myself')
   })
 
+  it('deletes a project with what is in it and the client’s sign-in', async () => {
+    const id = await newProject('Bakery orders', 'Bob', BOB)
+    const theatre = await newProject('Theatre seats', 'Ann', ANN)
+    const owner = await callerFor(OWNER)
+    await owner.owner.addNote({ id, title: '', body: 'Sells bread', private: false })
+    await owner.owner.addTopic({ id, text: 'Pickup times' })
+    const token = await invite(id)
+    const signedIn = await accept(token)
+    await owner.owner.deleteProject({ id })
+    await expect(owner.owner.project({ id })).rejects.toThrow('isn’t here')
+    expect((await owner.owner.projects()).map((p) => p.id)).toEqual([theatre])
+    for (const table of [schema.projectNote, schema.projectTopic, schema.invitation]) {
+      expect(await db.select().from(table)).toHaveLength(0)
+    }
+    expect(await db.select().from(schema.user).where(eq(schema.user.email, BOB))).toHaveLength(0)
+    expect(await signedInAs(signedIn)).toBeUndefined()
+  })
+
+  it('keeps a client’s sign-in that another project uses', async () => {
+    const bakery = await newProject('Bakery orders', 'Bob', BOB)
+    const second = await newProject('Second idea', 'Bob', BOB)
+    await invite(bakery)
+    const owner = await callerFor(OWNER)
+    // Not invited yet, but it has their address.
+    await owner.owner.deleteProject({ id: bakery })
+    expect(await db.select().from(schema.user).where(eq(schema.user.email, BOB))).toHaveLength(1)
+    await owner.owner.deleteProject({ id: second })
+    expect(await db.select().from(schema.user).where(eq(schema.user.email, BOB))).toHaveLength(0)
+    expect(await db.select().from(schema.user).where(eq(schema.user.email, OWNER))).toHaveLength(1)
+  })
+
+  it('lets only the owner delete a project', async () => {
+    const id = await newProject('Bakery orders', 'Bob', BOB)
+    await invite(id)
+    await expect((await callerFor(BOB)).owner.deleteProject({ id })).rejects.toThrow('FORBIDDEN')
+    await expect(stranger().owner.deleteProject({ id })).rejects.toThrow('UNAUTHORIZED')
+    expect((await (await callerFor(OWNER)).owner.projects()).map((p) => p.id)).toEqual([id])
+  })
+
   it('will not touch a note through another project', async () => {
     const bakery = await newProject('Bakery orders', 'Bob', BOB)
     const theatre = await newProject('Theatre seats', 'Ann', ANN)
