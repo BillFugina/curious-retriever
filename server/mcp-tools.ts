@@ -8,6 +8,7 @@ import {
   type ServerContext,
 } from '@modelcontextprotocol/server'
 import { TRPCError } from '@trpc/server'
+import { createHash } from 'node:crypto'
 import { z, ZodError } from 'zod'
 import { recordEvent } from './connections.js'
 import { appOrigin } from './env.js'
@@ -415,13 +416,17 @@ export function buildServer({ deps, owner, clientId }: AgentSession): McpServer 
         }
         const inApp = `The owner can sign it off in the app: ${page(id)}`
         if (!canAsk(ctx)) return problem(`This app can’t ask the owner for their yes. ${inApp}`)
-        const reply = ctx.mcpReq.inputResponses?.confirm
-        if (!reply) {
+        // The question is filed under what the document says now, so a yes to other words doesn't count.
+        const asked = `sign_off_${createHash('sha256')
+          .update(JSON.stringify([id, current.version, current.parts]))
+          .digest('hex')
+          .slice(0, 16)}`
+        if (!ctx.mcpReq.inputResponses?.[asked]) {
           const { project } = await app.project({ id })
           const label = project.name || project.clientName || project.clientEmail
           return inputRequired({
             inputRequests: {
-              confirm: inputRequired.elicit({
+              [asked]: inputRequired.elicit({
                 message: `Sign off version ${current.version} of “${label}” as ready to build?`,
                 requestedSchema: {
                   type: 'object',
@@ -432,7 +437,7 @@ export function buildServer({ deps, owner, clientId }: AgentSession): McpServer 
             },
           })
         }
-        const said = acceptedContent<{ sign_off?: unknown }>(ctx.mcpReq.inputResponses, 'confirm')
+        const said = acceptedContent<{ sign_off?: unknown }>(ctx.mcpReq.inputResponses, asked)
         if (said?.sign_off !== true) return problem(`The owner didn’t say yes, so it isn’t signed off. ${inApp}`)
         await app.signOff({ id, version: current.version })
         await did(`Signed off version ${current.version}`, id)

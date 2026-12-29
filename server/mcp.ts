@@ -41,7 +41,7 @@ export function mcpRequest(auth: Auth, deps: Deps, request: Request): Promise<Re
     async (verified, claims) => {
       const userId = typeof claims.sub === 'string' ? claims.sub : ''
       const clientId = typeof claims.azp === 'string' ? claims.azp : ''
-      const owner = userId && clientId ? await ownerBehind(deps.db, userId, clientId) : null
+      const owner = userId && clientId ? await ownerBehind(deps.db, userId, clientId, claims.iat ?? 0) : null
       // Disconnecting in the app removes the approval, so tokens stop working at once.
       if (!owner) return signInAgain(origin, 'This app is not connected. Connect it again to continue.')
       await touch(deps.db, userId, clientId)

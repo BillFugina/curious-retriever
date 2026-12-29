@@ -132,9 +132,8 @@ describe.skipIf(!url)('the owner’s agent', () => {
     }
   }
 
-  const connect = async (cookie: string, leaveOut: string[] = []) => {
-    const { body } = await register()
-    const clientId = body.client_id
+  const connect = async (cookie: string, leaveOut: string[] = [], known?: string) => {
+    const clientId = known ?? (await register()).body.client_id
     const { verifier, location } = await authorize(clientId, cookie, leaveOut)
     expect(location.pathname).toBe('/connect')
     const consent = await post('/oauth2/consent', { accept: true, oauth_query: location.search.slice(1) }, cookie)
@@ -404,15 +403,33 @@ describe.skipIf(!url)('the owner’s agent', () => {
     const can = { elicitation: { form: {} } }
     const asked = await rpc(access, 'tools/call', params, can)
     expect(asked.result).toMatchObject({ resultType: 'input_required' })
-    expect(asked.result!.inputRequests!.confirm!.params.message).toContain('Sign off version 1')
+    const [[key, question]] = Object.entries(asked.result!.inputRequests!) as [
+      [string, { params: { message: string } }],
+    ]
+    expect(question.params.message).toContain('Sign off version 1')
 
-    const answer = (confirm: unknown) => rpc(access, 'tools/call', { ...params, inputResponses: { confirm } }, can)
+    const answer = (reply: unknown, under = key) =>
+      rpc(access, 'tools/call', { ...params, inputResponses: { [under]: reply } }, can)
     const owner = await callerFor(OWNER)
     const signedOff = async () => (await owner.owner.document({ id })).current!.signedOffAt
     await answer({ action: 'decline' })
     await answer({ action: 'accept', content: { sign_off: false } })
     expect(await signedOff()).toBeNull()
-    await answer({ action: 'accept', content: { sign_off: true } })
+
+    // The client changes a part while the question is open: the yes was to other words, so it asks again.
+    script.say(reply([call('rewrite_parts', { parts: [{ key: 'users', lines: [{ label: '', text: 'Bob' }] }] })]))
+    await bob.client.fixPart({ id, version: 1, key: 'users', correction: 'Only me' })
+    const changed = await bob.client.document({ id })
+    if (changed.stage !== 'written') throw new Error(changed.stage)
+    const users = changed.parts.find((p) => p.key === 'users')!
+    await bob.client.checkPart({ id, version: 1, key: 'users', revision: users.revision })
+    const again = await answer({ action: 'accept', content: { sign_off: true } })
+    expect(again.result).toMatchObject({ resultType: 'input_required' })
+    expect(await signedOff()).toBeNull()
+
+    const [fresh] = Object.keys(again.result!.inputRequests!)
+    expect(fresh).not.toBe(key)
+    await answer({ action: 'accept', content: { sign_off: true } }, fresh)
     expect(await signedOff()).toBeInstanceOf(Date)
   })
 
@@ -424,6 +441,18 @@ describe.skipIf(!url)('the owner’s agent', () => {
     const renewed = await token({ grant_type: 'refresh_token', refresh_token: refresh, client_id: clientId })
     expect(renewed.status).not.toBe(200)
     expect((await owner.owner.agent()).apps).toEqual([])
+  })
+
+  it('keeps a token from before Disconnect dead when the same app is approved again', async () => {
+    const cookie = await signInOwner()
+    const first = await connect(cookie)
+    const owner = await callerFor(OWNER)
+    await owner.owner.disconnectApp({ clientId: first.clientId })
+    // Tokens are stamped in whole seconds, so let one pass, as a person signing in again would.
+    await new Promise((done) => setTimeout(done, 1100))
+    const second = await connect(cookie, [], first.clientId)
+    expect((await rpc(second.access, 'tools/list')).status).toBe(200)
+    expect((await rpc(first.access, 'tools/list')).status).toBe(401)
   })
 
   it('stays connected after the owner signs out of the browser', async () => {

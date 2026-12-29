@@ -9,9 +9,10 @@ const enabled = sql`coalesce(${oauthClient.disabled}, false) = false`
 
 /**
  * May this app act as this person right now? Asked on every call, so a
- * disconnect works at once, even for a token that hasn't run out.
+ * disconnect works at once, even for a token that hasn't run out. A token from
+ * before the current approval stays dead if the same app is approved again.
  */
-export async function ownerBehind(db: Db, userId: string, clientId: string) {
+export async function ownerBehind(db: Db, userId: string, clientId: string, issuedAt: number) {
   const [found] = await db
     .select({
       id: user.id,
@@ -19,13 +20,17 @@ export async function ownerBehind(db: Db, userId: string, clientId: string) {
       email: user.email,
       role: user.role,
       twoFactorEnabled: user.twoFactorEnabled,
+      approvedAt: oauthConsent.createdAt,
     })
     .from(oauthConsent)
     .innerJoin(oauthClient, eq(oauthClient.clientId, oauthConsent.clientId))
     .innerJoin(user, eq(user.id, oauthConsent.userId))
     .where(and(eq(oauthConsent.userId, userId), eq(oauthConsent.clientId, clientId), enabled))
+    .orderBy(desc(oauthConsent.createdAt))
     .limit(1)
-  return found?.role === 'owner' && found.twoFactorEnabled === true ? found : null
+  if (found?.role !== 'owner' || found.twoFactorEnabled !== true) return null
+  // A token's time is in whole seconds.
+  return issuedAt >= Math.floor(found.approvedAt.getTime() / 1000) ? found : null
 }
 
 export async function touch(db: Db, userId: string, clientId: string) {
