@@ -41,12 +41,14 @@ export function Invite() {
   // Used or expired. Someone already signed in as a client has nothing to renew.
   if (!invitation.data) return me.data?.role === 'client' ? <Navigate to="/" replace /> : <LinkExpired />
 
-  const { projectName, ownerName } = invitation.data
+  const { projectName, about, ownerName } = invitation.data
   return (
     <Screen
       title={`${ownerName} invited you`}
-      hint={`To talk through what you need for ${projectName}. You go at your own pace, and ${ownerName} can read what you write.`}
+      hint={`To chat with an AI agent about your software project, so ${ownerName} can help you make it happen. You go at your own pace, and ${ownerName} can read what you write.`}
     >
+      {projectName && <p className="leading-6 font-bold break-words">{projectName}</p>}
+      {about && <p className="leading-6 break-words whitespace-pre-wrap">{about}</p>}
       {me.data && (
         <p className="leading-6">
           You’re signed in as <strong>{me.data.email}</strong>. Opening this signs that account out here.

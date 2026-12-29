@@ -3,13 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
 import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
-import { TextAreaField, TextField } from '@/components/form-fields'
+import { SHOWN_TO_CLIENT, TextAreaField, TextField } from '@/components/form-fields'
 import { LoadProblem } from '@/components/load-problem'
 import { ErrorNote, Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
-import { invitationStatus } from '@/lib/project-status'
+import { invitationStatus, projectLabels } from '@/lib/project-status'
 import { trpc } from '@/lib/trpc'
-import { clientInput, noteInput, ownerName, topicInput } from '../../../server/inputs'
+import { noteInput, ownerName, projectDetails, topicInput } from '../../../server/inputs'
 import type { AppRouter } from '../../../server/router'
 
 type Detail = inferRouterOutputs<AppRouter>['owner']['project']
@@ -183,13 +183,18 @@ function Topics({ id, topics }: { id: string; topics: Detail['topics'] }) {
   )
 }
 
-function Client({ project }: { project: Detail['project'] }) {
+function Details({ project }: { project: Detail['project'] }) {
   const refresh = useRefresh()
-  const save = useMutation(trpc.owner.updateClient.mutationOptions({ onSuccess: refresh }))
+  const save = useMutation(trpc.owner.updateProject.mutationOptions({ onSuccess: refresh }))
 
   const form = useForm({
-    defaultValues: { clientName: project.clientName, clientEmail: project.clientEmail },
-    validators: { onSubmit: clientInput },
+    defaultValues: {
+      clientEmail: project.clientEmail,
+      clientName: project.clientName,
+      name: project.name,
+      about: project.about,
+    },
+    validators: { onSubmit: projectDetails },
     onSubmit: async ({ value }) => {
       await save.mutateAsync({ id: project.id, ...value }).catch(() => null)
     },
@@ -197,9 +202,8 @@ function Client({ project }: { project: Detail['project'] }) {
 
   return (
     <details className="mt-6">
-      <summary className="min-h-11 cursor-pointer py-2.5 font-bold text-link">Change the client</summary>
+      <summary className="min-h-11 cursor-pointer py-2.5 font-bold text-link">Change the details</summary>
       <form noValidate className="flex flex-col gap-4.5 pt-2" onSubmit={submitting(() => form.handleSubmit())}>
-        <form.Field name="clientName">{(field) => <TextField field={field} label="Client’s name" />}</form.Field>
         <form.Field name="clientEmail">
           {(field) => (
             <TextField
@@ -214,10 +218,19 @@ function Client({ project }: { project: Detail['project'] }) {
             />
           )}
         </form.Field>
+        <form.Field name="clientName">
+          {(field) => <TextField field={field} label="Client’s name (optional)" />}
+        </form.Field>
+        <form.Field name="name">
+          {(field) => <TextField field={field} label="Project name (optional)" help={SHOWN_TO_CLIENT} />}
+        </form.Field>
+        <form.Field name="about">
+          {(field) => <TextAreaField field={field} label="About the project (optional)" help={SHOWN_TO_CLIENT} />}
+        </form.Field>
         <ErrorNote message={save.error?.message} />
         {save.isSuccess && <p role="status">Saved.</p>}
         <Button type="submit" variant="link" className="self-start" disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save client'}
+          {save.isPending ? 'Saving…' : 'Save details'}
         </Button>
       </form>
     </details>
@@ -275,10 +288,14 @@ export function Project() {
   if (detail.isError) return <LoadProblem error={detail.error} retry={() => detail.refetch()} />
 
   const { project, notes, topics } = detail.data
+  const { name, clientName, clientEmail } = project
+  const who = clientName ? `${clientName} (${clientEmail})` : clientEmail
+  // The title already shows the first label, so the line under it doesn't say it again.
+  const forWhom = name ? `For ${who}. ` : clientName ? `${clientEmail}. ` : ''
   return (
     <Screen
-      title={project.name}
-      hint={`For ${project.clientName} (${project.clientEmail}). ${invitationStatus(project)}.`}
+      title={projectLabels(project)[0]!}
+      hint={`${forWhom}${invitationStatus(project)}.`}
       action={
         <Button variant="link" asChild>
           <Link to="/">All projects</Link>
@@ -288,7 +305,7 @@ export function Project() {
       <Notes id={project.id} notes={notes} />
       <Topics id={project.id} topics={topics} />
       <Invitation project={project} savedName={detail.data.ownerName} />
-      <Client key={project.id} project={project} />
+      <Details key={project.id} project={project} />
     </Screen>
   )
 }

@@ -92,7 +92,11 @@ describe.skipIf(!url)('projects and invitations', () => {
     expect(sent).toHaveLength(0)
     const token = await invite(id)
     expect(sent.at(-1)!.to).toBe(BOB)
-    expect(await stranger().invitation({ token })).toEqual({ projectName: 'Bakery orders', ownerName: 'Bill' })
+    expect(await stranger().invitation({ token })).toEqual({
+      projectName: 'Bakery orders',
+      about: '',
+      ownerName: 'Bill',
+    })
 
     const first = await accept(token)
     expect(await first.clone().json()).toEqual({ projectId: id })
@@ -199,7 +203,7 @@ describe.skipIf(!url)('projects and invitations', () => {
     const id = await newProject('Bakery orders', 'Bob', BOB)
     const token = await invite(id)
     const bob = await callerFor(BOB)
-    await (await callerFor(OWNER)).owner.updateClient({ id, clientName: 'Ann', clientEmail: ANN })
+    await (await callerFor(OWNER)).owner.updateProject({ id, clientName: 'Ann', clientEmail: ANN, name: '', about: '' })
     await expect(bob.client.project({ id })).rejects.toThrow('isn’t here')
     expect((await accept(token)).status).toBe(400)
   })
@@ -213,6 +217,46 @@ describe.skipIf(!url)('projects and invitations', () => {
     expect(await signedInAs(response)).toBeUndefined()
   })
 
+  it('needs only an address, and the invitation still reads well', async () => {
+    const owner = await callerFor(OWNER)
+    const { id } = await owner.owner.createProject({ clientEmail: BOB })
+    const token = await invite(id)
+    const { subject, text } = sent.at(-1)!
+    expect(subject).toBe('Bill invited you to chat about your software project')
+    expect(text.startsWith('Hi,\n\nBill is inviting you to chat with an AI agent about your software project')).toBe(
+      true,
+    )
+    expect(text).not.toContain('Project:')
+    expect(text).not.toContain('describes it')
+    expect(text).not.toContain('\n\n\n')
+    expect(await signedInAs(await accept(token))).toBe(BOB)
+    await expect((await callerFor(BOB)).client.project({ id })).resolves.toMatchObject({ name: '', clientName: '' })
+  })
+
+  it('puts the details the owner gave into the invitation', async () => {
+    const owner = await callerFor(OWNER)
+    const { id } = await owner.owner.createProject({ clientEmail: BOB })
+    const details = { clientEmail: BOB, clientName: 'Bob', name: 'Bakery orders', about: 'Taking cake orders online.' }
+    await owner.owner.updateProject({ id, ...details })
+    const token = await invite(id)
+    const { subject, text } = sent.at(-1)!
+    expect(subject).toBe('Bill invited you to chat about Bakery orders')
+    expect(text).toContain('Hi Bob,')
+    expect(text).toContain('Project: Bakery orders')
+    expect(text).toContain('How Bill describes it: Taking cake orders online.')
+    expect(await stranger().invitation({ token })).toEqual({
+      projectName: 'Bakery orders',
+      about: 'Taking cake orders online.',
+      ownerName: 'Bill',
+    })
+    expect(await agentContext(db, id)).toMatchObject({ about: 'Taking cake orders online.' })
+  })
+
+  it('still needs a real address', async () => {
+    const owner = await callerFor(OWNER)
+    await expect(owner.owner.createProject({ clientEmail: '' })).rejects.toThrow('Enter an email address')
+  })
+
   it('keeps private notes away from the agents and every note away from the client', async () => {
     const id = await newProject('Bakery orders', 'Bob', BOB)
     const owner = await callerFor(OWNER)
@@ -221,6 +265,7 @@ describe.skipIf(!url)('projects and invitations', () => {
     await owner.owner.addTopic({ id, text: 'Pickup times' })
     expect(await agentContext(db, id)).toEqual({
       name: 'Bakery orders',
+      about: '',
       notes: [{ title: 'From email', body: 'Sells bread' }],
       topics: ['Pickup times'],
     })

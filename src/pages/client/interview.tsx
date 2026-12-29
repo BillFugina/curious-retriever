@@ -19,8 +19,8 @@ export function Interview() {
   const { clientName, name, ownerName } = found.data
   return (
     <Screen
-      title={`Hi ${clientName}`}
-      hint={`This is your space for ${name}. The questions aren’t ready yet.`}
+      title={clientName ? `Hi ${clientName}` : 'Hi there'}
+      hint={`This is your space for ${name || 'your software project'}. The questions aren’t ready yet.`}
       action={<SignOut />}
     >
       <p className="leading-6">

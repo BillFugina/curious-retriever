@@ -2,6 +2,9 @@ import { useId, type ComponentProps } from 'react'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 
+/** Said under each detail that goes into the invitation. */
+export const SHOWN_TO_CLIENT = 'Your client sees this in the invitation.'
+
 /** The parts of a TanStack Form field these controls use. */
 interface TextFieldApi {
   name: string

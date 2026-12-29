@@ -4,7 +4,7 @@ import type { z } from 'zod'
 import { schema, type Db } from './db/client.js'
 import type { EmailSender } from './email/email.js'
 import { appOrigin, type Env } from './env.js'
-import { LIMITS, type clientInput, type noteInput, type projectInput, type topicInput } from './inputs.js'
+import { LIMITS, type noteInput, type projectDetails, type projectInput, type topicInput } from './inputs.js'
 import { INVITATION_DAYS, issueInvitation, retireOlder, withdraw } from './invitations.js'
 
 const { project, projectNote, projectTopic, invitation, user } = schema
@@ -51,6 +51,7 @@ export function listProjects(db: Db, ownerId: string) {
       id: project.id,
       name: project.name,
       clientName: project.clientName,
+      clientEmail: project.clientEmail,
       invitedAt: project.invitedAt,
       openedAt: project.openedAt,
     })
@@ -76,11 +77,16 @@ export async function getProject(db: Db, ownerId: string, id: string) {
 }
 
 /** A new address takes the project away from the old one until a fresh invitation is sent. */
-export async function updateClient({ db, env }: Deps, ownerId: string, id: string, input: z.infer<typeof clientInput>) {
+export async function updateProject(
+  { db, env }: Deps,
+  ownerId: string,
+  id: string,
+  input: z.infer<typeof projectDetails>,
+) {
   notTheOwner(env, input.clientEmail)
   const found = await ownProject(db, ownerId, id)
   if (found.clientEmail === input.clientEmail) {
-    await db.update(project).set({ clientName: input.clientName }).where(eq(project.id, id))
+    await db.update(project).set(input).where(eq(project.id, id))
     return
   }
   // Access goes first: if the second statement fails, no old link still points at an open project.
@@ -142,6 +148,29 @@ async function clientAccount(db: Db, name: string, address: string) {
   return found
 }
 
+/** Reads well with nothing but an address, and gets more personal with each detail the owner gave. */
+function invitationEmail(
+  { name, about, clientName }: { name: string; about: string; clientName: string },
+  fromName: string,
+  link: string,
+  origin: string,
+) {
+  return {
+    subject: `${fromName} invited you to chat about ${name || 'your software project'}`,
+    text: [
+      clientName ? `Hi ${clientName},` : 'Hi,',
+      `${fromName} is inviting you to chat with an AI agent about your software project, so ${fromName} can help you make it happen.`,
+      name && `Project: ${name}`,
+      about && `How ${fromName} describes it: ${about}`,
+      `You go at your own pace, and you can stop and come back. ${fromName} can read what you write.`,
+      `Start here:\n${link}`,
+      `The link works once, for ${INVITATION_DAYS} days. After that, ask for a new one at ${origin} with this email address.`,
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+  }
+}
+
 /**
  * Emails the client a link into their project. Sending again replaces the old
  * link. The project opens to them only once the email has been accepted.
@@ -156,13 +185,7 @@ export async function sendInvitation({ db, env, email }: Deps, ownerId: string, 
   try {
     await email.send({
       to: found.clientEmail,
-      subject: `${fromName} invited you to an interview about ${found.name}`,
-      text: [
-        `Hi ${found.clientName},`,
-        `${fromName} would like to hear what you need for ${found.name}. You answer a few questions at your own pace, and you can stop and come back.`,
-        `Open your interview here:\n${origin}/invite#${token}`,
-        `The link works once, for ${INVITATION_DAYS} days. After that, ask for a new one at ${origin} with this email address.`,
-      ].join('\n\n'),
+      ...invitationEmail(found, fromName, `${origin}/invite#${token}`, origin),
     })
   } catch (error) {
     console.error('[invite] email failed:', error)
@@ -213,7 +236,7 @@ export async function clientProject(db: Db, clientId: string, id: string) {
  * from here and nowhere else, so a private note can't reach either one.
  */
 export async function agentContext(db: Db, id: string) {
-  const [found] = await db.select({ name: project.name }).from(project).where(eq(project.id, id))
+  const [found] = await db.select({ name: project.name, about: project.about }).from(project).where(eq(project.id, id))
   if (!found) throw notFound()
   const notes = await db
     .select({ title: projectNote.title, body: projectNote.body })
@@ -225,5 +248,5 @@ export async function agentContext(db: Db, id: string) {
     .from(projectTopic)
     .where(eq(projectTopic.projectId, id))
     .orderBy(asc(projectTopic.createdAt))
-  return { name: found.name, notes, topics: topics.map((t) => t.text) }
+  return { ...found, notes, topics: topics.map((t) => t.text) }
 }

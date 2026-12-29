@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { clientInput, noteInput, ownerName, projectInput, topicInput } from './inputs.js'
+import { noteInput, ownerName, projectDetails, projectInput, topicInput } from './inputs.js'
 import { peekInvitation } from './invitations.js'
 import * as projects from './projects.js'
 import { ownerProcedure, protectedProcedure, publicProcedure, router } from './trpc.js'
@@ -14,9 +14,9 @@ const ownerRouter = router({
   createProject: ownerProcedure
     .input(projectInput)
     .mutation(({ ctx, input }) => projects.createProject(ctx.deps, ctx.user.id, input)),
-  updateClient: ownerProcedure
-    .input(byId.extend(clientInput.shape))
-    .mutation(({ ctx, input: { id, ...client } }) => projects.updateClient(ctx.deps, ctx.user.id, id, client)),
+  updateProject: ownerProcedure
+    .input(byId.extend(projectDetails.shape))
+    .mutation(({ ctx, input: { id, ...details } }) => projects.updateProject(ctx.deps, ctx.user.id, id, details)),
   addNote: ownerProcedure
     .input(byId.extend(noteInput.shape))
     .mutation(({ ctx, input: { id, ...note } }) => projects.addNote(ctx.deps.db, ctx.user.id, id, note)),

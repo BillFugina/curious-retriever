@@ -106,7 +106,10 @@ export const project = pgTable(
     ownerId: text('owner_id')
       .notNull()
       .references(() => user.id, { onDelete: 'cascade' }),
+    /** The name, the description and the client's name are optional, and empty when not given. */
     name: text('name').notNull(),
+    /** A line or two from the owner. Unlike notes, the client sees it in the invitation. */
+    about: text('about').notNull().default(''),
     clientName: text('client_name').notNull(),
     clientEmail: text('client_email').notNull(),
     /** Set only when an invitation goes out. It alone decides which client can open the project. */
