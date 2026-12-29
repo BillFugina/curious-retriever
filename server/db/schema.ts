@@ -16,6 +16,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { ALERT_KINDS } from '../alert-kinds.js'
 import { PART_KEYS, type Line } from '../parts.js'
+import { TRIAL_STATUSES, type TrialSummary } from '../trial-limits.js'
 
 /** Sign-in tables, as Better Auth expects them. */
 
@@ -612,3 +613,49 @@ export const alert = pgTable(
   },
   (t) => [uniqueIndex('alert_once_idx').on(t.projectId, t.kind, t.key)],
 )
+
+/**
+ * The public trial. A trial is a short interview a stranger starts on an idea of
+ * their own. Its project is kept out of the owner's ordinary screens until the
+ * owner invites them. The row stays after the trial is deleted, holding only a
+ * hash of the address, so one address gets one try.
+ */
+export const trial = pgTable(
+  'trial',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    emailHash: text('email_hash').notNull(),
+    /** Empty once the trial has been deleted. */
+    projectId: uuid('project_id').references(() => project.id, { onDelete: 'set null' }),
+    status: text('status', { enum: TRIAL_STATUSES }).notNull().default('open'),
+    summary: jsonb('summary').$type<TrialSummary>(),
+    requestedAt: timestamp('requested_at', { withTimezone: true }),
+    /** When the owner said yes or no, or began to. */
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('trial_email_idx').on(t.emailHash), uniqueIndex('trial_project_idx').on(t.projectId)],
+)
+
+/** A single-use link that starts a trial. It also counts what the sign-up form has sent. */
+export const trialLink = pgTable('trial_link', {
+  tokenHash: text('token_hash').primaryKey(),
+  email: text('email').notNull(),
+  /** A hash of where the request came from. */
+  ipHash: text('ip_hash').notNull().default(''),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  usedAt: timestamp('used_at', { withTimezone: true }),
+  createdAt: createdAt(),
+})
+
+/** What all trials together have spent on the model in a month, such as "2027-01". */
+export const trialSpend = pgTable('trial_spend', {
+  month: text('month').primaryKey(),
+  costMicros: bigint('cost_micros', { mode: 'number' }).notNull().default(0),
+})
+
+/** Switches the owner flips in the app. */
+export const setting = pgTable('setting', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+})

@@ -9,6 +9,7 @@ import { LIMITS } from './inputs.js'
 import { toMarkdown } from './markdown.js'
 import { PART_KEYS, type Line, type PartKey } from './parts.js'
 import { agentContext, clientProject, ownProject, type Deps } from './projects.js'
+import { trialOf } from './trial-store.js'
 
 /** The requirements document: written from the interview, checked by the client, signed off by the owner. */
 
@@ -46,7 +47,8 @@ const forClient = (document: StoredDocument) => ({
 export async function clientDocument(deps: Deps, clientId: string, projectId: string): Promise<ClientDocument> {
   const { ownerName } = await clientProject(deps.db, clientId, projectId)
   const row = await interviewRow(deps, projectId)
-  if (row?.status !== 'finished') return { ownerName, stage: 'none' }
+  // A trial ends in a one-page summary, never in the document.
+  if (row?.status !== 'finished' || (await trialOf(deps.db, projectId))) return { ownerName, stage: 'none' }
   const document = await documentVersion(deps.db, projectId, row.round)
   if (document) return { ownerName, ...forClient(document) }
   if (busy(row)) return { ownerName, stage: 'writing' }
@@ -103,6 +105,7 @@ async function writeVersion(deps: Deps, projectId: string) {
 
 export async function writeForClient(deps: Deps, clientId: string, projectId: string) {
   await clientProject(deps.db, clientId, projectId)
+  if (await trialOf(deps.db, projectId)) throw refuse('A trial ends in a summary, not a document.')
   await writeVersion(deps, projectId)
   return clientDocument(deps, clientId, projectId)
 }

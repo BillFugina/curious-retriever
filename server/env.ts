@@ -23,6 +23,10 @@ const schema = z.object({
   INTERVIEW_EFFORT: optional(z.enum(EFFORTS)),
   /** The most one project's interview may cost, in dollars. */
   INTERVIEW_BUDGET_USD: optional(z.coerce.number().positive()),
+  /** The public trial's limits, in dollars and tries. The defaults are in trial-limits.ts. */
+  TRIAL_BUDGET_USD: optional(z.coerce.number().positive()),
+  TRIAL_MONTHLY_USD: optional(z.coerce.number().positive()),
+  TRIAL_DAILY: optional(z.coerce.number().int().positive()),
 })
 
 export type Env = z.infer<typeof schema>

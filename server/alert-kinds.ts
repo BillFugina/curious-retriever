@@ -10,6 +10,8 @@ export const ALERT_KINDS = [
   // Emails the owner is owed, which their agent also hears as events.
   'answer_needed',
   'sign_off_ready',
+  // Someone who tried the app asks to be invited. Emailed, and heard as an event.
+  'trial_request',
   // Only an event: the owner did the signing off, so no email.
   'ready_to_build',
   // Emails about a client who has gone quiet.

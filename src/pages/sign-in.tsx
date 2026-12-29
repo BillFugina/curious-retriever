@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { authClient, errorWords } from '@/lib/auth-client'
 import { trpc } from '@/lib/trpc'
 
-function EmailLinkForm({ button }: { button: string }) {
+export function EmailLinkForm({ button, variant }: { button: string; variant?: 'outline' }) {
   const [sentTo, setSentTo] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -40,18 +40,10 @@ function EmailLinkForm({ button }: { button: string }) {
     <Form onSubmit={send}>
       <Field label="Your email" name="email" type="email" autoComplete="email" />
       <ErrorNote message={error} />
-      <Button type="submit" disabled={busy}>
+      <Button type="submit" variant={variant} disabled={busy}>
         {busy ? 'Sending…' : button}
       </Button>
     </Form>
-  )
-}
-
-export function SignIn() {
-  return (
-    <Screen title="Sign in to your interview" hint="Use the address you were invited at. We email you a link.">
-      <EmailLinkForm button="Email me a link" />
-    </Screen>
   )
 }
 

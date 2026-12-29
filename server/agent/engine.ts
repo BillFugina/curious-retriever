@@ -59,9 +59,9 @@ export class TurnFailed extends Error {
  * instructions or tools, and the owner's `context` is in the history, so a note
  * made private or changed must start a new one.
  */
-export const versionOf = (model: Model, context: unknown = null) =>
+export const versionOf = (model: Model, context: unknown = null, system = SYSTEM) =>
   createHash('sha256')
-    .update(JSON.stringify([model.id, SYSTEM, TOOLS, context]))
+    .update(JSON.stringify([model.id, system, TOOLS, context]))
     .digest('hex')
     .slice(0, 16)
 
@@ -176,6 +176,7 @@ export async function runTurn(
     state: before,
     review,
     until,
+    system = SYSTEM,
   }: {
     history: ModelMessage[]
     message: ModelMessage
@@ -184,6 +185,8 @@ export async function runTurn(
     review?: Reviewer
     /** When every model call must be over, so there is time left to store the turn. */
     until?: number
+    /** The standing instructions. A trial has its own. */
+    system?: string
   },
 ): Promise<Turn> {
   const state = structuredClone(before)
@@ -196,7 +199,7 @@ export async function runTurn(
     let response: ModelResponse
     try {
       const signal = until === undefined ? undefined : AbortSignal.timeout(Math.max(0, until - Date.now()))
-      response = await model.respond({ system: SYSTEM, tools: TOOLS, messages: [...history, ...added], signal })
+      response = await model.respond({ system, tools: TOOLS, messages: [...history, ...added], signal })
     } catch (error) {
       throw new TurnFailed('broken', costUsd, error instanceof Error ? error.message : String(error))
     }

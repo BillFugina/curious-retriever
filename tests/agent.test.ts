@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
@@ -265,11 +265,13 @@ describe.skipIf(!url)('the owner’s agent', () => {
     expect(result!.tools!.map((t) => t.name).sort()).toEqual([
       'add_question',
       'answer_question',
+      'decide_trial_request',
       'get_document',
       'get_project',
       'get_transcript',
       'invite_client',
       'list_projects',
+      'list_trial_requests',
       'send_invitation',
       'sign_off',
       'write_document',
@@ -308,7 +310,7 @@ describe.skipIf(!url)('the owner’s agent', () => {
     }
     const hello = { protocolVersion: '2025-11-25', capabilities: { elicitation: {} } }
     await legacy('initialize', { ...hello, clientInfo: { name: 'old', version: '1' } })
-    expect((await legacy('tools/list', {})).result!.tools).toHaveLength(10)
+    expect((await legacy('tools/list', {})).result!.tools).toHaveLength(12)
     const called = await legacy('tools/call', { name: 'list_projects', arguments: {} })
     expect(called.result!.content![0]!.text).toContain('"projects": []')
   })
@@ -456,6 +458,46 @@ describe.skipIf(!url)('the owner’s agent', () => {
     expect(fresh).not.toBe(key)
     await answer({ action: 'accept', content: { sign_off: true } }, fresh)
     expect(await signedOff()).toBeInstanceOf(Date)
+  })
+
+  it('answers someone who tried the app only on the owner’s own yes', async () => {
+    const { access } = await connect(await signInOwner())
+    const [owner] = await db.select().from(schema.user).where(eq(schema.user.email, OWNER))
+    const visitor = { id: 'visitor-1', name: '', email: 'sam@example.com', emailVerified: true }
+    await db.insert(schema.user).values(visitor)
+    const [made] = await db
+      .insert(schema.project)
+      .values({ ownerId: owner!.id, name: 'Walks', clientName: '', clientEmail: visitor.email, clientId: visitor.id })
+      .returning()
+    const id = made!.id
+    const summary = { title: 'Walks', problem: 'Double bookings.', users: 'A walker.', mustDo: [], open: [] }
+    await db
+      .insert(schema.trial)
+      .values({ emailHash: 'h', projectId: id, status: 'requested', summary, requestedAt: new Date() })
+
+    const listed = await tool(access, 'list_trial_requests')
+    expect(listed.data.requests).toMatchObject([{ request_id: id, email: visitor.email, summary }])
+
+    const args = { request_id: id, decision: 'decline' }
+    const unable = await tool(access, 'decide_trial_request', args)
+    expect(unable).toMatchObject({ failed: true, text: expect.stringContaining(`${ORIGIN}/requests/${id}`) })
+
+    const params = { name: 'decide_trial_request', arguments: args }
+    const can = { elicitation: { form: {} } }
+    const asked = await rpc(access, 'tools/call', params, can)
+    const [key] = Object.keys(asked.result!.inputRequests!)
+    const before = sent.length
+    const answer = (yes: boolean, of = params) =>
+      rpc(access, 'tools/call', { ...of, inputResponses: { [key!]: { action: 'accept', content: { yes } } } }, can)
+    await answer(false)
+    // A yes to declining isn't a yes to inviting.
+    const other = await answer(true, { name: params.name, arguments: { ...args, decision: 'invite' } })
+    expect(other.result).toMatchObject({ resultType: 'input_required' })
+    expect(sent).toHaveLength(before)
+
+    await answer(true)
+    expect(sent.at(-1)).toMatchObject({ to: visitor.email, subject: 'About your request' })
+    expect((await db.select().from(schema.trial))[0]!.status).toBe('declined')
   })
 
   it('is cut off at once by Disconnect', async () => {

@@ -8,6 +8,7 @@ import { db as defaultDb, schema, type Db } from './db/client.js'
 import { emailSender, type EmailSender } from './email/email.js'
 import { appOrigin, env as defaultEnv, mcpResource, trustedOrigins, type Env } from './env.js'
 import { invitationSignIn } from './invitations.js'
+import { trialSignIn } from './trial-accept.js'
 import { OWNER_SESSION_MS } from './trpc.js'
 
 export const APP_NAME = 'Curious Retriever'
@@ -32,7 +33,7 @@ export interface AuthDeps {
 }
 
 /**
- * Two kinds of sign-in. Clients get an emailed link (or their invitation). The owner uses a password and an
+ * Two kinds of sign-in. Clients and people trying the app get an emailed link (or their invitation). The owner uses a password and an
  * authenticator code, and is never given a link: Better Auth does not ask for
  * the second factor on emailed-link sign-in, so a link would skip it.
  */
@@ -111,6 +112,7 @@ export function createAuth({ db, env, email }: AuthDeps) {
         '/request-password-reset': { window: 60, max: 3 },
         '/two-factor/*': { window: 60, max: 5 },
         '/invitation/accept': { window: 60, max: 5 },
+        '/trial/accept': { window: 60, max: 5 },
         // Open registration is how Claude Code introduces itself. Keep it from being a firehose.
         '/oauth2/register': { window: 60, max: 10 },
       },
@@ -118,6 +120,7 @@ export function createAuth({ db, env, email }: AuthDeps) {
     plugins: [
       twoFactor({ issuer: APP_NAME }),
       invitationSignIn(db),
+      trialSignIn(db, env),
       magicLink({
         expiresIn: LINK_MINUTES * 60,
         disableSignUp: true,
@@ -191,7 +194,8 @@ export function createAuth({ db, env, email }: AuthDeps) {
         create: {
           // Second lock: a link sent before an account became the owner's still can't sign it in.
           before: async (session, context) => {
-            if (context?.path !== '/magic-link/verify' && context?.path !== '/invitation/accept') return
+            const byLink = ['/magic-link/verify', '/invitation/accept', '/trial/accept']
+            if (!context?.path || !byLink.includes(context.path)) return
             const [row] = await db.select().from(schema.user).where(eq(schema.user.id, session.userId))
             if (row && isOwner(row)) return false
           },

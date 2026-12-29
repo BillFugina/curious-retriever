@@ -138,7 +138,7 @@ const about = ({ about, state, transcript, files = [] }: Source) => ({
 })
 
 /** One call that must come back as `name`, with a second try for a model that gets it wrong. */
-async function handOver<T>(
+export async function handOver<T>(
   model: Model,
   system: string,
   tools: ModelTool[],

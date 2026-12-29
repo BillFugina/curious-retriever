@@ -38,21 +38,27 @@ async function since(db: Db, ownerId: string, kinds: AlertKind[], cursor: string
   return { rows: found, cursor: String(found.at(-1)?.seq ?? after), more: found.length === PAGE }
 }
 
+const REASONS: Partial<Record<AlertKind, 'questions' | 'sign_off' | 'trial_request'>> = {
+  answer_needed: 'questions',
+  sign_off_ready: 'sign_off',
+  trial_request: 'trial_request',
+}
+
 export function ownerEvents(db: Db, ownerId: string) {
   const events = new EventsExtension({ pollSubscriptionTtlMs: 6 * POLL_MS })
   const pollOnly = { push: false } as const
 
   events.registerEvent('needs_input', {
     description:
-      'A project is waiting on the owner: questions or disagreements to answer, or a document to sign off. Read it with get_progress.',
+      'Something is waiting on the owner: questions or disagreements to answer, a document to sign off, or someone who tried the app asking to be invited. Read a project with get_project, and requests with list_trial_requests.',
     payloadSchema: z.object({
       project_id: z.string(),
-      reason: z.enum(['questions', 'sign_off']),
+      reason: z.enum(['questions', 'sign_off', 'trial_request']),
       waiting: z.number(),
     }),
     delivery: pollOnly,
     async check(_ctx, _args, cursor) {
-      const found = await since(db, ownerId, ['answer_needed', 'sign_off_ready'], cursor)
+      const found = await since(db, ownerId, ['answer_needed', 'sign_off_ready', 'trial_request'], cursor)
       // One event a project and reason, however many records arrived at once.
       const grouped = new Map<string, (typeof found.rows)[number][]>()
       for (const row of found.rows) {
@@ -67,7 +73,7 @@ export function ownerEvents(db: Db, ownerId: string) {
             timestamp: last.at.toISOString(),
             data: {
               project_id: last.projectId,
-              reason: last.kind === 'answer_needed' ? ('questions' as const) : ('sign_off' as const),
+              reason: REASONS[last.kind] ?? ('sign_off' as const),
               waiting: rows.length,
             },
           }

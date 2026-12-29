@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router'
+import { PublicTrial, TrialRequests } from '@/pages/owner/trials'
 import { LoadProblem } from '@/components/load-problem'
 import { Screen } from '@/components/screen'
 import { SignOut } from '@/components/sign-out'
@@ -19,8 +20,9 @@ export function Projects() {
       hint={list.data.length ? null : 'No projects yet. Start one with your client’s email address.'}
       action={<SignOut />}
     >
+      <TrialRequests />
       {list.data.length > 0 && (
-        <ul className="flex flex-col gap-2.5">
+        <ul aria-label="Projects" className="flex flex-col gap-2.5">
           {list.data.map((item) => {
             const [title, detail] = projectLabels(item)
             return (
@@ -39,6 +41,7 @@ export function Projects() {
           })}
         </ul>
       )}
+      <PublicTrial />
       <Button asChild>
         <Link to="/projects/new">New project</Link>
       </Button>

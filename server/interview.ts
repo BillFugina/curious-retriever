@@ -4,7 +4,7 @@ import type { z } from 'zod'
 import type { Anthropic } from '@anthropic-ai/sdk'
 import { runTurn, TurnFailed, versionOf, type Pending, type Turn } from './agent/engine.js'
 import type { Model, ModelMessage } from './agent/model.js'
-import { briefFor } from './agent/prompt.js'
+import { briefFor, SYSTEM, TRIAL_SYSTEM } from './agent/prompt.js'
 import { isDue, review, REVIEW_MS, type ReviewStage } from './agent/reviewer.js'
 import {
   addFollowUps,
@@ -20,6 +20,8 @@ import { latestDocument } from './document-store.js'
 import { schema } from './db/client.js'
 import { LIMITS, TEXT_TYPES, type answerInput, type FileType, type fileInput } from './inputs.js'
 import { agentContext, clientProject, type Deps } from './projects.js'
+import { TRIAL_ANSWER_LIMIT, TRIAL_QUESTIONS, TRIAL_TOPICS } from './trial-limits.js'
+import { addTrialSpend, monthSpentUsd, trialBudgetOf, trialMonthlyOf, trialOf } from './trial-store.js'
 
 /** The interview as the client drives it: start, answer, leave, come back, finish. */
 
@@ -52,12 +54,20 @@ const LEAST_REVIEW_MS = 15 * 1000
 const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
 export const budgetOf = (deps: Deps) => deps.env.INTERVIEW_BUDGET_USD ?? DEFAULT_BUDGET_USD
 
-type Project = Awaited<ReturnType<typeof clientProject>>
+type Project = Awaited<ReturnType<typeof clientProject>> & { trial?: boolean }
 type Row = typeof interview.$inferSelect
 type Session = typeof interviewSession.$inferSelect
 type Exchange = typeof exchange.$inferSelect
 
-export type View = { ownerName: string; clientName: string; projectName: string; round: number } & (
+const systemFor = (project: Project) => (project.trial ? TRIAL_SYSTEM : SYSTEM)
+
+/** Whether there is no money left for another call: the project's own, or for a trial, the month's for all trials. */
+async function spentUp(deps: Deps, row: Row, trial: boolean) {
+  if (!trial) return row.costMicros >= budgetOf(deps) * 1e6
+  return row.costMicros >= trialBudgetOf(deps.env) * 1e6 || (await monthSpentUsd(deps.db)) >= trialMonthlyOf(deps.env)
+}
+
+export type View = { ownerName: string; clientName: string; projectName: string; round: number; trial: boolean } & (
   | { stage: 'unavailable' | 'intro' | 'paused' | 'budget' }
   | { stage: 'finished'; closing: string }
   | {
@@ -201,16 +211,18 @@ export async function saveState(deps: Deps, projectId: string, state: State) {
 export async function view(deps: Deps, clientId: string, projectId: string): Promise<View> {
   const project = await clientProject(deps.db, clientId, projectId)
   const row = await interviewRow(deps, projectId)
+  const trial = Boolean(await trialOf(deps.db, projectId))
   const names = {
     ownerName: project.ownerName,
     clientName: project.clientName,
     projectName: project.name,
     round: row?.round ?? 1,
+    trial,
   }
   if (row?.status === 'finished') return { ...names, stage: 'finished', closing: row.closing }
   if (!deps.model) return { ...names, stage: 'unavailable' }
   if (!row) return { ...names, stage: 'intro' }
-  if (row.costMicros >= budgetOf(deps) * 1e6) return { ...names, stage: 'budget' }
+  if (await spentUp(deps, row, trial)) return { ...names, stage: 'budget' }
   const { session, asked } = await latest(deps, projectId)
   if (!session) return { ...names, stage: 'intro' }
   const current = onScreen(session, asked)
@@ -232,7 +244,8 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
     choices,
     draft,
     files,
-    progress: progress(state.topics, topicRef),
+    // A trial counts questions, since that is what it has a set number of.
+    progress: trial ? { done: number - 1, total: TRIAL_QUESTIONS, current: '' } : progress(state.topics, topicRef),
   }
 }
 
@@ -254,13 +267,19 @@ export async function alone<T>(deps: Deps, projectId: string, work: (row: Row) =
   }
 }
 
-export const spend = (deps: Deps, projectId: string, costUsd: number) =>
-  deps.db
+export async function spend(deps: Deps, projectId: string, costUsd: number) {
+  await deps.db
     .update(interview)
     .set({ costMicros: sql`${interview.costMicros} + ${Math.ceil(costUsd * 1e6)}` })
     .where(eq(interview.projectId, projectId))
+  if (await trialOf(deps.db, projectId)) await addTrialSpend(deps.db, costUsd)
+}
 
 type Block = Anthropic.Beta.Messages.BetaContentBlockParam
+const questionsLeft = (left: number): Block => ({
+  type: 'text',
+  text: `(From the app, not the client: ${left} ${left === 1 ? 'question' : 'questions'} left in this trial.)`,
+})
 /** Stands where a file will go; `withFiles` replaces it before anything is sent. */
 interface FileRef {
   type: 'file_ref'
@@ -375,11 +394,13 @@ async function takeTurn(
         ...reply.pending.results,
         { type: 'tool_result', tool_use_id: reply.pending.askId, content: reply.answer },
         ...files.map((f) => fileRef(f.id)),
+        ...(project.trial ? [questionsLeft(TRIAL_QUESTIONS - (asked?.number ?? 0))] : []),
       ],
     }
   } else {
     // A new session is when the reviewer reads what the last one covered, so its follow-ups are in the brief.
-    const found = await readBack(deps, project, 'between', state, until, current)
+    // A trial is too short for a second reader.
+    const found = project.trial ? null : await readBack(deps, project, 'between', state, until, current)
     if (found) {
       read = true
       await spend(deps, project.id, found.costUsd)
@@ -408,6 +429,7 @@ async function takeTurn(
       recent: recent.reverse().map((e) => ({ question: e.question, answer: e.answer! })),
       justAnswered: carried && { question: carried.question, answer: carried.answer },
       askNext: queued,
+      questionsLeft: project.trial ? TRIAL_QUESTIONS - (asked?.number ?? 0) : undefined,
     })
     message = { role: 'user', content: [{ type: 'text', text: brief }, ...files.map((f) => fileRef(f.id))] }
   }
@@ -422,8 +444,9 @@ async function takeTurn(
       message: sent.at(-1)!,
       state,
       until,
+      system: systemFor(project),
       review: async (latestState) => {
-        if (read) return null
+        if (read || project.trial) return null
         const found = await readBack(deps, project, 'ending', latestState, until, current)
         if (found?.ok) counted = found.counted
         return found
@@ -450,7 +473,7 @@ async function takeTurn(
   if (!sessionId) {
     const [created] = await deps.db
       .insert(interviewSession)
-      .values({ projectId: project.id, number, version: versionOf(deps.model, context) })
+      .values({ projectId: project.id, number, version: versionOf(deps.model, context, systemFor(project)) })
       .returning({ id: interviewSession.id })
     sessionId = created!.id
   }
@@ -520,7 +543,7 @@ async function leaveQuestionsOpen(deps: Deps, project: Project) {
 }
 
 /** The first time, the whole list. Later, any topic the owner has added since. */
-async function addOwnersTopics(deps: Deps, projectId: string) {
+async function addOwnersTopics(deps: Deps, projectId: string, trial: boolean) {
   const { topics } = await agentContext(deps.db, projectId)
   const existing = await deps.db
     .select({ title: interviewTopic.title })
@@ -532,7 +555,9 @@ async function addOwnersTopics(deps: Deps, projectId: string) {
         .filter((title) => !have.has(title))
         .slice(0, TOPIC_LIMIT - existing.length)
         .map((title, i) => ({ ref: `t${existing.length + i + 1}`, title, status: 'todo' as const }))
-    : startingTopics(topics)
+    : trial
+      ? TRIAL_TOPICS.map((title, i) => ({ ref: `t${i + 1}`, title, status: 'todo' as const }))
+      : startingTopics(topics)
   if (!added.length) return
   await deps.db
     .insert(interviewTopic)
@@ -553,9 +578,10 @@ async function turnFor(
   const { model } = deps
   if (!model) throw refuse('The interview isn’t ready yet.')
   await alone(deps, projectId, async (row) => {
-    if (row.status === 'finished' || row.costMicros >= budgetOf(deps) * 1e6) return
-    await addOwnersTopics(deps, projectId)
-    await work({ ...deps, model }, project)
+    const trial = Boolean(await trialOf(deps.db, projectId))
+    if (row.status === 'finished' || (await spentUp(deps, row, trial))) return
+    await addOwnersTopics(deps, projectId, trial)
+    await work({ ...deps, model }, { ...project, trial })
   })
   return view(deps, clientId, projectId)
 }
@@ -575,13 +601,14 @@ export function start(deps: Deps, clientId: string, projectId: string) {
     const { session, asked } = await latest(deps, projectId)
     // Already at a question, under the same instructions: nothing to do.
     const context = await agentContext(deps.db, projectId)
-    if (onScreen(session, asked) && session!.version === versionOf(deps.model, context)) return
+    if (onScreen(session, asked) && session!.version === versionOf(deps.model, context, systemFor(project))) return
     // Something typed or attached belongs to the question it was for, so that one comes back as it was.
     // Not across rounds: a question left from before the owner reopened it has had its day.
     const { reopenedAt } = (await interviewRow(deps, projectId))!
     const old = reopenedAt && session && session.startedAt < reopenedAt
     const open = session && !old && asked?.sessionId === session.id && asked.answer === null
-    if (open && (asked.draft || (await hasFiles(deps, projectId, asked.number)))) {
+    // In a trial it always does, so leaving and coming back doesn't use up a question.
+    if (open && (project.trial || asked.draft || (await hasFiles(deps, projectId, asked.number)))) {
       await deps.db
         .update(interviewSession)
         .set({ endedAt: null, lastActivityAt: new Date() })
@@ -598,6 +625,11 @@ export function answer(deps: Deps, clientId: string, projectId: string, input: z
     // A second press, or a tab left behind: show where things are instead.
     if (!session || !asked || asked.number !== input.question || asked.answer !== null) return
     const text = answerText(input)
+    if (project.trial && text.length > TRIAL_ANSWER_LIMIT) {
+      throw refuse(`Keep it under ${TRIAL_ANSWER_LIMIT} characters.`)
+    }
+    // The last question of a trial needs no next one, so its answer is kept without a call.
+    if (project.trial && asked.number >= TRIAL_QUESTIONS) return finishTrial(deps, project, asked.number, text)
     await deps.db
       .update(exchange)
       .set({ draft: [input.choice, input.text].filter(Boolean).join('\n\n') })
@@ -621,7 +653,7 @@ export function answer(deps: Deps, clientId: string, projectId: string, input: z
     const carryOn =
       asked.sessionId === session.id &&
       fresh(session) &&
-      session.version === versionOf(deps.model, context) &&
+      session.version === versionOf(deps.model, context, systemFor(project)) &&
       session.answers < SESSION_ANSWERS &&
       pending?.number === asked.number &&
       endsAsking(history, pending.askId)
@@ -639,6 +671,20 @@ function endsAsking(history: ModelMessage[], askId: string) {
   const last = history.at(-1)
   if (last?.role !== 'assistant' || !Array.isArray(last.content)) return false
   return last.content.some((b) => b.type === 'tool_use' && b.id === askId)
+}
+
+async function finishTrial(deps: Deps, project: Project, number: number, answer: string) {
+  await deps.db
+    .update(exchange)
+    .set({ answer, draft: '', answeredAt: new Date() })
+    .where(and(eq(exchange.projectId, project.id), eq(exchange.number, number)))
+  const state = await loadState(deps, project)
+  for (const t of state.topics) if (t.status === 'todo' || t.status === 'active') t.status = 'open'
+  await saveState(deps, project.id, state)
+  await deps.db
+    .update(interview)
+    .set({ status: 'finished', closing: 'Thanks. That’s all the questions.' })
+    .where(eq(interview.projectId, project.id))
 }
 
 /** Save and exit: what's typed is kept, and the next visit opens with a recap. */
@@ -686,6 +732,7 @@ export async function attach(
   file: z.infer<typeof fileInput>,
 ) {
   await clientProject(deps.db, clientId, projectId)
+  if (await trialOf(deps.db, projectId)) throw refuse('Files can’t be attached in a trial.')
   const data = Buffer.from(file.data, 'base64')
   if (!data.length) throw refuse('That file is empty.')
   if (data.length > LIMITS.fileBytes) throw refuse('That file is over 3 MB.')
