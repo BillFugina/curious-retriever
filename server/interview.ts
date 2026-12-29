@@ -5,7 +5,16 @@ import type { Anthropic } from '@anthropic-ai/sdk'
 import { runTurn, TurnFailed, versionOf, type Pending, type Turn } from './agent/engine.js'
 import type { Model, ModelMessage } from './agent/model.js'
 import { briefFor } from './agent/prompt.js'
-import { isRequired, progress, startingTopics, TOPIC_LIMIT, type State } from './agent/state.js'
+import { isDue, review, type ReviewStage } from './agent/reviewer.js'
+import {
+  addFollowUps,
+  isRequired,
+  leaveFollowUpsOpen,
+  progress,
+  startingTopics,
+  TOPIC_LIMIT,
+  type State,
+} from './agent/state.js'
 import { contentBlock, looksRight, seal, unseal } from './attachments.js'
 import { schema } from './db/client.js'
 import { LIMITS, TEXT_TYPES, type answerInput, type FileType, type fileInput } from './inputs.js'
@@ -237,6 +246,43 @@ async function withFiles(deps: Deps, projectId: string, messages: ModelMessage[]
 const answerText = (input: z.infer<typeof answerInput>) =>
   input.skipped ? 'Skipped: not sure, come back to this.' : [input.choice, input.text].filter(Boolean).join('\n\n')
 
+/** Everything the client has answered, with the answer this turn carries, which isn't stored yet. */
+async function transcriptFor(deps: Deps, projectId: string, current?: { question: string; answer: string }) {
+  const rows = await deps.db
+    .select({ question: exchange.question, answer: exchange.answer })
+    .from(exchange)
+    .where(and(eq(exchange.projectId, projectId), sql`${exchange.answer} is not null`))
+    .orderBy(asc(exchange.number))
+  const earlier = rows.map((e) => ({ question: e.question, answer: e.answer! }))
+  return current ? [...earlier, current] : earlier
+}
+
+/** One reading by the reviewer, if one is due. It never stops the interview: on failure, `ok` is false. */
+async function readBack(
+  deps: Deps & { model: Model },
+  project: Project,
+  stage: ReviewStage,
+  state: State,
+  current?: { question: string; answer: string },
+) {
+  const row = (await interviewRow(deps, project.id))!
+  if (row.costMicros >= budgetOf(deps) * 1e6) return null
+  const transcript = await transcriptFor(deps, project.id, current)
+  if (!isDue(stage, row.reviewPasses, transcript.length - row.reviewedAnswers)) return null
+  const { about, notes } = await agentContext(deps.db, project.id)
+  const sent = await deps.db
+    .select({ name: attachment.name })
+    .from(attachment)
+    .where(eq(attachment.projectId, project.id))
+    .orderBy(asc(attachment.createdAt))
+  const files = sent.map((f) => f.name)
+  const result = await review(deps.model, { stage, about, notes, state, transcript, files })
+  return { ...result, counted: { reviewPasses: row.reviewPasses + 1, reviewedAnswers: transcript.length } }
+}
+
+const countReview = (deps: Deps, projectId: string, counted: { reviewPasses: number; reviewedAnswers: number }) =>
+  deps.db.update(interview).set(counted).where(eq(interview.projectId, projectId))
+
 /**
  * Takes one turn and stores it. Without `reply` this opens a new session; with
  * it, the client's answer goes into the session that asked the question.
@@ -252,6 +298,8 @@ async function takeTurn(
   const number = previous ? previous.number + (reply ? 0 : 1) : 1
   const files = (reply ?? carried)?.files ?? []
   const context = await agentContext(deps.db, project.id)
+  const answered = reply?.answer ?? carried?.answer
+  const current = asked && answered !== undefined ? { question: asked.question, answer: answered } : undefined
 
   let history: ModelMessage[] = []
   let message: ModelMessage
@@ -266,6 +314,16 @@ async function takeTurn(
       ],
     }
   } else {
+    // A new session is when the reviewer reads what the last one covered, so its follow-ups are in the brief.
+    const found = await readBack(deps, project, 'between', state, current)
+    if (found) {
+      await spend(deps, project.id, found.costUsd)
+      if (found.ok) {
+        addFollowUps(state, found.followUps)
+        await saveState(deps, project.id, state)
+        await countReview(deps, project.id, found.counted)
+      }
+    }
     const recent = await deps.db
       .select({ question: exchange.question, answer: exchange.answer })
       .from(exchange)
@@ -285,9 +343,20 @@ async function takeTurn(
   }
 
   let turn: Turn
+  // Counted only once the turn is stored, so the follow-ups it queued aren't lost with a failed one.
+  let counted: { reviewPasses: number; reviewedAnswers: number } | undefined
   try {
     const sent = await withFiles(deps, project.id, [...history, message])
-    turn = await runTurn(deps.model, { history: sent.slice(0, -1), message: sent.at(-1)!, state })
+    turn = await runTurn(deps.model, {
+      history: sent.slice(0, -1),
+      message: sent.at(-1)!,
+      state,
+      review: async (latestState) => {
+        const found = await readBack(deps, project, 'ending', latestState, current)
+        if (found?.ok) counted = found.counted
+        return found
+      },
+    })
   } catch (error) {
     if (!(error instanceof TurnFailed)) throw error
     console.error('[interview]', error.message)
@@ -327,7 +396,7 @@ async function takeTurn(
     })
     .where(eq(interviewSession.id, sessionId))
   await saveState(deps, project.id, turn.state)
-  const answered = reply?.answer ?? carried?.answer
+  if (counted) await countReview(deps, project.id, counted)
   if (asked && answered !== undefined) {
     await deps.db
       .update(exchange)
@@ -493,6 +562,7 @@ export async function finish(deps: Deps, clientId: string, projectId: string) {
   await alone(deps, projectId, async () => {
     const state = await loadState(deps, project)
     for (const t of state.topics) if (t.status === 'todo' || t.status === 'active') t.status = 'open'
+    leaveFollowUpsOpen(state)
     await saveState(deps, projectId, state)
     await deps.db
       .update(interview)

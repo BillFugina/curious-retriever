@@ -314,4 +314,128 @@ describe.skipIf(!url)('the client’s interview', () => {
     const [reason] = await db.select().from(schema.interviewItem).where(eq(schema.interviewItem.kind, 'skipped'))
     expect(reason!.closed).toBe(true)
   })
+
+  const queued = (...questions: string[]) =>
+    reply([
+      call('queue_follow_ups', {
+        follow_ups: questions.map((question) => ({ topic_ref: 't1', question, missing: 'a gap' })),
+      }),
+    ])
+  const followUps = () => db.select().from(schema.interviewItem).where(eq(schema.interviewItem.kind, 'follow_up'))
+  const row = async () => (await db.select().from(schema.interview))[0]!
+  const marks = async () =>
+    (await db.select().from(schema.interviewTopic)).map((t) =>
+      call('mark_topic', { topic_ref: t.ref, status: 'covered' }),
+    )
+  const done = (more: Record<string, unknown> = {}) => call('finish_interview', { closing: 'All done.', ...more })
+
+  it('reads the interview before it ends, and asks what was missing', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    script.say(reply([...(await marks()), done()]), queued('How is an order cancelled?'))
+    script.say(reply([ask('How do you cancel an order?', { recap: ['A few last things'] })]))
+    const view = await bob.client.answer({ id, answer: says(1, 'By phone') })
+    expect(view).toMatchObject({ stage: 'question', question: 'How do you cancel an order?' })
+    // The reviewer starts fresh, with the answer that was just given.
+    const reading = script.requests[2]!
+    expect(reading.messages).toHaveLength(1)
+    expect(reading.once).toBe(true)
+    expect(JSON.stringify(reading.messages)).toContain('By phone')
+    expect(lastSent()).toContain('How is an order cancelled?')
+    expect(await followUps()).toMatchObject([{ closed: false }])
+    expect(await row()).toMatchObject({ status: 'open', reviewPasses: 1, reviewedAnswers: 1 })
+
+    // It can't finish with the follow-up still waiting.
+    const ref = (await followUps())[0]!.ref
+    script.say(reply([done()]), reply([call('close_item', { item_ref: ref }), done()]), queued())
+    expect(await bob.client.answer({ id, answer: says(2, 'They ring') })).toMatchObject({ stage: 'finished' })
+    expect(await row()).toMatchObject({ reviewPasses: 2, reviewedAnswers: 2 })
+  })
+
+  it('stops reading after three passes', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await db.update(schema.interview).set({ reviewPasses: 3 })
+    script.say(reply([...(await marks()), done()]))
+    expect(await bob.client.answer({ id, answer: says(1, 'Phone') })).toMatchObject({ stage: 'finished' })
+    expect(script.requests).toHaveLength(2)
+  })
+
+  it('still finishes when the reviewer fails', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    script.say(reply([...(await marks()), done()]), new Error('overloaded'))
+    expect(await bob.client.answer({ id, answer: says(1, 'Phone') })).toMatchObject({ stage: 'finished' })
+    expect(await row()).toMatchObject({ reviewPasses: 0 })
+  })
+
+  it('leaves follow-ups as open questions when the client wants to stop', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    script.say(reply([...(await marks()), done()]), queued('How is an order cancelled?'), reply([ask('And?')]))
+    await bob.client.answer({ id, answer: says(1, 'Phone') })
+    script.say(reply([done({ client_asked_to_stop: true })]))
+    expect(await bob.client.answer({ id, answer: says(2, 'I need to stop') })).toMatchObject({ stage: 'finished' })
+    expect(script.requests).toHaveLength(5)
+    expect(await followUps()).toMatchObject([{ closed: true }])
+    const open = await db.select().from(schema.interviewItem).where(eq(schema.interviewItem.kind, 'question'))
+    expect(open).toMatchObject([{ closed: false, text: 'How is an order cancelled? (Missing: a gap)' }])
+  })
+
+  it('leaves follow-ups as open questions when the client presses done', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    script.say(reply([...(await marks()), done()]), queued('How is an order cancelled?'), reply([ask('And?')]))
+    await bob.client.answer({ id, answer: says(1, 'Phone') })
+    await bob.client.finish({ id })
+    expect(await followUps()).toMatchObject([{ closed: true }])
+    const open = await db.select().from(schema.interviewItem).where(eq(schema.interviewItem.kind, 'question'))
+    expect(open).toMatchObject([{ closed: false }])
+  })
+
+  it('reads between sessions once there is enough that is new, keeping the last pass for the end', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    let number = 1
+    const talk = async (times: number) => {
+      for (let i = 0; i < times; i++) {
+        script.say(reply([ask('Next?')]))
+        await bob.client.answer({ id, answer: says(number, `Answer ${number}`) })
+        number++
+      }
+    }
+    const comeBack = async (...before: Parameters<typeof script.say>) => {
+      await bob.client.pause({ id, question: number, draft: '' })
+      const sent = script.requests.length
+      script.say(...before, reply([ask('Back?')]))
+      await bob.client.start({ id })
+      number++
+      return script.requests.length - sent
+    }
+
+    await talk(2)
+    expect(await comeBack()).toBe(1)
+    await talk(4)
+    expect(await comeBack(queued('How is an order cancelled?'))).toBe(2)
+    // The new session's brief carries what the reviewer asked for.
+    expect(lastSent()).toContain('How is an order cancelled?')
+    expect(await row()).toMatchObject({ reviewPasses: 1, reviewedAnswers: 6 })
+    await talk(6)
+    expect(await comeBack(queued())).toBe(2)
+    await talk(6)
+    expect(await comeBack()).toBe(1)
+    expect(await row()).toMatchObject({ reviewPasses: 2 })
+  })
+
+  it('keeps private notes from the reviewer too', async () => {
+    const id = await invited(BOB)
+    const owner = await callerFor(OWNER)
+    await owner.owner.addNote({ id, title: 'Email', body: 'Sells sourdough', private: false })
+    await owner.owner.addNote({ id, title: 'Budget', body: 'Keep this to myself', private: true })
+    const { bob } = await started(id)
+    script.say(reply([...(await marks()), done()]), queued())
+    await bob.client.answer({ id, answer: says(1, 'Phone') })
+    expect(lastSent()).toContain('sourdough')
+    expect(lastSent()).not.toContain('myself')
+  })
 })

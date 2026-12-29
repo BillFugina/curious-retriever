@@ -2,7 +2,7 @@
 
 An agent interviews a client and writes the requirements document they confirm.
 
-Steps 1 to 3 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, then the interview and its test bench.
+Steps 1 to 4 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, the interview and its test bench, then the reviewer.
 
 ## Run it locally
 
@@ -43,6 +43,15 @@ The client presses Start and gets one question at a time. They can save and leav
 - If the model declines a request, the API retries it on a fallback model (`server-side-fallback`).
 - The model keeps what clients type for 30 days, and the interview says so before it starts.
 
+## The reviewer
+
+A second agent reads the interview fresh, without the interviewer's reasoning, and returns follow-up questions and nothing else.
+
+- It reads as a new session starts, once there are six new answers, and again when the interviewer is about to finish. No background job runs it.
+- It reads three times at most, and the last one is kept for the end. After that the interview ends on what it has.
+- The interviewer can't finish while a follow-up is waiting. If the client wants to stop, what is left stays on record as open questions.
+- If it fails, the interview carries on without it.
+
 ## Test bench
 
 ```sh
@@ -50,6 +59,8 @@ ANTHROPIC_API_KEY=... npm run bench -- --effort medium --budget 5
 ```
 
 It interviews the invented client in `bench/clients/bakery.md` over two sessions and writes a report to `bench/out/`: whether it finished, topics covered, hidden facts drawn out, the transcript and the cost. It calls the real model, so it costs money. "Test bench" under the repository's Actions does the same, using an `ANTHROPIC_API_KEY` repository secret.
+
+`npm run bench:review` checks the reviewer alone: it reads the invented transcript in `bench/transcripts/`, which has gaps planted in it, and fails if any doesn't come back as a follow-up. It also costs money, and is the "reviewer" choice of the same action.
 
 Keep real clients out of `bench/clients/`. Point `--client` at a file outside the repository instead.
 

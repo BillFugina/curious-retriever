@@ -189,6 +189,10 @@ export const interview = pgTable('interview', {
     .default('open'),
   /** The interviewer's last words, once finished. */
   closing: text('closing').notNull().default(''),
+  /** How many times the reviewer has read the interview. It stops after a few. */
+  reviewPasses: integer('review_passes').notNull().default(0),
+  /** How many answers there were when it last did. */
+  reviewedAnswers: integer('reviewed_answers').notNull().default(0),
   /** Millionths of a dollar, spent on the model for this project. */
   costMicros: bigint('cost_micros', { mode: 'number' }).notNull().default(0),
   /** Held while one turn runs, so two presses can't both write to the history. */
@@ -244,7 +248,7 @@ export const interviewTopic = pgTable(
   (t) => [primaryKey({ columns: [t.projectId, t.ref] })],
 )
 
-/** What the interview has established: answers, open questions, conflicts, requirements and skipped topics. */
+/** What the interview has established: answers, open questions, conflicts, requirements, skipped topics and follow-ups. */
 export const interviewItem = pgTable(
   'interview_item',
   {
@@ -252,7 +256,7 @@ export const interviewItem = pgTable(
     ref: text('ref').notNull(),
     position: integer('position').notNull(),
     topicRef: text('topic_ref').notNull(),
-    kind: text('kind', { enum: ['answer', 'question', 'conflict', 'requirement', 'skipped'] }).notNull(),
+    kind: text('kind', { enum: ['answer', 'question', 'conflict', 'requirement', 'skipped', 'follow_up'] }).notNull(),
     text: text('text').notNull(),
     priority: text('priority', { enum: ['', 'must', 'should', 'could'] })
       .notNull()

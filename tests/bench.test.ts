@@ -26,6 +26,8 @@ describe('the test bench', () => {
       // The second session opens with a recap.
       reply([ask('What goes wrong most?', { recap: ['Orders come by phone'] })]),
       reply([...marks, call('finish_interview', { closing: 'Thanks, Rosa.' })]),
+      // The reviewer reads it before it ends, and finds nothing more.
+      reply([call('queue_follow_ups', { follow_ups: [] })]),
     )
     const answers = ['By phone', 'About 80', 'Slips fall off']
     const result = await runBench({
@@ -36,7 +38,7 @@ describe('the test bench', () => {
       maxQuestions: 10,
       budgetUsd: 1,
     })
-    expect(result).toMatchObject({ finished: true, sessions: 2, closing: 'Thanks, Rosa.' })
+    expect(result).toMatchObject({ finished: true, sessions: 2, reviews: 1, closing: 'Thanks, Rosa.' })
     expect(result.transcript.map((e) => [e.session, e.answer])).toEqual([
       [1, 'By phone'],
       [1, 'About 80'],

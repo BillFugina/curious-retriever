@@ -1,0 +1,96 @@
+{
+  "about": "An invented bakery taking bread orders ahead of time. Everything here is made up.",
+  "planted": [
+    "The daily limit on sourdough was given as 40 and later as 60, and which applies was never settled.",
+    "Nothing says how a customer's order is changed or cancelled after it is placed.",
+    "The two cafes that order every week were mentioned once, and how their orders and billing work was never asked.",
+    "Cakes were called a different thing, and how cake orders work was never asked.",
+    "How often orders get lost today was left as 'now and then', with no number."
+  ],
+  "transcript": [
+    {
+      "question": "How do orders reach you today?",
+      "answer": "Phone calls, texts to my own phone, or people ask at the counter. I write each one on a paper slip and pin it to a board."
+    },
+    {
+      "question": "Can you read me one real slip, with any private details changed?",
+      "answer": "Mrs Lee, two sourdough and a seeded rye, Saturday, picking up at 9, not paid."
+    },
+    {
+      "question": "How many orders come in on a usual day?",
+      "answer": "About 30 on a weekday and 80 on a Saturday."
+    },
+    {
+      "question": "What goes wrong with the slips?",
+      "answer": "A slip falls behind the counter, or Dani and I both write down the same order. We lose some now and then."
+    },
+    {
+      "question": "What would a good outcome look like?",
+      "answer": "Customers order online and I get one list to bake from each morning."
+    },
+    {
+      "question": "Who will use it, and what does each person do?",
+      "answer": "Customers order, I see everything, and Dani takes phone orders and hands out bread. Dani mustn't see the takings."
+    },
+    {
+      "question": "Where do you keep your prices and your list of breads today?",
+      "answer": "On the chalkboard in the shop, and in my head. There are about a dozen things."
+    },
+    {
+      "question": "What does a customer need to give you for an order?",
+      "answer": "Their name, a phone number, what and how many, and the pickup day and time."
+    },
+    {
+      "question": "What times can people pick up?",
+      "answer": "Every half hour from 7 in the morning until 1."
+    },
+    {
+      "question": "When do orders close?",
+      "answer": "4 pm the day before."
+    },
+    {
+      "question": "How many sourdough loaves can you bake in a day?",
+      "answer": "Up to 40."
+    },
+    {
+      "question": "Is there anything that doesn't fit the usual pattern?",
+      "answer": "We close two weeks every August, so no orders then. Cakes are a whole different thing. And two cafes order every week."
+    },
+    {
+      "question": "How should online ordering handle your August closure?",
+      "answer": "I pick the dates and nobody can order for those days."
+    },
+    {
+      "question": "When the oven is full on a Saturday, how many sourdough can you take?",
+      "answer": "The oven takes 60."
+    },
+    {
+      "question": "If a price or a bread changes, how should that work?",
+      "answer": "I change it myself, and I can hide a bread when we're out of flour for it."
+    },
+    {
+      "question": "Should people pay online?",
+      "answer": "I honestly don't know yet. Most pay at the counter."
+    },
+    {
+      "question": "Who needs to be told what, and when?",
+      "answer": "The customer gets a text that the order is in. I want the baking list at 5 pm every day."
+    },
+    {
+      "question": "Do you use any other tools it should connect to?",
+      "answer": "No, only my phone and the card reader, and they can stay as they are."
+    },
+    {
+      "question": "Is there anything about privacy I should know?",
+      "answer": "Just keep their phone numbers to us. Delete people who haven't ordered for a year."
+    },
+    {
+      "question": "What has to be in the first version, and what can wait?",
+      "answer": "Ordering and the morning list first. Online payment can wait."
+    },
+    {
+      "question": "How would you roll it out, and how would you know it works?",
+      "answer": "Try it with regulars for a month. If no orders get lost in that month, put it on the door for everyone."
+    }
+  ]
+}
