@@ -91,6 +91,34 @@ describe('the owner’s screens', () => {
     expect(html).toContain('Pick a time when ordering')
   })
 
+  it('shows the summary of an existing app to check', () => {
+    const changes = { ...project, project: { ...project.project, kind: 'changes', invitedAt: null, openedAt: null } }
+    queryClient.setQueryData(trpc.owner.project.queryKey({ id }), changes as never)
+    queryClient.setQueryData(trpc.owner.app.queryKey({ id }), {
+      pasted: 'Orders.',
+      files: [],
+      revision: 1,
+      checkedAt: null,
+      reading: false,
+      canRead: true,
+      summary: {
+        lines: [{ id, section: 'can', text: 'Customers order online.', from: ['Your pasted text'] }],
+        mismatches: [{ id, section: 'can', text: 'They disagree.', claim: 'Orders stop at 40.', answer: '' }],
+      },
+    } as never)
+    const html = page(`/projects/${id}`)
+    for (const words of [
+      'The app',
+      'Customers order online.',
+      'From your pasted text',
+      'It is built',
+      'This is right',
+    ]) {
+      expect(html).toContain(words)
+    }
+    expect(html).not.toContain('Transcript')
+  })
+
   it('lists what is waiting under the new question', () => {
     const html = page(`/projects/${id}/ask`)
     expect(html).toContain('Ask Rosa something')

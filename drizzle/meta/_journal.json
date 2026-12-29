@@ -71,6 +71,13 @@
       "when": 1798577222973,
       "tag": "0009_public_trial",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798581323715,
+      "tag": "0010_existing_app",
+      "breakpoints": true
     }
   ]
 }

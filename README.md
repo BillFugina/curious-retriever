@@ -30,6 +30,10 @@ The owner creates a project, adds notes and topics, then sends the invitation. N
 - A client can open only the projects they were invited to. Changing a project's address closes it to the old one.
 - Notes are never shown to a client. Private notes are also never given to the interviewer or reviewer: both read a project through `agentContext` in `server/projects.ts`.
 
+## Changes to an app that exists
+
+A project can be about changes to an app that already exists. The owner pastes text, adds files or both, the app writes a summary of what it does today, and the owner checks it line by line. The client will only ever see those lines. Inviting a client to such a project is refused until the interview can ask about changes; reading a GitHub repository comes later too.
+
 ## The interview
 
 The client presses Start and gets one question at a time. They can save and leave, and come back to a short recap.

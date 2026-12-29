@@ -39,7 +39,7 @@ export function Screen({
 }
 
 /** A titled group within a long screen. */
-export function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+export function Section({ title, hint, children }: { title: string; hint?: string; children?: ReactNode }) {
   return (
     <section className="mt-6 flex flex-col gap-4.5">
       <div className="flex flex-col gap-1">
