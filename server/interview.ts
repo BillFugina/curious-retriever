@@ -487,10 +487,20 @@ export async function pause(deps: Deps, clientId: string, projectId: string, que
 export async function finish(deps: Deps, clientId: string, projectId: string) {
   await clientProject(deps.db, clientId, projectId)
   await alone(deps, projectId, async () => {
+    // A topic the owner asked for after it was skipped is left open too.
+    const { topics: ownerTopics } = await agentContext(deps.db, projectId)
     await deps.db
       .update(interviewTopic)
       .set({ status: 'open' })
-      .where(and(eq(interviewTopic.projectId, projectId), inArray(interviewTopic.status, ['todo', 'active'])))
+      .where(
+        and(
+          eq(interviewTopic.projectId, projectId),
+          or(
+            inArray(interviewTopic.status, ['todo', 'active']),
+            and(eq(interviewTopic.status, 'skipped'), inArray(interviewTopic.title, ownerTopics)),
+          ),
+        ),
+      )
     await deps.db
       .update(interview)
       .set({ status: 'finished', closing: 'Thank you. What we didn’t get to is noted as still open.' })

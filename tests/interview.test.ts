@@ -306,5 +306,10 @@ describe.skipIf(!url)('the client’s interview', () => {
     const owner = await callerFor(OWNER)
     await owner.owner.addTopic({ id, text: tools.title })
     expect(await bob.client.interview({ id })).toMatchObject({ progress: { total: all.length } })
+
+    // Finishing straight away records it as left open, not as skipped.
+    await bob.client.finish({ id })
+    const [kept] = await db.select().from(schema.interviewTopic).where(eq(schema.interviewTopic.title, tools.title))
+    expect(kept!.status).toBe('open')
   })
 })
