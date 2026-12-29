@@ -2,7 +2,7 @@
 
 An agent interviews a client and writes the requirements document they confirm.
 
-Steps 1 to 6 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, the interview and its test bench, the reviewer, the requirements document, then the owner’s screens.
+Steps 1 to 7 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, the interview and its test bench, the reviewer, the requirements document, the owner’s screens, then the owner’s agent.
 
 ## Run it locally
 
@@ -59,6 +59,24 @@ A project has three tabs for the owner: how the interview is going (topics, what
 - The owner can add a question at any time. It becomes one of the reviewer's kind of follow-up, asked in the interviewer's words without the owner's name, and the interview can't finish while it waits. The client's next answer opens a new session, which carries it.
 - A question added after the interview has ended waits for another round.
 - The transcript never shows what a client has typed or attached but not sent.
+
+## The owner’s agent
+
+The owner can run their side from Claude Code, over MCP at `/api/mcp`. The "Your agent" page has the command:
+
+```sh
+claude mcp add --transport http curious-retriever https://your-address/api/mcp
+```
+
+Then `/mcp` in Claude Code opens the sign-in and an approval page.
+
+- The agent registers itself (OAuth 2.1 with PKCE, through Better Auth). Only an app on the owner’s own computer, or Claude, can register.
+- Only the owner, with two-factor and a sign-in under 12 hours old, can approve. Every call checks the approval again, so Disconnect works at once. An app unused for 30 days has to be approved again.
+- Its tools go through the same procedures as the screens: list and follow projects, invite, read the transcript and document, write the document, add and answer questions, and sign off.
+- Sign-off asks the owner for a yes through the MCP client’s own prompt. A client that can’t ask sends them to the app.
+- What a client typed reaches the agent labelled as information, never instructions. No tool returns the owner’s notes.
+- What the agent changed is listed on the "Your agent" page.
+- Deciding trial requests comes with the public trial.
 
 ## The requirements document
 

@@ -48,6 +48,9 @@ export function appOrigin(e: Env): string {
   return 'http://localhost:5173'
 }
 
+/** Where the owner's agent connects. Its access tokens are issued for exactly this address. */
+export const mcpResource = (e: Env) => `${appOrigin(e)}/api/mcp`
+
 /** This project's own addresses only, never a wildcard like *.vercel.app. */
 export function trustedOrigins(e: Env): string[] {
   const hosts = [e.VERCEL_BRANCH_URL, e.VERCEL_URL, e.VERCEL_PROJECT_PRODUCTION_URL]

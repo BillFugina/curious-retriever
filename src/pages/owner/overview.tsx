@@ -1,6 +1,6 @@
 import type { inferRouterOutputs } from '@trpc/server'
 import { useEffect, useRef } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Requirements } from '@/pages/owner/requirements'
 import type { AppRouter } from '../../../server/router'
@@ -62,15 +62,29 @@ function Bar({ done, total }: { done: number; total: number }) {
 }
 
 function ToSortOut({ id, interview, who }: { id: string; interview: Interview; who: string }) {
-  if (!interview.toSortOut.length) return null
+  // Set by the answer screen on the way back, so the item that went isn't a mystery.
+  const answered = (useLocation().state as { answered?: boolean } | null)?.answered
+  const saved = answered && (
+    <p role="status" className="leading-6 font-bold">
+      Your answer is saved.
+    </p>
+  )
+  if (!interview.toSortOut.length) return saved || null
   return (
     <section className="flex flex-col gap-2.5">
       <h2 className="text-lg font-bold">To sort out</h2>
+      {saved}
       <ul className="flex flex-col gap-2.5">
         {interview.toSortOut.map((item) => (
-          <li key={item.ref} className="rounded-control bg-track/40 px-4.5 pt-1 pb-3">
-            <div className="flex flex-wrap items-center justify-between gap-x-4">
-              <span className="text-sm font-extrabold text-link">{label(item)}</span>
+          <li key={item.ref} className="rounded-control bg-track/40 px-4.5 pt-3 pb-1">
+            <span className="text-sm font-extrabold text-link">{label(item)}</span>
+            <p className="pt-1 leading-6 break-words">{item.text}</p>
+            <div className="flex flex-wrap gap-x-7">
+              <Button variant="link" asChild>
+                <Link to={`/projects/${id}/answer/${item.ref}`} aria-label={`Answer it yourself: ${item.text}`}>
+                  Answer it
+                </Link>
+              </Button>
               <Button variant="link" asChild>
                 <Link
                   to={`/projects/${id}/ask`}
@@ -81,7 +95,6 @@ function ToSortOut({ id, interview, who }: { id: string; interview: Interview; w
                 </Link>
               </Button>
             </div>
-            <p className="leading-6 break-words">{item.text}</p>
           </li>
         ))}
       </ul>

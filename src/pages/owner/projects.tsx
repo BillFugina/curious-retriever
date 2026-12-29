@@ -42,6 +42,9 @@ export function Projects() {
       <Button asChild>
         <Link to="/projects/new">New project</Link>
       </Button>
+      <Button variant="link" asChild>
+        <Link to="/agent">Your agent</Link>
+      </Button>
     </Screen>
   )
 }

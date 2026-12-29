@@ -67,6 +67,11 @@ export const questionInput = z.object({
   topic: z.string().max(LIMITS.topic).default(''),
 })
 
+/** The owner settling an open question or a disagreement. */
+export const settleInput = z.object({
+  text: words(LIMITS.answer, 'Type your answer first.'),
+})
+
 /** The name the client sees on the invitation. */
 export const ownerName = words(LIMITS.name, 'Enter your name, as the client will see it.')
 

@@ -8,9 +8,12 @@ import {
   projectDetails,
   projectInput,
   questionInput,
+  settleInput,
   topicInput,
 } from './inputs.js'
+import { agentEvents, connectedApps, disconnectApp } from './connections.js'
 import * as documents from './document.js'
+import { mcpResource } from './env.js'
 import * as interviews from './interview.js'
 import { peekInvitation } from './invitations.js'
 import { PART_KEYS } from './parts.js'
@@ -84,6 +87,17 @@ const ownerRouter = router({
   removeQuestion: ownerProcedure
     .input(byId.extend({ questionId: z.uuid() }))
     .mutation(({ ctx, input }) => steer.removeQuestion(ctx.deps, ctx.user.id, input.id, input.questionId)),
+  answerOpen: ownerProcedure
+    .input(byId.extend({ ref: z.string().min(1).max(20), ...settleInput.shape }))
+    .mutation(({ ctx, input: { id, ref, ...answer } }) => steer.answerOpen(ctx.deps, ctx.user.id, id, ref, answer)),
+  agent: ownerProcedure.query(async ({ ctx }) => ({
+    address: mcpResource(ctx.deps.env),
+    apps: await connectedApps(ctx.deps.db, ctx.user.id),
+    events: await agentEvents(ctx.deps.db, ctx.user.id),
+  })),
+  disconnectApp: ownerProcedure
+    .input(z.object({ clientId: z.string().min(1).max(200) }))
+    .mutation(({ ctx, input }) => disconnectApp(ctx.deps.db, ctx.user.id, input.clientId)),
 })
 
 const clientRouter = router({
