@@ -1,11 +1,11 @@
 import { useForm } from '@tanstack/react-form'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router'
-import { TextField } from '@/components/form-fields'
+import { SHOWN_TO_CLIENT, TextAreaField, TextField } from '@/components/form-fields'
 import { ErrorNote, Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { trpc } from '@/lib/trpc'
-import { projectInput } from '../../../server/inputs'
+import { projectDetails } from '../../../server/inputs'
 
 export function NewProject() {
   const navigate = useNavigate()
@@ -13,8 +13,8 @@ export function NewProject() {
   const create = useMutation(trpc.owner.createProject.mutationOptions())
 
   const form = useForm({
-    defaultValues: { name: '', clientName: '', clientEmail: '' },
-    validators: { onSubmit: projectInput },
+    defaultValues: { clientEmail: '', clientName: '', name: '', about: '' },
+    validators: { onSubmit: projectDetails },
     onSubmit: async ({ value }) => {
       const created = await create.mutateAsync(value).catch(() => null)
       if (!created) return
@@ -26,7 +26,7 @@ export function NewProject() {
   return (
     <Screen
       title="New project"
-      hint="Nothing is sent yet. You add what you know next, then invite them."
+      hint="All you need is your client’s email address. Nothing is sent yet."
       action={
         <Button variant="link" asChild>
           <Link to="/">All projects</Link>
@@ -41,12 +41,17 @@ export function NewProject() {
           void form.handleSubmit()
         }}
       >
-        <form.Field name="name">{(field) => <TextField field={field} label="Project name" />}</form.Field>
-        <form.Field name="clientName">
-          {(field) => <TextField field={field} label="Client’s name" autoComplete="off" />}
-        </form.Field>
         <form.Field name="clientEmail">
           {(field) => <TextField field={field} label="Client’s email" type="email" autoComplete="off" />}
+        </form.Field>
+        <form.Field name="clientName">
+          {(field) => <TextField field={field} label="Client’s name (optional)" autoComplete="off" />}
+        </form.Field>
+        <form.Field name="name">
+          {(field) => <TextField field={field} label="Project name (optional)" help={SHOWN_TO_CLIENT} />}
+        </form.Field>
+        <form.Field name="about">
+          {(field) => <TextAreaField field={field} label="About the project (optional)" help={SHOWN_TO_CLIENT} />}
         </form.Field>
         <ErrorNote message={create.error?.message} />
         <Button type="submit" disabled={create.isPending}>

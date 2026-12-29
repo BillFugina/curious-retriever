@@ -1,0 +1,1 @@
+ALTER TABLE "project" ADD COLUMN "about" text DEFAULT '' NOT NULL;

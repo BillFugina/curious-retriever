@@ -24,6 +24,8 @@ Without `RESEND_API_KEY`, sign-in links are printed in the terminal.
 
 The owner creates a project, adds notes and topics, then sends the invitation. Nothing reaches the client before that.
 
+- Only the client's email address is needed. The client's name, a project name and a short description are optional, and the invitation includes whichever were given.
+
 - The invitation link works once, for seven days, and needs a button press, so a mail scanner can't use it up. After that the client asks for an ordinary sign-in link.
 - A client can open only the projects they were invited to. Changing a project's address closes it to the old one.
 - Notes are never shown to a client. Private notes are also never given to the interviewer or reviewer: both read a project through `agentContext` in `server/projects.ts`.
