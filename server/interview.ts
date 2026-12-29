@@ -84,12 +84,15 @@ async function loadState(deps: Deps, project: Project): Promise<State> {
     .from(interviewTopic)
     .where(eq(interviewTopic.projectId, project.id))
     .orderBy(asc(interviewTopic.position))
+  // The owner can ask for a topic after it was skipped. Then it's back, and the reason no longer holds.
+  const back = new Set<string>()
   const topics = stored.map((t) => {
     const required = isRequired(t.title, ownerTopics)
-    // The owner can ask for a topic after it was skipped. Then it's back.
-    return { ...t, required, status: required && t.status === 'skipped' ? ('todo' as const) : t.status }
+    if (!required || t.status !== 'skipped') return { ...t, required }
+    back.add(t.ref)
+    return { ...t, required, status: 'todo' as const }
   })
-  const items = await deps.db
+  const rows = await deps.db
     .select({
       ref: interviewItem.ref,
       topicRef: interviewItem.topicRef,
@@ -101,6 +104,7 @@ async function loadState(deps: Deps, project: Project): Promise<State> {
     .from(interviewItem)
     .where(eq(interviewItem.projectId, project.id))
     .orderBy(asc(interviewItem.position))
+  const items = rows.map((i) => (i.kind === 'skipped' && back.has(i.topicRef ?? '') ? { ...i, closed: true } : i))
   return { clientName: project.clientName, projectName: project.name, topics, items }
 }
 
@@ -485,22 +489,11 @@ export async function pause(deps: Deps, clientId: string, projectId: string, que
 
 /** The client says they're done. What wasn't covered stays open. No model call, so it always works. */
 export async function finish(deps: Deps, clientId: string, projectId: string) {
-  await clientProject(deps.db, clientId, projectId)
+  const project = await clientProject(deps.db, clientId, projectId)
   await alone(deps, projectId, async () => {
-    // A topic the owner asked for after it was skipped is left open too.
-    const { topics: ownerTopics } = await agentContext(deps.db, projectId)
-    await deps.db
-      .update(interviewTopic)
-      .set({ status: 'open' })
-      .where(
-        and(
-          eq(interviewTopic.projectId, projectId),
-          or(
-            inArray(interviewTopic.status, ['todo', 'active']),
-            and(eq(interviewTopic.status, 'skipped'), inArray(interviewTopic.title, ownerTopics)),
-          ),
-        ),
-      )
+    const state = await loadState(deps, project)
+    for (const t of state.topics) if (t.status === 'todo' || t.status === 'active') t.status = 'open'
+    await saveState(deps, projectId, state)
     await deps.db
       .update(interview)
       .set({ status: 'finished', closing: 'Thank you. What we didn’t get to is noted as still open.' })

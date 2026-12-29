@@ -311,5 +311,7 @@ describe.skipIf(!url)('the client’s interview', () => {
     await bob.client.finish({ id })
     const [kept] = await db.select().from(schema.interviewTopic).where(eq(schema.interviewTopic.title, tools.title))
     expect(kept!.status).toBe('open')
+    const [reason] = await db.select().from(schema.interviewItem).where(eq(schema.interviewItem.kind, 'skipped'))
+    expect(reason!.closed).toBe(true)
   })
 })
