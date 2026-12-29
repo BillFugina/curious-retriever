@@ -1,6 +1,7 @@
 import { useForm } from '@tanstack/react-form'
 import { useMutation } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
+import { Link } from 'react-router'
 import { useState } from 'react'
 import { SHOWN_TO_CLIENT, TextAreaField, TextField } from '@/components/form-fields'
 import { Remove } from '@/components/remove'
@@ -279,11 +280,12 @@ export function Setup({ detail }: { detail: Detail }) {
     <>
       <Notes id={project.id} notes={notes} />
       <Topics id={project.id} topics={topics} />
-      {project.kind === 'changes' ? (
-        <Section
-          title="Invitation"
-          hint="You can’t invite anyone yet. Interviews about changes arrive with a later update."
-        />
+      {project.kind === 'changes' && !detail.appChecked ? (
+        <Section title="Invitation" hint="First say what the app does today is right. Your client reads it first.">
+          <Button variant="link" className="self-start" asChild>
+            <Link to={{ search: '?tab=app' }}>Check what it does today</Link>
+          </Button>
+        </Section>
       ) : (
         <>
           <Invitation project={project} savedName={detail.ownerName} />

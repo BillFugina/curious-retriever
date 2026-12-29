@@ -1,6 +1,7 @@
 import { TRPCError } from '@trpc/server'
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { z } from 'zod'
+import type { ProjectKind } from './app-summary.js'
 import type { Model } from './agent/model.js'
 import { REMINDER_KINDS } from './alert-kinds.js'
 import { schema, type Db } from './db/client.js'
@@ -10,8 +11,19 @@ import { LIMITS, type noteInput, type projectDetails, type projectInput, type to
 import { INVITATION_DAYS, issueInvitation, retireOlder, withdraw } from './invitations.js'
 import { trialOf } from './trial-store.js'
 
-const { project, projectNote, projectTopic, ownerQuestion, ownerAnswer, invitation, user, exchange, alert, trial } =
-  schema
+const {
+  project,
+  projectNote,
+  projectTopic,
+  ownerQuestion,
+  ownerAnswer,
+  invitation,
+  user,
+  exchange,
+  alert,
+  trial,
+  existingApp,
+} = schema
 
 export interface Deps {
   db: Db
@@ -92,7 +104,15 @@ export async function getProject(db: Db, ownerId: string, id: string) {
     .where(and(eq(alert.projectId, id), inArray(alert.kind, [...REMINDER_KINDS]), isNotNull(alert.sentAt)))
     .orderBy(desc(alert.sentAt))
     .limit(1)
-  return { project: found, notes, topics, ownerName: owner?.name ?? '', reminder: reminder ?? null }
+  return {
+    project: found,
+    notes,
+    topics,
+    ownerName: owner?.name ?? '',
+    reminder: reminder ?? null,
+    /** For changes to an app: whether there is a summary the owner has said is right, to invite with. */
+    appChecked: found.kind === 'changes' && (await checkedApp(db, id)) !== null,
+  }
 }
 
 export async function setReminders(db: Db, ownerId: string, id: string, remind: boolean) {
@@ -179,16 +199,19 @@ async function clientAccount(db: Db, name: string, address: string) {
 
 /** Reads well with nothing but an address, and gets more personal with each detail the owner gave. */
 function invitationEmail(
-  { name, about, clientName }: { name: string; about: string; clientName: string },
+  { name, about, clientName, kind }: { name: string; about: string; clientName: string; kind: ProjectKind },
   fromName: string,
   link: string,
   origin: string,
 ) {
+  const changes = kind === 'changes'
   return {
-    subject: `${fromName} invited you to chat about ${name || 'your software project'}`,
+    subject: `${fromName} invited you to chat about ${name || (changes ? 'your app' : 'your software project')}`,
     text: [
       clientName ? `Hi ${clientName},` : 'Hi,',
-      `${fromName} is inviting you to chat with an AI agent about your software project, so ${fromName} can help you make it happen.`,
+      changes
+        ? `${fromName} is inviting you to chat with an AI agent about what you’d change in your app, so ${fromName} can help you make it happen.`
+        : `${fromName} is inviting you to chat with an AI agent about your software project, so ${fromName} can help you make it happen.`,
       name && `Project: ${name}`,
       about && `How ${fromName} describes it: ${about}`,
       `You go at your own pace, and you can stop and come back. ${fromName} can read what you write.`,
@@ -200,7 +223,13 @@ function invitationEmail(
   }
 }
 
-export const CHANGES_NOT_YET = 'Interviews about changes to an app aren’t ready yet, so nobody can be invited.'
+export const CHECK_APP_FIRST = 'First say that the summary of what the app does today is right.'
+
+/** What the client and the interview are told the app does today, or null before the owner has said. */
+export async function checkedApp(db: Db, id: string) {
+  const [found] = await db.select({ lines: existingApp.checked }).from(existingApp).where(eq(existingApp.projectId, id))
+  return found?.lines ?? null
+}
 
 /**
  * Emails the client a link into their project. Sending again replaces the old
@@ -209,8 +238,8 @@ export const CHANGES_NOT_YET = 'Interviews about changes to an app aren’t read
 export async function sendInvitation({ db, env, email }: Deps, ownerId: string, id: string, fromName: string) {
   const found = await ownProject(db, ownerId, id)
   notTheOwner(env, found.clientEmail)
-  // The interview still asks about a new app. This goes once it can ask about changes.
-  if (found.kind === 'changes') throw refuse(CHANGES_NOT_YET)
+  // The client's first screen is the summary, so there has to be one the owner has read.
+  if (found.kind === 'changes' && !(await checkedApp(db, id))) throw refuse(CHECK_APP_FIRST)
   await db.update(user).set({ name: fromName }).where(eq(user.id, ownerId))
   const client = await clientAccount(db, found.clientName, found.clientEmail)
   const token = await issueInvitation(db, id, client.id)
@@ -239,7 +268,13 @@ export async function sendInvitation({ db, env, email }: Deps, ownerId: string, 
 /** A client sees a project only when it is theirs and they were invited. */
 const theirs = (clientId: string) => and(eq(project.clientId, clientId), isNotNull(project.invitedAt))
 
-const forClient = { id: project.id, name: project.name, clientName: project.clientName, ownerName: user.name }
+const forClient = {
+  id: project.id,
+  name: project.name,
+  kind: project.kind,
+  clientName: project.clientName,
+  ownerName: user.name,
+}
 
 export function clientProjects(db: Db, clientId: string) {
   return db
@@ -270,8 +305,14 @@ export async function clientProject(db: Db, clientId: string, id: string) {
  * from here and nowhere else, so a private note can't reach either one.
  */
 export async function agentContext(db: Db, id: string) {
-  const [found] = await db.select({ name: project.name, about: project.about }).from(project).where(eq(project.id, id))
-  if (!found) throw notFound()
+  const [row] = await db
+    .select({ name: project.name, about: project.about, kind: project.kind })
+    .from(project)
+    .where(eq(project.id, id))
+  if (!row) throw notFound()
+  const { kind, ...found } = row
+  // For changes to an app, what it does today. A new project's context says nothing of it.
+  const app = kind === 'changes' ? ((await checkedApp(db, id)) ?? []) : undefined
   const notes = await db
     .select({ title: projectNote.title, body: projectNote.body })
     .from(projectNote)
@@ -296,6 +337,7 @@ export async function agentContext(db: Db, id: string) {
     .orderBy(asc(ownerAnswer.createdAt), asc(ownerAnswer.id))
   return {
     ...found,
+    ...(app && { app }),
     notes,
     topics: topics.map((t) => t.text),
     ...(questions.length > 0 && { questions }),

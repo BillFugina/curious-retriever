@@ -38,11 +38,12 @@ async function load(deps: Deps, ownerId: string, projectId: string) {
   const state = await loadState(deps, {
     id: project.id,
     name: project.name,
+    kind: project.kind,
     clientName: project.clientName,
     ownerName: '',
   })
   // Before the start this is the list the interview will begin with.
-  const stored: Topic[] = state.topics.length ? state.topics : startingTopics(ownerTopics)
+  const stored: Topic[] = state.topics.length ? state.topics : startingTopics(ownerTopics, project.kind)
   const have = new Set(stored.map((t) => t.title))
   const added: Topic[] = ownerTopics
     .filter((title) => !have.has(title))

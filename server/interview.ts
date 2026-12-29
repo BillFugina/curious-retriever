@@ -1,10 +1,11 @@
 import { TRPCError } from '@trpc/server'
 import { and, asc, count, desc, eq, inArray, isNull, lt, notExists, or, sql, sum } from 'drizzle-orm'
 import type { z } from 'zod'
+import type { ProjectKind, ShownLine } from './app-summary.js'
 import type { Anthropic } from '@anthropic-ai/sdk'
 import { runTurn, TurnFailed, versionOf, type Pending, type Turn } from './agent/engine.js'
 import type { Model, ModelMessage } from './agent/model.js'
-import { briefFor, SYSTEM, TRIAL_SYSTEM } from './agent/prompt.js'
+import { briefFor, CHANGES_SYSTEM, SYSTEM, TRIAL_SYSTEM } from './agent/prompt.js'
 import { isDue, review, REVIEW_MS, type ReviewStage } from './agent/reviewer.js'
 import {
   addFollowUps,
@@ -19,7 +20,7 @@ import { contentBlock, looksRight, seal, unseal } from './attachments.js'
 import { latestDocument } from './document-store.js'
 import { schema } from './db/client.js'
 import { LIMITS, TEXT_TYPES, type answerInput, type FileType, type fileInput } from './inputs.js'
-import { agentContext, clientProject, type Deps } from './projects.js'
+import { agentContext, checkedApp, clientProject, type Deps } from './projects.js'
 import { TRIAL_ANSWER_LIMIT, TRIAL_QUESTIONS, TRIAL_TOPICS } from './trial-limits.js'
 import { addTrialSpend, monthSpentUsd, trialBudgetOf, trialMonthlyOf, trialOf } from './trial-store.js'
 
@@ -59,7 +60,8 @@ type Row = typeof interview.$inferSelect
 type Session = typeof interviewSession.$inferSelect
 type Exchange = typeof exchange.$inferSelect
 
-const systemFor = (project: Project) => (project.trial ? TRIAL_SYSTEM : SYSTEM)
+const systemFor = (project: Project) =>
+  project.trial ? TRIAL_SYSTEM : project.kind === 'changes' ? CHANGES_SYSTEM : SYSTEM
 
 /** Whether there is no money left for another call: the project's own, or for a trial, the month's for all trials. */
 async function spentUp(deps: Deps, row: Row, trial: boolean) {
@@ -67,8 +69,17 @@ async function spentUp(deps: Deps, row: Row, trial: boolean) {
   return row.costMicros >= trialBudgetOf(deps.env) * 1e6 || (await monthSpentUsd(deps.db)) >= trialMonthlyOf(deps.env)
 }
 
-export type View = { ownerName: string; clientName: string; projectName: string; round: number; trial: boolean } & (
-  | { stage: 'unavailable' | 'intro' | 'paused' | 'budget' }
+export type View = {
+  ownerName: string
+  clientName: string
+  projectName: string
+  kind: ProjectKind
+  round: number
+  trial: boolean
+} & (
+  | { stage: 'unavailable' | 'paused' | 'budget' }
+  /** `app` is what an existing app does today, for the client to read before the first question. */
+  | { stage: 'intro'; app?: ShownLine[] }
   | { stage: 'finished'; closing: string }
   | {
       stage: 'question'
@@ -216,15 +227,21 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
     ownerName: project.ownerName,
     clientName: project.clientName,
     projectName: project.name,
+    kind: project.kind,
     round: row?.round ?? 1,
     trial,
   }
   if (row?.status === 'finished') return { ...names, stage: 'finished', closing: row.closing }
   if (!deps.model) return { ...names, stage: 'unavailable' }
-  if (!row) return { ...names, stage: 'intro' }
+  const intro = async () => ({
+    ...names,
+    stage: 'intro' as const,
+    ...(project.kind === 'changes' && { app: (await checkedApp(deps.db, projectId)) ?? [] }),
+  })
+  if (!row) return intro()
   if (await spentUp(deps, row, trial)) return { ...names, stage: 'budget' }
   const { session, asked } = await latest(deps, projectId)
-  if (!session) return { ...names, stage: 'intro' }
+  if (!session) return intro()
   const current = onScreen(session, asked)
   if (!current) return { ...names, stage: 'paused' }
   const state = await loadState(deps, project)
@@ -347,14 +364,14 @@ async function readBack(
   if (row.costMicros >= budgetOf(deps) * 1e6) return null
   const transcript = await transcriptFor(deps, project.id, current)
   if (!isDue(stage, row.reviewPasses, transcript.length - row.reviewedAnswers)) return null
-  const { about, notes } = await agentContext(deps.db, project.id)
+  const { about, notes, app } = await agentContext(deps.db, project.id)
   const sent = await deps.db
     .select({ name: attachment.name })
     .from(attachment)
     .where(eq(attachment.projectId, project.id))
     .orderBy(asc(attachment.createdAt))
   const files = sent.map((f) => f.name)
-  const result = await review(deps.model, { stage, about, notes, state, transcript, files, timeMs })
+  const result = await review(deps.model, { stage, about, notes, app, state, transcript, files, timeMs })
   return { ...result, counted: { reviewPasses: row.reviewPasses + 1, reviewedAnswers: transcript.length } }
 }
 
@@ -425,6 +442,7 @@ async function takeTurn(
       ownerName: project.ownerName,
       about: context.about,
       notes: context.notes,
+      app: context.app,
       state,
       recent: recent.reverse().map((e) => ({ question: e.question, answer: e.answer! })),
       justAnswered: carried && { question: carried.question, answer: carried.answer },
@@ -543,7 +561,7 @@ async function leaveQuestionsOpen(deps: Deps, project: Project) {
 }
 
 /** The first time, the whole list. Later, any topic the owner has added since. */
-async function addOwnersTopics(deps: Deps, projectId: string, trial: boolean) {
+async function addOwnersTopics(deps: Deps, projectId: string, trial: boolean, kind: ProjectKind) {
   const { topics } = await agentContext(deps.db, projectId)
   const existing = await deps.db
     .select({ title: interviewTopic.title })
@@ -557,7 +575,7 @@ async function addOwnersTopics(deps: Deps, projectId: string, trial: boolean) {
         .map((title, i) => ({ ref: `t${existing.length + i + 1}`, title, status: 'todo' as const }))
     : trial
       ? TRIAL_TOPICS.map((title, i) => ({ ref: `t${i + 1}`, title, status: 'todo' as const }))
-      : startingTopics(topics)
+      : startingTopics(topics, kind)
   if (!added.length) return
   await deps.db
     .insert(interviewTopic)
@@ -580,7 +598,7 @@ async function turnFor(
   await alone(deps, projectId, async (row) => {
     const trial = Boolean(await trialOf(deps.db, projectId))
     if (row.status === 'finished' || (await spentUp(deps, row, trial))) return
-    await addOwnersTopics(deps, projectId, trial)
+    await addOwnersTopics(deps, projectId, trial, project.kind)
     await work({ ...deps, model }, { ...project, trial })
   })
   return view(deps, clientId, projectId)

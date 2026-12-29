@@ -1,0 +1,1 @@
+ALTER TABLE "existing_app" ADD COLUMN "checked" jsonb;

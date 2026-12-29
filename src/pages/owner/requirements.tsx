@@ -5,7 +5,7 @@ import { PartLines } from '@/components/part-lines'
 import { ErrorNote, Section } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { trpc } from '@/lib/trpc'
-import { partTitle } from '../../../server/parts'
+import { CHANGE_KINDS, partTitle } from '../../../server/parts'
 import type { AppRouter } from '../../../server/router'
 
 type Document = inferRouterOutputs<AppRouter>['owner']['document']
@@ -64,9 +64,51 @@ function Confirm({
   )
 }
 
-function hint({ interview, writing, current }: Document) {
+/** The list of changes as the owner signs it off: by kind, each with its place in the client's order. */
+function ChangeParts({ parts }: { parts: NonNullable<Document['current']>['parts'] }) {
+  const of = (key: string) => parts.find((p) => p.key === key)?.lines ?? []
+  const ranked = of('changes').map((line, i) => ({ ...line, number: i + 1 }))
+  return (
+    <>
+      {CHANGE_KINDS.map((kind) => {
+        const some = ranked.filter((l) => l.label === kind)
+        if (!some.length) return null
+        return (
+          <div key={kind} className="flex flex-col">
+            <h3 className="font-bold">{GROUPS[kind]}</h3>
+            <ul className="flex flex-col">
+              {some.map((line) => (
+                <li key={line.number} className="border-b border-track py-2 leading-6 break-words">
+                  <strong>{line.number}.</strong> {line.text}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
+      {!ranked.length && <p className="leading-6 text-muted-foreground">No changes were noted.</p>}
+      {parts
+        .filter((p) => p.key !== 'changes' && (p.key === 'keep' || p.lines.length))
+        .map((part) => (
+          <div key={part.key} className="flex flex-col gap-2">
+            <h3 className="font-bold">{partTitle(part.key)}</h3>
+            <PartLines lines={part.lines} />
+          </div>
+        ))}
+    </>
+  )
+}
+
+const GROUPS = { New: 'New', Change: 'Changes', Fix: 'Fixes' } as const
+
+function hint({ interview, writing, current, kind }: Document) {
   if (writing) return 'Working on it. This can take a few minutes.'
   if (current?.signedOffAt) return `Version ${current.version}, signed off ${day(current.signedOffAt)}.`
+  if (current && kind === 'changes') {
+    return current.checked === current.total
+      ? `Version ${current.version}. Your client confirmed it. Numbers are their order of importance.`
+      : `Version ${current.version}. Your client hasn’t confirmed it yet.`
+  }
   if (current) {
     return current.checked === current.total
       ? `Version ${current.version}. Your client has checked every part.`
@@ -99,11 +141,12 @@ export function Requirements({ id }: { id: string }) {
   if (view.interview === 'none' && !view.versions.length) return null
 
   const { current, versions, interview, writing } = view
+  const changes = view.kind === 'changes'
   const busy = writing || write.isPending || draft.isPending || sign.isPending || reopen.isPending
   const earlier = versions.filter((v) => v !== current?.version)
 
   return (
-    <Section title="Requirements document" hint={hint(view)}>
+    <Section title={changes ? 'The list of changes' : 'Requirements document'} hint={hint(view)}>
       {current && (
         <>
           <Button
@@ -114,15 +157,20 @@ export function Requirements({ id }: { id: string }) {
           >
             Download as Markdown
           </Button>
-          <details>
+          {/* The list is short enough to read where it is, so it starts open until it's signed off. */}
+          <details open={changes && !current.signedOffAt}>
             <summary className="min-h-11 cursor-pointer py-2.5 font-bold text-link">Read it</summary>
             <div className="flex flex-col gap-4.5 pt-2">
-              {current.parts.map((part) => (
-                <div key={part.key} className="flex flex-col gap-2">
-                  <h3 className="font-bold">{partTitle(part.key)}</h3>
-                  <PartLines lines={part.lines} />
-                </div>
-              ))}
+              {changes ? (
+                <ChangeParts parts={current.parts} />
+              ) : (
+                current.parts.map((part) => (
+                  <div key={part.key} className="flex flex-col gap-2">
+                    <h3 className="font-bold">{partTitle(part.key)}</h3>
+                    <PartLines lines={part.lines} />
+                  </div>
+                ))
+              )}
             </div>
           </details>
           {!current.signedOffAt && current.checked === current.total && interview === 'finished' && (

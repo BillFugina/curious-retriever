@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
 import { useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
 import { Remove } from '@/components/remove'
 import { ErrorNote } from '@/components/screen'
@@ -19,7 +20,12 @@ type App = inferRouterOutputs<AppRouter>['owner']['app']
 /** Reload this app after any change, whether or not it worked: the server may have moved on. */
 function useReload(id: string) {
   const queries = useQueryClient()
-  return () => queries.invalidateQueries(trpc.owner.app.queryFilter({ id }))
+  // The project screen shows the invitation once there is a summary to send, so it is reloaded too.
+  return () =>
+    Promise.all([
+      queries.invalidateQueries(trpc.owner.app.queryFilter({ id })),
+      queries.invalidateQueries(trpc.owner.project.queryFilter({ id })),
+    ])
 }
 
 function Heading({ title, hint }: { title: string; hint: ReactNode }) {
@@ -336,11 +342,19 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
       ))}
       <ErrorNote message={problem} />
       {app.checkedAt ? (
-        <p role="status" className="leading-6 font-bold">
-          You said this is right. Inviting {who} arrives with a later update.
-        </p>
+        <>
+          <p role="status" className="leading-6 font-bold">
+            You said this is right. {who.charAt(0).toUpperCase() + who.slice(1)} reads these lines first.
+          </p>
+          <Button variant="link" asChild>
+            <Link to={{ search: '?tab=setup' }}>Go to the invitation</Link>
+          </Button>
+        </>
       ) : (
         <>
+          {app.shared && (
+            <p className="leading-6">Until you say this is right, {who} gets the version you last confirmed.</p>
+          )}
           <Button disabled={confirm.isPending} onClick={() => confirm.mutate({ id, revision: app.revision })}>
             This is right
           </Button>

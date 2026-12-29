@@ -85,6 +85,13 @@
       "when": 1798582910031,
       "tag": "0011_app_repo",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798584043215,
+      "tag": "0012_checked_app",
+      "breakpoints": true
     }
   ]
 }

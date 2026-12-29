@@ -1,4 +1,4 @@
-import type { Line, PartKey } from '../../server/parts'
+import type { Line, NewPartKey } from '../../server/parts'
 
 /** The sample on /example. Everything here is invented. */
 
@@ -22,7 +22,7 @@ export const EXAMPLE_INTERVIEW: [question: string, answer: string][] = [
 
 const line = (label: string, text: string): Line => ({ label, text })
 
-export const EXAMPLE_PARTS: Record<PartKey, Line[]> = {
+export const EXAMPLE_PARTS: Record<NewPartKey, Line[]> = {
   problem: [
     line('', 'Orders for bread and cakes arrive by phone, text and at the counter, and are kept on paper slips.'),
     line('', 'About 30 orders on a weekday and 80 on a Saturday. Slips get lost and orders get written twice.'),

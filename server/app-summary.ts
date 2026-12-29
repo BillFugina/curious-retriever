@@ -20,6 +20,9 @@ export interface AppLine {
   from: string[]
 }
 
+/** A line as the client and the interview get it: what it says, and nothing about where it came from. */
+export type ShownLine = Pick<AppLine, 'section' | 'text'>
+
 /** Where two sources disagree about whether something is built. Only the owner sees these. */
 export interface Mismatch {
   id: string
@@ -43,3 +46,7 @@ export const CODE = 'The code'
 
 /** As many lines as one summary can hold. */
 export const APP_LINES = 80
+
+/** The lines under their headings, as a model is given them. */
+export const appToday = (lines: ShownLine[]) =>
+  Object.fromEntries(APP_SECTIONS.map((s) => [s.title, lines.filter((l) => l.section === s.key).map((l) => l.text)]))

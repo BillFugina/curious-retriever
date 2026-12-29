@@ -1,4 +1,5 @@
-import { PART_KEYS, partTitle, PRIORITIES, type Line, type PartKey } from './parts.js'
+import { APP_SECTIONS, type ShownLine } from './app-summary.js'
+import { CHANGE_KEYS, PART_KEYS, partTitle, PRIORITIES, type Line, type PartKey } from './parts.js'
 
 /** The document as a file for the owner, and later for a coding agent. */
 
@@ -27,16 +28,39 @@ export interface Heading {
   status: string
 }
 
-export function toMarkdown({ projectName, clientName, status }: Heading, parts: Record<PartKey, Line[]>): string {
-  const body = PART_KEYS.map((key, i) => {
-    const lines = parts[key]
+/** The ranked list keeps its numbers, so a change can be referred to. */
+const ranked = (lines: Line[]) => lines.map((l, i) => `${i + 1}. **${flat(l.label)}:** ${flat(l.text)}`).join('\n')
+
+/** What the app did when the list was made, for whoever builds the changes. */
+function today(app: ShownLine[]) {
+  const sections = APP_SECTIONS.flatMap(({ key, title }) => {
+    const some = app.filter((l) => l.section === key)
+    return some.length ? [`### ${title}\n\n${some.map((l) => `- ${flat(l.text)}`).join('\n')}`] : []
+  })
+  return `## What it does today\n\n${sections.join('\n\n') || 'Nothing recorded.'}`
+}
+
+/** With `app`, what an existing app does today, the document is a list of changes to it. */
+export function toMarkdown(
+  { projectName, clientName, status }: Heading,
+  parts: Partial<Record<PartKey, Line[]>>,
+  app?: ShownLine[],
+): string {
+  const body = (app ? CHANGE_KEYS : PART_KEYS).map((key: PartKey, i) => {
+    const lines = parts[key] ?? []
     const content = !lines.length
       ? 'Nothing recorded.'
       : key === 'requirements'
         ? requirements(lines)
-        : lines.map(bullet).join('\n')
-    return `## ${i + 1}. ${partTitle(key)}\n\n${content}`
+        : key === 'changes'
+          ? ranked(lines)
+          : lines.map(bullet).join('\n')
+    return `## ${app ? '' : `${i + 1}. `}${partTitle(key)}\n\n${content}`
   })
+  if (app) body.unshift(today(app))
   const source = `Written from the interview${clientName ? ` with ${flat(clientName)}` : ''}.`
-  return `# ${flat(projectName) || 'Software project'}: requirements\n\n${status}. ${source}\n\n${body.join('\n\n')}\n`
+  const title = app
+    ? `${flat(projectName) || 'The app'}: changes`
+    : `${flat(projectName) || 'Software project'}: requirements`
+  return `# ${title}\n\n${status}. ${source}\n\n${body.join('\n\n')}\n`
 }

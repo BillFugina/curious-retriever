@@ -15,8 +15,8 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 import { ALERT_KINDS } from '../alert-kinds.js'
-import { PART_KEYS, type Line } from '../parts.js'
-import { PROJECT_KINDS, type AppSummary } from '../app-summary.js'
+import { ALL_KEYS, type Line } from '../parts.js'
+import { PROJECT_KINDS, type AppSummary, type ShownLine } from '../app-summary.js'
 import { TRIAL_STATUSES, type TrialSummary } from '../trial-limits.js'
 
 /** Sign-in tables, as Better Auth expects them. */
@@ -354,7 +354,7 @@ export const projectNote = pgTable(
 
 /**
  * For changes to an app that exists: what the owner gave, and the summary of
- * what the app does today. The client is only ever shown the summary's lines.
+ * what the app does today. The client is only ever shown the lines in `checked`.
  */
 export const existingApp = pgTable('existing_app', {
   projectId: projectId().primaryKey(),
@@ -370,6 +370,11 @@ export const existingApp = pgTable('existing_app', {
   revision: integer('revision').notNull().default(0),
   /** When the owner said the summary is right. Cleared by any later change. */
   checkedAt: timestamp('checked_at', { withTimezone: true }),
+  /**
+   * The lines as the owner last said they were right. The client and the
+   * interview get these, so nothing the owner hasn't read reaches them.
+   */
+  checked: jsonb('checked').$type<ShownLine[]>(),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 })
@@ -582,7 +587,7 @@ export const prdPart = pgTable(
   {
     projectId: projectId(),
     version: integer('version').notNull(),
-    key: text('key', { enum: PART_KEYS }).notNull(),
+    key: text('key', { enum: ALL_KEYS }).notNull(),
     lines: jsonb('lines').$type<Line[]>().notNull(),
     /** One more each time it is rewritten, so nobody confirms words they haven't seen. */
     revision: integer('revision').notNull().default(1),

@@ -102,7 +102,10 @@ async function sendOwed(deps: Deps, p: Project) {
     if (signOffs.length) {
       const { current } = await ownerDocument(deps, p.ownerId, p.id)
       if (current && !current.signedOffAt && current.checked === current.total) {
-        await deliver(signOffs, signOffEmail(labelOf(p), clientOf(p), current.total, pageOf(deps, p)))
+        await deliver(
+          signOffs,
+          signOffEmail(labelOf(p), clientOf(p), p.kind === 'changes' ? null : current.total, pageOf(deps, p)),
+        )
       }
     }
   } catch (error) {
@@ -195,6 +198,7 @@ async function whereTheyAre(deps: Deps, p: Project, step: QuietStep) {
   if (step === 'unopened') return ''
   if (step === 'unchecked') {
     const { current } = await ownerDocument(deps, p.ownerId, p.id)
+    if (p.kind === 'changes') return current ? 'The list isn’t confirmed yet' : 'They haven’t opened the list'
     return current ? `${current.checked} of ${current.total} parts confirmed` : 'They haven’t opened the document'
   }
   const { answered, done, total } = await ownerInterview(deps, p.ownerId, p.id)
@@ -218,6 +222,7 @@ async function remindClient(deps: Deps, p: Project, step: QuietStep, key: string
     projectName: p.name,
     fromName: owner!.name,
     answered,
+    changes: p.kind === 'changes',
     link: `${appOrigin(deps.env)}/invite#${token}`,
   })
   const outcome = await send(deps, { to: p.clientEmail, ...words })
@@ -244,6 +249,7 @@ async function tellOwner(deps: Deps, p: Project, step: QuietStep, key: string, d
     client: clientOf(p),
     days,
     answered: (await ownerInterview(deps, p.ownerId, p.id)).answered > 0,
+    changes: p.kind === 'changes',
     reminded: reminder?.sentAt ? day(reminder.sentAt) : null,
     where: await whereTheyAre(deps, p, step),
     link: pageOf(deps, p),
