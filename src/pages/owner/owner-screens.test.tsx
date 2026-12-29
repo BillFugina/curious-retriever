@@ -2,6 +2,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Remove } from '@/components/remove'
 import { queryClient, trpc } from '@/lib/trpc'
 import { Connect } from '@/pages/owner/agent'
 import { Ask } from '@/pages/owner/ask'
@@ -124,6 +125,13 @@ describe('the owner’s screens', () => {
     expect(html).toContain('Ask Rosa something')
     expect(html).toContain('the next time Rosa answers or comes back')
     expect(html).toContain('Do cafes pay monthly?')
+  })
+})
+
+describe('removing from inside a form', () => {
+  it('never submits it', () => {
+    const html = renderToStaticMarkup(<Remove what="this line" disabled={false} onRemove={() => {}} />)
+    expect(html).toContain('type="button"')
   })
 })
 

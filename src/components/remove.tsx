@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 
-/** Two presses, so one slip doesn't lose something typed. */
+/** Two presses, so one slip doesn't lose something typed. Never a submit: it can sit inside a form. */
 export function Remove({
   what,
   onRemove,
@@ -18,17 +18,24 @@ export function Remove({
   const [asked, setAsked] = useState(false)
   if (!asked) {
     return (
-      <Button variant="link" aria-label={`${label} ${what}`} onClick={() => setAsked(true)}>
+      <Button type="button" variant="link" aria-label={`${label} ${what}`} onClick={() => setAsked(true)}>
         {label}
       </Button>
     )
   }
   return (
     <span className="flex gap-4">
-      <Button variant="link" className="text-destructive" autoFocus disabled={disabled} onClick={onRemove}>
+      <Button
+        type="button"
+        variant="link"
+        className="text-destructive"
+        autoFocus
+        disabled={disabled}
+        onClick={onRemove}
+      >
         {confirm}
       </Button>
-      <Button variant="link" onClick={() => setAsked(false)}>
+      <Button type="button" variant="link" onClick={() => setAsked(false)}>
         Keep it
       </Button>
     </span>
