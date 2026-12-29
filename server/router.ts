@@ -60,6 +60,9 @@ const ownerRouter = router({
   updateProject: ownerProcedure
     .input(byId.extend(projectDetails.shape))
     .mutation(({ ctx, input: { id, ...details } }) => projects.updateProject(ctx.deps, ctx.user.id, id, details)),
+  deleteProject: ownerProcedure
+    .input(byId)
+    .mutation(({ ctx, input }) => projects.deleteProject(ctx.deps.db, ctx.user.id, input.id)),
   addNote: ownerProcedure
     .input(byId.extend(noteInput.shape))
     .mutation(({ ctx, input: { id, ...note } }) => projects.addNote(ctx.deps.db, ctx.user.id, id, note)),

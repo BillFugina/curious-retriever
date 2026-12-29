@@ -277,6 +277,27 @@ describe.skipIf(!url)('the public trial', () => {
     await expect(owner.owner.decideTrial({ id, approve: true })).rejects.toThrow('isn’t here')
   })
 
+  it('can delete an invited trial’s project, and still gives that address one try', async () => {
+    const { id, owner } = await asked()
+    await owner.owner.decideTrial({ id, approve: true })
+    await owner.owner.deleteProject({ id })
+    expect(await db.select().from(schema.project)).toEqual([])
+    expect(await db.select().from(schema.user).where(eq(schema.user.email, SAM))).toEqual([])
+    expect(await db.select().from(schema.trial)).toMatchObject([{ projectId: null, summary: null }])
+    for (const table of [schema.interview, schema.interviewSession, schema.interviewMessage, schema.exchange]) {
+      expect(await db.select().from(table)).toEqual([])
+    }
+    sent.length = 0
+    expect(await stranger().trial.signUp({ email: SAM })).toEqual({ result: 'sent' })
+    expect(to(SAM)[0]!.text).not.toContain('/try#')
+  })
+
+  it('can’t delete a trial that hasn’t been invited', async () => {
+    const { id, owner } = await asked()
+    await expect(owner.owner.deleteProject({ id })).rejects.toThrow('isn’t here')
+    expect(await db.select().from(schema.project)).toHaveLength(1)
+  })
+
   it('changes nothing when the email about a decision fails', async () => {
     const { id, owner } = await asked()
     failEmail = true

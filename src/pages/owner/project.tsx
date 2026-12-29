@@ -144,7 +144,7 @@ export function Project() {
       {tab === 'transcript' && <Transcript id={id} />}
       {tab === 'setup' && (
         <div className="flex w-full max-w-[600px] flex-col gap-4.5">
-          <Setup detail={detail.data} />
+          <Setup detail={detail.data} answered={interview.data.answered} />
         </div>
       )}
     </Screen>
