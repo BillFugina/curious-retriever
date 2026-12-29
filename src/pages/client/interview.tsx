@@ -9,8 +9,10 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { trpc } from '@/lib/trpc'
 import { Review } from '@/pages/client/review'
+import { TrialSummary } from '@/pages/client/trial-summary'
 import { fileInput, LIMITS } from '../../../server/inputs'
 import type { AppRouter } from '../../../server/router'
+import { TRIAL_ANSWER_LIMIT, TRIAL_QUESTIONS } from '../../../server/trial-limits'
 
 type View = inferRouterOutputs<AppRouter>['client']['interview']
 type Question = Extract<View, { stage: 'question' }>
@@ -44,6 +46,7 @@ export function Interview() {
 function Stage({ id, view }: { id: string; view: View }) {
   const step = useStep(id)
   const start = useMutation(trpc.client.start.mutationOptions(step))
+  const finish = useMutation(trpc.client.finish.mutationOptions(step))
   const { clientName, projectName, ownerName } = view
   const about = projectName || 'your software project'
   const hi = clientName ? `Hi ${clientName}` : 'Hi there'
@@ -52,13 +55,25 @@ function Stage({ id, view }: { id: string; view: View }) {
 
   if (view.stage === 'question') return <Asking key={view.number} id={id} view={view} />
 
-  if (view.stage === 'finished') return <Review key={view.round} id={id} closing={view.closing} />
+  if (view.stage === 'finished') {
+    return view.trial ? <TrialSummary id={id} /> : <Review key={view.round} id={id} closing={view.closing} />
+  }
   if (view.stage === 'unavailable') {
     return (
       <Screen title={hi} hint={`This is your space for ${about}. The questions aren’t ready yet.`} action={<SignOut />}>
         <p className="leading-6">
           There’s nothing for you to do yet. Come back later, or ask {ownerName} when they’ll open.
         </p>
+      </Screen>
+    )
+  }
+  if (view.stage === 'budget' && view.trial) {
+    return (
+      <Screen title="That’s as far as this try goes" hint="Your answers are saved." action={<SignOut />}>
+        <ErrorNote message={finish.error?.message} />
+        <Button disabled={finish.isPending} onClick={() => finish.mutate({ id })}>
+          {finish.isPending ? 'Writing it up…' : 'See what we heard'}
+        </Button>
       </Screen>
     )
   }
@@ -72,6 +87,18 @@ function Stage({ id, view }: { id: string; view: View }) {
 
   const first = view.stage === 'intro'
   const again = !first && view.round > 1
+  if (first && view.trial) {
+    return (
+      <Screen
+        title="Ready when you are"
+        hint={`About ${TRIAL_QUESTIONS} questions. The first asks what your idea is.`}
+        action={<SignOut />}
+      >
+        <ErrorNote message={start.error?.message} />
+        <Button onClick={() => start.mutate({ id })}>{start.isError ? 'Try again' : 'Start'}</Button>
+      </Screen>
+    )
+  }
   return (
     <Screen
       title={first ? hi : again ? 'A few more questions' : 'Your answers are saved'}
@@ -98,7 +125,7 @@ function Stage({ id, view }: { id: string; view: View }) {
   )
 }
 
-function Waiting({ saved }: { saved?: string }) {
+function Waiting({ saved, last }: { saved?: string; last?: boolean }) {
   return (
     <Screen title="One moment…">
       {saved && (
@@ -108,7 +135,7 @@ function Waiting({ saved }: { saved?: string }) {
         </div>
       )}
       <div role="status" className="flex flex-col gap-3">
-        <p className="text-muted-foreground">Writing your next question…</p>
+        <p className="text-muted-foreground">{last ? 'Writing up what we heard…' : 'Writing your next question…'}</p>
         {['w-full', 'w-11/12', 'w-3/5'].map((width) => (
           <div key={width} className={`h-4.5 animate-pulse rounded-sm bg-track motion-reduce:animate-none ${width}`} />
         ))}
@@ -139,6 +166,27 @@ function Progress({ done, total, current }: Question['progress']) {
   )
 }
 
+/** A trial has a set number of questions, so that's what it counts. */
+function TrialProgress({ number }: { number: number }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div
+        role="progressbar"
+        aria-label="Questions"
+        aria-valuemin={0}
+        aria-valuemax={TRIAL_QUESTIONS}
+        aria-valuenow={number - 1}
+        className="h-1.5 overflow-hidden rounded-full bg-track"
+      >
+        <div className="h-full bg-ring" style={{ width: `${((number - 1) / TRIAL_QUESTIONS) * 100}%` }} />
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Question {number} of {TRIAL_QUESTIONS}
+      </p>
+    </div>
+  )
+}
+
 /** One question, with a few likely answers and room to say it another way. */
 function Asking({ id, view }: { id: string; view: Question }) {
   const step = useStep(id)
@@ -147,6 +195,8 @@ function Asking({ id, view }: { id: string; view: Question }) {
   const [choice, setChoice] = useState('')
   const [text, setText] = useState(view.draft)
   const [missing, setMissing] = useState(false)
+  const limit = view.trial ? TRIAL_ANSWER_LIMIT : LIMITS.answer
+  const last = view.trial && view.number >= TRIAL_QUESTIONS
 
   const send = (skipped: boolean) => {
     if (!skipped && !choice && !text.trim()) return setMissing(true)
@@ -165,6 +215,7 @@ function Asking({ id, view }: { id: string; view: Question }) {
     const sent = answer.variables.answer
     return (
       <Waiting
+        last={last}
         saved={sent.skipped ? 'Not sure, come back to this' : [sent.choice, sent.text].filter(Boolean).join('\n')}
       />
     )
@@ -191,7 +242,7 @@ function Asking({ id, view }: { id: string; view: Question }) {
       }
       above={
         <>
-          <Progress {...view.progress} />
+          {view.trial ? <TrialProgress number={view.number} /> : <Progress {...view.progress} />}
           {view.recap.length > 0 && (
             <section className="rounded-control bg-track/40 px-4.5 py-3.5">
               <h2 className="text-sm font-bold text-muted-foreground">Where we are</h2>
@@ -227,7 +278,7 @@ function Asking({ id, view }: { id: string; view: Question }) {
           <span className="text-base font-bold">{view.choices.length ? 'Or say it your own way' : 'Your answer'}</span>
           <Textarea
             value={text}
-            maxLength={LIMITS.answer}
+            maxLength={limit}
             aria-invalid={missing || undefined}
             onChange={(event) => setText(event.target.value)}
           />
@@ -237,13 +288,13 @@ function Asking({ id, view }: { id: string; view: Question }) {
             Pick an answer or type one.
           </p>
         )}
-        <Files id={id} view={view} />
-        <Button type="submit">{answer.isError ? 'Try again' : 'Next question'}</Button>
+        {!view.trial && <Files id={id} view={view} />}
+        <Button type="submit">{answer.isError ? 'Try again' : last ? 'Finish' : 'Next question'}</Button>
         <Button type="button" variant="link" onClick={() => send(true)}>
           Not sure, come back to this
         </Button>
       </form>
-      <FinishEarly id={id} ownerName={view.ownerName} />
+      <FinishEarly id={id} ownerName={view.ownerName} trial={view.trial} />
     </Screen>
   )
 }
@@ -308,7 +359,7 @@ function Files({ id, view }: { id: string; view: Question }) {
 }
 
 /** Two presses, because it can't be undone. */
-function FinishEarly({ id, ownerName }: { id: string; ownerName: string }) {
+function FinishEarly({ id, ownerName, trial }: { id: string; ownerName: string; trial: boolean }) {
   const step = useStep(id)
   const finish = useMutation(trpc.client.finish.mutationOptions(step))
   const [asked, setAsked] = useState(false)
@@ -318,8 +369,9 @@ function FinishEarly({ id, ownerName }: { id: string; ownerName: string }) {
       {asked ? (
         <>
           <p className="leading-6">
-            End the interview? There are no more questions after this. You’ll check what we wrote before {ownerName}{' '}
-            does.
+            {trial
+              ? 'Stop here? There are no more questions after this. You’ll see what we heard.'
+              : `End the interview? There are no more questions after this. You’ll check what we wrote before ${ownerName} does.`}
           </p>
           <span className="flex gap-4">
             <Button

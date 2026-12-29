@@ -12,6 +12,7 @@ const CAN = [
   'Start a project and email the invitation',
   'Add questions, and answer open ones',
   'Sign off a document, once you say yes',
+  'Invite or decline people who tried the app, once you say yes',
 ]
 
 /** Where the approval goes back to, in words. Only these can register (server/auth.ts). */

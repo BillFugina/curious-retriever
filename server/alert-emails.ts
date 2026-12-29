@@ -1,5 +1,6 @@
 import { INVITATION_DAYS } from './invitations.js'
 import type { QuietStep } from './alert-kinds.js'
+import { TRIAL_LINK_MINUTES } from './trial-limits.js'
 
 /** The wording of every alert. Plain text. */
 
@@ -106,6 +107,59 @@ export function reminderEmail({ step, clientName, projectName, fromName, answere
       ...words.lines,
       `${words.go}\n${link}`,
       `The link works once, for ${INVITATION_DAYS} days. This is the only reminder about it.`,
+    ),
+  }
+}
+
+/** The public trial's emails. */
+
+export function trialLinkEmail(link: string): Words {
+  return {
+    subject: 'Your link to try Curious Retriever',
+    text: body(
+      `It works once, for ${TRIAL_LINK_MINUTES} minutes. If you didn’t ask for it, ignore this.`,
+      `Start:\n${link}`,
+    ),
+  }
+}
+
+/** For an address that can't start another. The sign-up page says the same thing to everyone. */
+export function trialKnownEmail(hasAccount: boolean, origin: string): Words {
+  return hasAccount
+    ? {
+        subject: 'You already have a Curious Retriever account',
+        text: body(`Sign in with this address to carry on:\n${origin}`),
+      }
+    : {
+        subject: 'You’ve had your try of Curious Retriever',
+        text: body('There is one try for each email address, so we haven’t started another.'),
+      }
+}
+
+export function trialRequestEmail(address: string, title: string, problem: string, link: string): Words {
+  return {
+    subject: `${address} asks to be invited`,
+    text: body(`${plain(title)}. ${plain(problem)}`, `Read it and decide:\n${link}`),
+  }
+}
+
+export function trialInviteEmail(fromName: string, link: string, origin: string): Words {
+  return {
+    subject: `${fromName} invited you to carry on`,
+    text: body(
+      'Your answers are saved. The full interview picks up from them.',
+      `Carry on:\n${link}`,
+      `The link works once, for ${INVITATION_DAYS} days. After that, ask for a new one at ${origin} with this email address.`,
+    ),
+  }
+}
+
+export function trialDeclineEmail(fromName: string, deletedOn: Date): Words {
+  const when = deletedOn.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' })
+  return {
+    subject: 'About your request',
+    text: body(
+      `Thanks for trying Curious Retriever. ${fromName} isn’t taking this one on. Your trial is deleted on ${when}.`,
     ),
   }
 }

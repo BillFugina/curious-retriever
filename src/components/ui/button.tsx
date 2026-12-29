@@ -10,6 +10,8 @@ const buttonVariants = cva(
       variant: {
         // One per screen.
         default: 'h-13 w-full bg-primary px-5 text-[17px] font-extrabold text-primary-foreground shadow-button-edge',
+        // A second way in, beside one that matters more.
+        outline: 'min-h-13 w-full border-2 border-input px-5 text-[17px] font-extrabold text-link',
         // Every other action is link-colored text.
         link: 'px-1 text-base font-bold text-link underline-offset-4 hover:underline',
       },

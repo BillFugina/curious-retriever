@@ -64,9 +64,12 @@ export async function handleCron(request: Request): Promise<Response> {
 async function createContext(request: Request): Promise<Context> {
   const found = await auth().api.getSession({ headers: request.headers })
   const deps = appDeps()
-  if (!found) return { user: null, deps }
+  // Vercel sets this header itself, so a caller can't choose it.
+  const ip = request.headers.get('x-real-ip') ?? undefined
+  if (!found) return { user: null, deps, ip }
   return {
     deps,
+    ip,
     user: {
       id: found.user.id,
       email: found.user.email,

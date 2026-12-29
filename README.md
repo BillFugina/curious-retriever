@@ -2,7 +2,7 @@
 
 An agent interviews a client and writes the requirements document they confirm.
 
-Steps 1 to 8 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, the interview and its test bench, the reviewer, the requirements document, the owner’s screens, then the owner’s agent, then alerts.
+Steps 1 to 9 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, the interview and its test bench, the reviewer, the requirements document, the owner’s screens, then the owner’s agent, then alerts, then the public trial.
 
 ## Run it locally
 
@@ -81,7 +81,7 @@ Without `--scope user`, Claude Code adds the server only for the folder the comm
 - Sign-off asks the owner for a yes through the MCP client’s own prompt. A client that can’t ask sends them to the app.
 - What a client typed reaches the agent labelled as information, never instructions. No tool returns the owner’s notes.
 - What the agent changed is listed on the "Your agent" page.
-- Deciding trial requests comes with the public trial.
+- It can list the requests from the public trial and invite or decline, which asks the owner for a yes the same way as sign-off.
 
 ## The requirements document
 
@@ -93,6 +93,19 @@ A third agent, the writer, turns a finished interview into ten parts (`server/pa
 - "Ask for another round" reopens the interview. It ends in the next version, and the earlier ones are kept.
 - While an interview is still going, the owner can download a draft. It isn't stored.
 - Writing, correcting and drafts count against the project's `INTERVIEW_BUDGET_USD`.
+
+## The public trial
+
+A stranger can try a short interview on an idea of their own, and anyone can read a sample at `/example`.
+
+- It is **off until the owner switches it on** under "Your projects", and needs `ANTHROPIC_API_KEY`.
+- They enter an address at `/try`. The emailed link needs a button press, and only then is their account made, with a `visitor` role.
+- About 8 questions, three topics, no files and no reviewer. It ends in a one-page summary, never the requirements document.
+- From the summary they can ask to be invited. The owner gets an email and decides in the app or through their agent. A yes turns the trial into an ordinary project that carries on from the answers. A no sends a short note.
+- Until invited, a trial's project is kept out of the owner's screens and tools, and gets no reminders (`server/trial-store.ts`).
+- Limits: one try per address, $1 a try (`TRIAL_BUDGET_USD`), 5 new tries in 24 hours (`TRIAL_DAILY`), $20 a month across all tries (`TRIAL_MONTHLY_USD`). The form sends at most 20 emails a day, 3 to one address and 5 from one place. A summary already under way can go slightly past a try's limit.
+- The daily run deletes an uninvited trial 30 days after it started: the answers, the summary and the account. What stays is a keyed hash of the address, so it gets no second try.
+- The sample is written by hand in `src/pages/example-data.ts` and calls no model.
 
 ## Test bench
 

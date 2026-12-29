@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
   answerInput,
+  email,
   fileInput,
   LIMITS,
   noteInput,
@@ -20,16 +21,26 @@ import { peekInvitation } from './invitations.js'
 import { PART_KEYS } from './parts.js'
 import * as projects from './projects.js'
 import * as steer from './steer.js'
+import * as trials from './trial.js'
 import { ownerProcedure, protectedProcedure, publicProcedure, router } from './trpc.js'
 
 const byId = z.object({ id: z.uuid() })
 const version = byId.extend({ version: z.number().int().positive() })
 const part = version.extend({ key: z.enum(PART_KEYS) })
 
-/** An answer or a new session can end the interview, which the owner may need to hear about. */
+/**
+ * An answer or a new session can end the interview, which the owner may need to
+ * hear about. A trial ends in its summary instead.
+ */
 async function thenAlert<T extends interviews.View>(deps: projects.Deps, id: string, shown: Promise<T>) {
   const view = await shown
-  if (view.stage === 'finished') await alerts.clientStopped(deps, id)
+  if (view.stage !== 'finished') return view
+  if (view.trial) {
+    // The answers are in either way. The summary page offers to write it again.
+    await trials.writeTrialSummary(deps, id).catch((error) => console.error('[trial] summary failed:', error))
+  } else {
+    await alerts.clientStopped(deps, id)
+  }
   return view
 }
 
@@ -108,6 +119,16 @@ const ownerRouter = router({
     apps: await connectedApps(ctx.deps.db, ctx.user.id),
     events: await agentEvents(ctx.deps.db, ctx.user.id),
   })),
+  trials: ownerProcedure.query(({ ctx }) => trials.trialOverview(ctx.deps, ctx.user.id)),
+  setTrialsOpen: ownerProcedure
+    .input(z.object({ open: z.boolean() }))
+    .mutation(({ ctx, input }) => trials.setOpen(ctx.deps, ctx.user.id, input.open)),
+  trialRequest: ownerProcedure
+    .input(byId)
+    .query(({ ctx, input }) => trials.trialRequest(ctx.deps, ctx.user.id, input.id)),
+  decideTrial: ownerProcedure
+    .input(byId.extend({ approve: z.boolean() }))
+    .mutation(({ ctx, input }) => trials.decideTrial(ctx.deps, ctx.user.id, input.id, input.approve)),
   disconnectApp: ownerProcedure
     .input(z.object({ clientId: z.string().min(1).max(200) }))
     .mutation(({ ctx, input }) => disconnectApp(ctx.deps.db, ctx.user.id, input.clientId)),
@@ -161,6 +182,24 @@ const clientRouter = router({
     .mutation(({ ctx, input: { id, ...which } }) => documents.fixPart(ctx.deps, ctx.user.id, id, which)),
 })
 
+const trialRouter = router({
+  status: publicProcedure.query(({ ctx }) => trials.trialStatus(ctx.deps)),
+  /** Public, and capped in trials.signUp: it sends email to whatever address it's given. */
+  signUp: publicProcedure
+    .input(z.object({ email }))
+    .mutation(({ ctx, input }) => trials.signUp(ctx.deps, input.email, ctx.ip)),
+  view: protectedProcedure.input(byId).query(({ ctx, input }) => trials.trialView(ctx.deps, ctx.user.id, input.id)),
+  write: protectedProcedure.input(byId).mutation(async ({ ctx, input }) => {
+    // Checks whose it is before spending anything on it.
+    await trials.trialView(ctx.deps, ctx.user.id, input.id)
+    await trials.writeTrialSummary(ctx.deps, input.id)
+    return trials.trialView(ctx.deps, ctx.user.id, input.id)
+  }),
+  request: protectedProcedure
+    .input(byId)
+    .mutation(({ ctx, input }) => trials.requestInvite(ctx.deps, ctx.user.id, input.id)),
+})
+
 export const appRouter = router({
   me: publicProcedure.query(({ ctx }) =>
     ctx.user ? { email: ctx.user.email, role: ctx.user.role, twoFactorEnabled: ctx.user.twoFactorEnabled } : null,
@@ -171,6 +210,7 @@ export const appRouter = router({
     .mutation(({ ctx, input }) => peekInvitation(ctx.deps.db, input.token)),
   owner: ownerRouter,
   client: clientRouter,
+  trial: trialRouter,
 })
 
 export type AppRouter = typeof appRouter

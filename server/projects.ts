@@ -1,5 +1,5 @@
 import { TRPCError } from '@trpc/server'
-import { and, asc, count, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { Model } from './agent/model.js'
 import { REMINDER_KINDS } from './alert-kinds.js'
@@ -8,8 +8,10 @@ import type { EmailSender } from './email/email.js'
 import { appOrigin, type Env } from './env.js'
 import { LIMITS, type noteInput, type projectDetails, type projectInput, type topicInput } from './inputs.js'
 import { INVITATION_DAYS, issueInvitation, retireOlder, withdraw } from './invitations.js'
+import { trialOf } from './trial-store.js'
 
-const { project, projectNote, projectTopic, ownerQuestion, ownerAnswer, invitation, user, exchange, alert } = schema
+const { project, projectNote, projectTopic, ownerQuestion, ownerAnswer, invitation, user, exchange, alert, trial } =
+  schema
 
 export interface Deps {
   db: Db
@@ -22,13 +24,16 @@ export interface Deps {
 const notFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'That project isn’t here.' })
 const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
 
-/** Every owner action goes through this, so nobody can touch a project that isn't theirs. */
+/**
+ * Every owner action goes through this, so nobody can touch a project that isn't
+ * theirs. A stranger's trial isn't one of the owner's projects until invited.
+ */
 export async function ownProject(db: Db, ownerId: string, id: string) {
   const [found] = await db
     .select()
     .from(project)
     .where(and(eq(project.id, id), eq(project.ownerId, ownerId)))
-  if (!found) throw notFound()
+  if (!found || (await trialOf(db, id))) throw notFound()
   return found
 }
 
@@ -60,7 +65,8 @@ export function listProjects(db: Db, ownerId: string) {
       openedAt: project.openedAt,
     })
     .from(project)
-    .where(eq(project.ownerId, ownerId))
+    .leftJoin(trial, and(eq(trial.projectId, project.id), ne(trial.status, 'approved')))
+    .where(and(eq(project.ownerId, ownerId), isNull(trial.id)))
     .orderBy(desc(project.createdAt))
 }
 

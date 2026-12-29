@@ -1,5 +1,5 @@
 import { and, asc, eq, gt, inArray, isNotNull, isNull, max } from 'drizzle-orm'
-import { answersEmail, quietEmail, reminderEmail, signOffEmail } from './alert-emails.js'
+import { answersEmail, quietEmail, reminderEmail, signOffEmail, trialRequestEmail } from './alert-emails.js'
 import type { AlertKind, QuietStep } from './alert-kinds.js'
 import { schema } from './db/client.js'
 import { ownerDocument } from './document.js'
@@ -9,6 +9,7 @@ import { budgetOf, interviewRow } from './interview.js'
 import { issueInvitation, withdraw } from './invitations.js'
 import type { Deps } from './projects.js'
 import { ownerInterview } from './steer.js'
+import { cleanUpTrials, trialOf } from './trial-store.js'
 
 /**
  * Tells people about the moments that matter. Recording a moment and emailing it
@@ -62,7 +63,11 @@ async function sendOwed(deps: Deps, p: Project) {
     .update(alert)
     .set({ sentAt: new Date() })
     .where(
-      and(eq(alert.projectId, p.id), inArray(alert.kind, ['answer_needed', 'sign_off_ready']), isNull(alert.sentAt)),
+      and(
+        eq(alert.projectId, p.id),
+        inArray(alert.kind, ['answer_needed', 'sign_off_ready', 'trial_request']),
+        isNull(alert.sentAt),
+      ),
     )
     .returning({ seq: alert.seq, kind: alert.kind, key: alert.key })
   if (!claimed.length) return
@@ -82,6 +87,16 @@ async function sendOwed(deps: Deps, p: Project) {
       const refs = new Set(answers.map((r) => r.key))
       const open = toSortOut.filter((i) => refs.has(i.ref)).map((i) => i.text)
       if (open.length) await deliver(answers, answersEmail(labelOf(p), open, pageOf(deps, p)))
+    }
+    const requests = claimed.filter((r) => r.kind === 'trial_request')
+    if (requests.length) {
+      const found = await trialOf(deps.db, p.id)
+      // Decided or deleted since: nothing to ask the owner.
+      if (found?.status === 'requested' && found.summary) {
+        const link = `${appOrigin(deps.env)}/requests/${p.id}`
+        const { title, problem } = found.summary
+        await deliver(requests, trialRequestEmail(p.clientEmail, title, problem, link))
+      }
     }
     const signOffs = claimed.filter((r) => r.kind === 'sign_off_ready')
     if (signOffs.length) {
@@ -121,7 +136,20 @@ async function recordSignedOff(deps: Deps, p: Project, now: number) {
 async function quietly(deps: Deps, projectId: string, work: (p: Project) => Promise<void>) {
   try {
     const found = await findProject(deps, projectId)
-    if (found) await work(found)
+    // A stranger's trial raises none of these: it isn't the owner's project until invited.
+    if (found && !(await trialOf(deps.db, projectId))) await work(found)
+  } catch (error) {
+    console.error('[alerts] failed:', error)
+  }
+}
+
+/** Someone who tried the app asked to be invited. A refused email is tried again by the daily run. */
+export async function trialRequested(deps: Deps, projectId: string) {
+  try {
+    const found = await findProject(deps, projectId)
+    if (!found) return
+    await record(deps, projectId, 'trial_request', 'once')
+    await sendOwed(deps, found)
   } catch (error) {
     console.error('[alerts] failed:', error)
   }
@@ -264,11 +292,19 @@ export async function dailyRun(deps: Deps, now = Date.now()) {
   let failed = 0
   for (const p of projects) {
     try {
-      await checkProject(deps, p, now)
+      // A trial gets no reminders. All it can owe is the email about its request.
+      if (await trialOf(deps.db, p.id)) await sendOwed(deps, p)
+      else await checkProject(deps, p, now)
     } catch (error) {
       failed += 1
       console.error(`[alerts] project ${p.id}:`, error)
     }
+  }
+  try {
+    await cleanUpTrials(deps.db, now)
+  } catch (error) {
+    failed += 1
+    console.error('[alerts] deleting old trials:', error)
   }
   return { projects: projects.length, failed }
 }

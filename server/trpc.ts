@@ -13,6 +13,8 @@ export interface SessionUser {
 export interface Context {
   user: SessionUser | null
   deps: Deps
+  /** Where the request came from, as the platform saw it. */
+  ip?: string
 }
 
 /** The owner signs in again after this long. */
