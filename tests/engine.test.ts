@@ -3,7 +3,14 @@ import { costOf } from '../server/agent/cost.js'
 import { runTurn, TurnFailed, versionOf } from '../server/agent/engine.js'
 import type { ModelMessage } from '../server/agent/model.js'
 import { briefFor, TOOLS } from '../server/agent/prompt.js'
-import { startingTopics, STANDARD_TOPICS, TOPIC_LIMIT, type State } from '../server/agent/state.js'
+import {
+  CORE_TOPICS,
+  progress,
+  startingTopics,
+  STANDARD_TOPICS,
+  TOPIC_LIMIT,
+  type State,
+} from '../server/agent/state.js'
 import { LIMITS } from '../server/inputs.js'
 import { ask, call, reply, scripted } from './scripted.js'
 
@@ -100,6 +107,51 @@ describe('a turn of the interview', () => {
     for (let i = 0; i < 10; i++) script.say(reply([call('add_topic', { title: 'More' })]))
     await expect(turn(script.model)).rejects.toThrow('no question')
     expect(script.requests).toHaveLength(6)
+  })
+})
+
+describe('skipping topics', () => {
+  const skip = (ref: string) => call('skip_topic', { topic_ref: ref, reason: 'No other tools to connect' })
+  const ref = (from: State, title: string) => from.topics.find((t) => t.title === title)!.ref
+  const tools = 'Other tools it should connect to, and who gets told what'
+
+  it('drops a topic that does not fit, says why, and counts it out', async () => {
+    const script = scripted()
+    const from = state()
+    script.say(reply([skip(ref(from, tools)), ask('Who?')]))
+    const after = (await turn(script.model, from)).state
+    expect(after.topics.find((t) => t.title === tools)!.status).toBe('skipped')
+    expect(after.items).toMatchObject([{ kind: 'skipped', text: 'No other tools to connect' }])
+    expect(progress(after.topics, 't1')).toMatchObject({ done: 0, total: from.topics.length - 1 })
+
+    // It comes back if a later answer shows it matters.
+    script.say(reply([call('mark_topic', { topic_ref: ref(from, tools), status: 'active' }), ask('Which tool?')]))
+    const back = (await turn(script.model, after)).state
+    expect(back.items[0]!.closed).toBe(true)
+    expect(progress(back.topics, 't1').total).toBe(from.topics.length)
+  })
+
+  it('keeps the owner’s topics and the ones every project needs', async () => {
+    const script = scripted()
+    const from = state()
+    script.say(reply([skip(ref(from, 'Pickup times')), skip(ref(from, 'Privacy and security')), ask('Who?')]))
+    const result = await turn(script.model, from)
+    expect(result.pending!.results).toMatchObject([{ is_error: true }, { is_error: true }])
+    expect(result.state.topics.every((t) => t.status === 'todo')).toBe(true)
+  })
+
+  it('can finish with topics skipped', async () => {
+    const script = scripted()
+    const from = state()
+    const calls = from.topics.map((t) =>
+      t.required ? call('mark_topic', { topic_ref: t.ref, status: 'covered' }) : skip(t.ref),
+    )
+    script.say(reply([...calls, call('finish_interview', { closing: 'Thanks' })]))
+    expect((await turn(script.model, from)).closing).toBe('Thanks')
+  })
+
+  it('has every core topic in the standard list', () => {
+    for (const title of CORE_TOPICS) expect(STANDARD_TOPICS).toContain(title)
   })
 })
 

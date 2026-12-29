@@ -5,7 +5,7 @@ import type { Anthropic } from '@anthropic-ai/sdk'
 import { runTurn, TurnFailed, versionOf, type Pending, type Turn } from './agent/engine.js'
 import type { Model, ModelMessage } from './agent/model.js'
 import { briefFor } from './agent/prompt.js'
-import { progress, startingTopics, TOPIC_LIMIT, type State } from './agent/state.js'
+import { isRequired, progress, startingTopics, TOPIC_LIMIT, type State } from './agent/state.js'
 import { contentBlock, looksRight, seal, unseal } from './attachments.js'
 import { schema } from './db/client.js'
 import { LIMITS, TEXT_TYPES, type answerInput, type FileType, type fileInput } from './inputs.js'
@@ -78,11 +78,17 @@ function onScreen(session: Session | undefined, asked: Exchange | undefined) {
 }
 
 async function loadState(deps: Deps, project: Project): Promise<State> {
-  const topics = await deps.db
+  const { topics: ownerTopics } = await agentContext(deps.db, project.id)
+  const stored = await deps.db
     .select({ ref: interviewTopic.ref, title: interviewTopic.title, status: interviewTopic.status })
     .from(interviewTopic)
     .where(eq(interviewTopic.projectId, project.id))
     .orderBy(asc(interviewTopic.position))
+  const topics = stored.map((t) => {
+    const required = isRequired(t.title, ownerTopics)
+    // The owner can ask for a topic after it was skipped. Then it's back.
+    return { ...t, required, status: required && t.status === 'skipped' ? ('todo' as const) : t.status }
+  })
   const items = await deps.db
     .select({
       ref: interviewItem.ref,
@@ -102,7 +108,7 @@ async function saveState(deps: Deps, projectId: string, state: State) {
   if (state.topics.length) {
     await deps.db
       .insert(interviewTopic)
-      .values(state.topics.map((t, position) => ({ ...t, projectId, position })))
+      .values(state.topics.map(({ ref, title, status }, position) => ({ ref, title, status, projectId, position })))
       .onConflictDoUpdate({
         target: [interviewTopic.projectId, interviewTopic.ref],
         set: { status: sql`excluded.status` },
@@ -361,7 +367,9 @@ async function addOwnersTopics(deps: Deps, projectId: string) {
   if (!added.length) return
   await deps.db
     .insert(interviewTopic)
-    .values(added.map((t, i) => ({ ...t, projectId, position: existing.length + i })))
+    .values(
+      added.map(({ ref, title, status }, i) => ({ ref, title, status, projectId, position: existing.length + i })),
+    )
     .onConflictDoNothing()
 }
 

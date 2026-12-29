@@ -293,4 +293,18 @@ describe.skipIf(!url)('the client’s interview', () => {
     await expect(owner.owner.updateProject({ ...details, clientEmail: ANN })).rejects.toThrow('make a new project')
     await owner.owner.updateProject({ ...details, clientEmail: BOB })
   })
+
+  it('counts a skipped topic out of the client’s progress, until the owner asks for it', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    const all = await db.select().from(schema.interviewTopic)
+    const tools = all.find((t) => t.title.startsWith('Other tools'))!
+    script.say(reply([call('skip_topic', { topic_ref: tools.ref, reason: 'Nothing to connect' }), ask('Who?')]))
+    const view = await bob.client.answer({ id, answer: says(1, 'We use nothing else') })
+    expect(view).toMatchObject({ progress: { total: all.length - 1 } })
+
+    const owner = await callerFor(OWNER)
+    await owner.owner.addTopic({ id, text: tools.title })
+    expect(await bob.client.interview({ id })).toMatchObject({ progress: { total: all.length } })
+  })
 })

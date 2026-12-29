@@ -37,6 +37,7 @@ The client presses Start and gets one question at a time. They can save and leav
 - It needs `ANTHROPIC_API_KEY`. Without it, everything else works and the client is told the questions aren't ready.
 - Each turn's model history is only ever added to (`interview_message`). What carries between sessions is the topics and records in `interview_topic` and `interview_item`, plus the last few answers.
 - A new session starts after four hours away, after "Save and exit", after 40 answers, or when the model, instructions or tools change.
+- The interviewer can skip a topic that doesn't apply, and says why. It can't skip the owner's topics or the four every project needs (`CORE_TOPICS`).
 - A project stops at `INTERVIEW_BUDGET_USD` (10 dollars unless set).
 - Attached example files are encrypted before they are stored, with a key derived from `BETTER_AUTH_SECRET`. Changing that secret makes them unreadable.
 - If the model declines a request, the API retries it on a fallback model (`server-side-fallback`).

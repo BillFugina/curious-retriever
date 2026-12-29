@@ -239,12 +239,12 @@ export const interviewTopic = pgTable(
     ref: text('ref').notNull(),
     position: integer('position').notNull(),
     title: text('title').notNull(),
-    status: text('status', { enum: ['todo', 'active', 'covered', 'open'] }).notNull(),
+    status: text('status', { enum: ['todo', 'active', 'covered', 'open', 'skipped'] }).notNull(),
   },
   (t) => [primaryKey({ columns: [t.projectId, t.ref] })],
 )
 
-/** What the interview has established: answers, open questions, conflicts and requirements. */
+/** What the interview has established: answers, open questions, conflicts, requirements and skipped topics. */
 export const interviewItem = pgTable(
   'interview_item',
   {
@@ -252,7 +252,7 @@ export const interviewItem = pgTable(
     ref: text('ref').notNull(),
     position: integer('position').notNull(),
     topicRef: text('topic_ref').notNull(),
-    kind: text('kind', { enum: ['answer', 'question', 'conflict', 'requirement'] }).notNull(),
+    kind: text('kind', { enum: ['answer', 'question', 'conflict', 'requirement', 'skipped'] }).notNull(),
     text: text('text').notNull(),
     priority: text('priority', { enum: ['', 'must', 'should', 'could'] })
       .notNull()
