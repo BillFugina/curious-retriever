@@ -12,6 +12,7 @@ import {
   timestamp,
   uuid,
 } from 'drizzle-orm/pg-core'
+import { PART_KEYS, type Line } from '../parts.js'
 
 /** Sign-in tables, as Better Auth expects them. */
 
@@ -193,6 +194,10 @@ export const interview = pgTable('interview', {
   reviewPasses: integer('review_passes').notNull().default(0),
   /** How many answers there were when it last did. */
   reviewedAnswers: integer('reviewed_answers').notNull().default(0),
+  /** One more each time the owner reopens it. The document written from a round is that version. */
+  round: integer('round').notNull().default(1),
+  /** When the owner last reopened it. */
+  reopenedAt: timestamp('reopened_at', { withTimezone: true }),
   /** Millionths of a dollar, spent on the model for this project. */
   costMicros: bigint('cost_micros', { mode: 'number' }).notNull().default(0),
   /** Held while one turn runs, so two presses can't both write to the history. */
@@ -287,6 +292,37 @@ export const exchange = pgTable(
     answeredAt: timestamp('answered_at', { withTimezone: true }),
   },
   (t) => [primaryKey({ columns: [t.projectId, t.number] })],
+)
+
+/** The requirements document. One version per round of the interview. */
+export const prd = pgTable(
+  'prd',
+  {
+    projectId: projectId(),
+    version: integer('version').notNull(),
+    /** How many records the interview held when it was written. */
+    records: integer('records').notNull(),
+    /** What the client said was wrong, oldest first. */
+    corrections: jsonb('corrections').$type<string[]>().notNull().default([]),
+    signedOffAt: timestamp('signed_off_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.version] })],
+)
+
+export const prdPart = pgTable(
+  'prd_part',
+  {
+    projectId: projectId(),
+    version: integer('version').notNull(),
+    key: text('key', { enum: PART_KEYS }).notNull(),
+    lines: jsonb('lines').$type<Line[]>().notNull(),
+    /** One more each time it is rewritten, so nobody confirms words they haven't seen. */
+    revision: integer('revision').notNull().default(1),
+    /** When the client said it was right. */
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.version, t.key] })],
 )
 
 /** Blank example files from the client, encrypted before they are stored. */

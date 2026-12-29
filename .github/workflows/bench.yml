@@ -1,7 +1,7 @@
 name: Test bench
 
-# A real interview with the invented stand-in client, or the reviewer alone on a
-# transcript with gaps planted in it. Both call the model, so they cost money,
+# A real interview with the invented stand-in client, or the reviewer or the
+# writer alone on a stored transcript. All call the model, so they cost money,
 # and only run when someone starts them.
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
         description: What to run
         type: choice
         default: interview
-        options: [interview, reviewer]
+        options: [interview, reviewer, document]
       effort:
         description: How hard the interviewer thinks
         type: choice
@@ -47,6 +47,12 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           EFFORT: ${{ inputs.effort }}
         run: npm run bench:review -- --effort "$EFFORT"
+      - name: Check the writer fills every part and takes a correction
+        if: inputs.check == 'document'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EFFORT: ${{ inputs.effort }}
+        run: npm run bench:document -- --effort "$EFFORT"
       - name: Keep the report
         if: always()
         run: cat bench/out/*.md >> "$GITHUB_STEP_SUMMARY" || true

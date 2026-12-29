@@ -103,6 +103,8 @@ export interface Brief {
   recent: { question: string; answer: string }[]
   /** An answer that arrived just as a new session had to start. */
   justAnswered?: { question: string; answer: string }
+  /** The document the client checked, when the owner has asked for another round. */
+  previous?: { version: number; parts: unknown }
 }
 
 /** Keeps a very large set of notes from filling the model's memory. */
@@ -122,12 +124,14 @@ export function fitNotes(notes: { title: string; body: string }[]) {
  * The first message of a session. Everything about the project goes in as JSON,
  * so nothing typed into it can pass for part of these instructions.
  */
-export function briefFor({ session, ownerName, about, notes, state, recent, justAnswered }: Brief): string {
+export function briefFor({ session, ownerName, about, notes, state, recent, justAnswered, previous }: Brief): string {
   const next = justAnswered
     ? 'The client just gave the answer in "just_answered". Record what it tells you, then ask your next question.'
-    : session === 1
-      ? 'The client has just pressed Start. Ask your first question, with an empty recap. In "why", say in one sentence that you are an AI that will ask about their project.'
-      : 'The client has come back. Call ask with a recap of up to three short lines on where things stand, then your next question.'
+    : previous
+      ? 'The client has checked a requirements document written from the earlier answers, in "previous_document", and the owner has asked for another round. Call ask: in the recap say in one line that the earlier document is saved, then ask what is new or should change. Don\u2019t ask what the document already answers.'
+      : session === 1
+        ? 'The client has just pressed Start. Ask your first question, with an empty recap. In "why", say in one sentence that you are an AI that will ask about their project.'
+        : 'The client has come back. Call ask with a recap of up to three short lines on where things stand, then your next question.'
   const data = {
     session,
     owner_name: ownerName,
@@ -139,6 +143,7 @@ export function briefFor({ session, ownerName, about, notes, state, recent, just
     recorded: state.items.filter((i) => !i.closed).map(({ closed: _closed, ...item }) => item),
     recent_exchanges: recent,
     just_answered: justAnswered,
+    previous_document: previous?.parts,
   }
   return `${JSON.stringify(data, null, 1)}\n\n${next}`
 }

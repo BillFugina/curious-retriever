@@ -20,7 +20,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
     "bench": "tsx --env-file-if-exists=.env bench/run.ts",
-    "bench:review": "tsx --env-file-if-exists=.env bench/review.ts"
+    "bench:review": "tsx --env-file-if-exists=.env bench/review.ts",
+    "bench:document": "tsx --env-file-if-exists=.env bench/document.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",

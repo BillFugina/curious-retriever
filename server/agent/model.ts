@@ -15,6 +15,8 @@ export interface ModelRequest {
   once?: boolean
   /** Ends the call, retries and all, when the time for it has run out. */
   signal?: AbortSignal
+  /** For a call that writes a lot: how long one try may take, with no second try. */
+  timeoutMs?: number
 }
 
 export interface Model {
@@ -35,7 +37,7 @@ export function anthropicModel({ apiKey, model, effort }: { apiKey: string; mode
   const client = new Anthropic({ apiKey, timeout: 90_000, maxRetries: 1 })
   return {
     id: model,
-    respond: ({ system, tools, messages, once, signal }) =>
+    respond: ({ system, tools, messages, once, signal, timeoutMs }) =>
       client.beta.messages.create(
         {
           model,
@@ -50,7 +52,7 @@ export function anthropicModel({ apiKey, model, effort }: { apiKey: string; mode
           betas: [FALLBACK_BETA],
           fallbacks: 'default',
         },
-        { signal },
+        { signal, ...(timeoutMs ? { timeout: timeoutMs, maxRetries: 0 } : {}) },
       ),
   }
 }

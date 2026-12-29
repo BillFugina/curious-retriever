@@ -9,12 +9,16 @@ import {
   projectInput,
   topicInput,
 } from './inputs.js'
+import * as documents from './document.js'
 import * as interviews from './interview.js'
 import { peekInvitation } from './invitations.js'
+import { PART_KEYS } from './parts.js'
 import * as projects from './projects.js'
 import { ownerProcedure, protectedProcedure, publicProcedure, router } from './trpc.js'
 
 const byId = z.object({ id: z.uuid() })
+const version = byId.extend({ version: z.number().int().positive() })
+const part = version.extend({ key: z.enum(PART_KEYS) })
 
 const ownerRouter = router({
   projects: ownerProcedure.query(({ ctx }) => projects.listProjects(ctx.deps.db, ctx.user.id)),
@@ -47,6 +51,22 @@ const ownerRouter = router({
   invite: ownerProcedure
     .input(byId.extend({ fromName: ownerName }))
     .mutation(({ ctx, input }) => projects.sendInvitation(ctx.deps, ctx.user.id, input.id, input.fromName)),
+  document: ownerProcedure
+    .input(byId)
+    .query(({ ctx, input }) => documents.ownerDocument(ctx.deps, ctx.user.id, input.id)),
+  writeDocument: ownerProcedure
+    .input(byId)
+    .mutation(({ ctx, input }) => documents.writeForOwner(ctx.deps, ctx.user.id, input.id)),
+  draftDocument: ownerProcedure
+    .input(byId)
+    .mutation(({ ctx, input }) => documents.draftSoFar(ctx.deps, ctx.user.id, input.id)),
+  exportDocument: ownerProcedure
+    .input(version)
+    .mutation(({ ctx, input }) => documents.exportDocument(ctx.deps, ctx.user.id, input.id, input.version)),
+  signOff: ownerProcedure
+    .input(version)
+    .mutation(({ ctx, input }) => documents.signOff(ctx.deps, ctx.user.id, input.id, input.version)),
+  reopen: ownerProcedure.input(byId).mutation(({ ctx, input }) => documents.reopen(ctx.deps, ctx.user.id, input.id)),
 })
 
 const clientRouter = router({
@@ -71,6 +91,18 @@ const clientRouter = router({
   removeFile: protectedProcedure
     .input(byId.extend({ question: z.number().int().positive(), fileId: z.uuid() }))
     .mutation(({ ctx, input }) => interviews.removeFile(ctx.deps, ctx.user.id, input.id, input.question, input.fileId)),
+  document: protectedProcedure
+    .input(byId)
+    .query(({ ctx, input }) => documents.clientDocument(ctx.deps, ctx.user.id, input.id)),
+  writeDocument: protectedProcedure
+    .input(byId)
+    .mutation(({ ctx, input }) => documents.writeForClient(ctx.deps, ctx.user.id, input.id)),
+  checkPart: protectedProcedure
+    .input(part.extend({ revision: z.number().int().positive() }))
+    .mutation(({ ctx, input: { id, ...which } }) => documents.checkPart(ctx.deps, ctx.user.id, id, which)),
+  fixPart: protectedProcedure
+    .input(part.extend({ correction: z.string().trim().min(1, 'Say what should change.').max(LIMITS.answer) }))
+    .mutation(({ ctx, input: { id, ...which } }) => documents.fixPart(ctx.deps, ctx.user.id, id, which)),
 })
 
 export const appRouter = router({

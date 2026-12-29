@@ -1,0 +1,54 @@
+import { and, desc, eq } from 'drizzle-orm'
+import { schema, type Db } from './db/client.js'
+import { PART_KEYS, type Line, type PartKey } from './parts.js'
+
+/** Reading the stored document. A version exists once its `prd` row does: its parts are written first. */
+
+const { prd, prdPart } = schema
+
+export interface StoredPart {
+  key: PartKey
+  lines: Line[]
+  revision: number
+  checkedAt: Date | null
+}
+
+export interface StoredDocument {
+  version: number
+  records: number
+  corrections: string[]
+  signedOffAt: Date | null
+  createdAt: Date
+  list: StoredPart[]
+  parts: Record<PartKey, Line[]>
+}
+
+export async function versionsOf(db: Db, projectId: string): Promise<number[]> {
+  const rows = await db.select({ version: prd.version }).from(prd).where(eq(prd.projectId, projectId))
+  return rows.map((r) => r.version).sort((a, b) => a - b)
+}
+
+export async function documentVersion(db: Db, projectId: string, version: number): Promise<StoredDocument | undefined> {
+  const [found] = await db
+    .select()
+    .from(prd)
+    .where(and(eq(prd.projectId, projectId), eq(prd.version, version)))
+  if (!found) return undefined
+  const rows = await db
+    .select({ key: prdPart.key, lines: prdPart.lines, revision: prdPart.revision, checkedAt: prdPart.checkedAt })
+    .from(prdPart)
+    .where(and(eq(prdPart.projectId, projectId), eq(prdPart.version, version)))
+  const list = PART_KEYS.flatMap((key) => rows.filter((r) => r.key === key))
+  const parts = Object.fromEntries(PART_KEYS.map((key) => [key, list.find((p) => p.key === key)?.lines ?? []]))
+  return { ...found, list, parts: parts as Record<PartKey, Line[]> }
+}
+
+export async function latestDocument(db: Db, projectId: string): Promise<StoredDocument | undefined> {
+  const [found] = await db
+    .select({ version: prd.version })
+    .from(prd)
+    .where(eq(prd.projectId, projectId))
+    .orderBy(desc(prd.version))
+    .limit(1)
+  return found && documentVersion(db, projectId, found.version)
+}

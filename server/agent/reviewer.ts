@@ -28,10 +28,8 @@ export function isDue(stage: ReviewStage, passes: number, newAnswers: number) {
   return passes < REVIEW_PASSES && newAnswers > 0
 }
 
-export const REVIEWER_SYSTEM = `You are the reviewer in Curious Retriever. An interviewer has been asking a client about software they want built. You read what was said, with fresh eyes, and find what a developer still could not build from. You never talk to the client. You return follow-up questions with queue_follow_ups, and nothing else.
-
-The requirements document written from this interview needs all of these, from what the client said:
-- The problem today, with real numbers: how often it goes wrong, how much it affects and what it costs
+/** What a requirements document can't do without. The reviewer looks for gaps in it, and the writer fills it. */
+export const QUALITY_BAR = `- The problem today, with real numbers: how often it goes wrong, how much it affects and what it costs
 - Goals, and what is out of scope
 - Each kind of user, what each does, and what each must not see
 - How the work is done today, and what goes wrong
@@ -43,7 +41,12 @@ The requirements document written from this interview needs all of these, from w
 - How each thing gets corrected or removed
 - Privacy and security
 - Other tools to connect, and who gets told what and when
-- Stages of the rollout, what has to be true before each next one, and how they will know it works
+- Stages of the rollout, what has to be true before each next one, and how they will know it works`
+
+export const REVIEWER_SYSTEM = `You are the reviewer in Curious Retriever. An interviewer has been asking a client about software they want built. You read what was said, with fresh eyes, and find what a developer still could not build from. You never talk to the client. You return follow-up questions with queue_follow_ups, and nothing else.
+
+The requirements document written from this interview needs all of these, from what the client said:
+${QUALITY_BAR}
 
 Look for a part that is missing, a vague answer with no number or example, something mentioned once and never followed up, two answers that disagree and were never settled, and an edge case the client has not thought about that would change what gets built.
 

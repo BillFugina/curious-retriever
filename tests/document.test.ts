@@ -1,0 +1,234 @@
+import { eq, sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { migrate } from 'drizzle-orm/node-postgres/migrator'
+import pg from 'pg'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { ensureAccounts } from '../server/accounts.js'
+import { schema, type Db } from '../server/db/client.js'
+import type { Email } from '../server/email/email.js'
+import { parseEnv } from '../server/env.js'
+import { PART_KEYS, type Line, type PartKey } from '../server/parts.js'
+import { appRouter } from '../server/router.js'
+import { createCallerFactory, type SessionUser } from '../server/trpc.js'
+import { ask, call, reply, scripted } from './scripted.js'
+
+const url = process.env.DATABASE_URL
+const OWNER = 'owner@example.com'
+const BOB = 'bob@example.com'
+const ANN = 'ann@example.com'
+
+// Needs Postgres, like the sign-in tests.
+describe.skipIf(!url)('the requirements document', () => {
+  const pool = new pg.Pool({ connectionString: url })
+  const db = drizzle({ client: pool, schema }) as unknown as Db
+  const env = parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER })
+  const email = { send: async (_: Email) => {} }
+  let script = scripted()
+
+  const callerFor = async (address: string) => {
+    const [row] = await db.select().from(schema.user).where(eq(schema.user.email, address))
+    const user: SessionUser = {
+      id: row!.id,
+      email: row!.email,
+      role: row!.role,
+      twoFactorEnabled: row!.role === 'owner',
+      signedInAt: new Date(),
+    }
+    return createCallerFactory(appRouter)({ user, deps: { db, env, email, model: script.model } })
+  }
+
+  const written = (changes: Partial<Record<PartKey, unknown[]>> = {}) =>
+    reply([
+      call('write_document', {
+        ...Object.fromEntries(PART_KEYS.map((key) => [key, [{ label: '', text: `About ${key}` }]])),
+        requirements: [{ label: 'Must have', text: 'Order online', refs: ['f1'] }],
+        ...changes,
+      }),
+    ])
+  const rewrite = (parts: { key: PartKey; lines: Line[] }[]) => reply([call('rewrite_parts', { parts })])
+
+  /** A project Bob has finished being interviewed about, with two requirements recorded. */
+  const interviewed = async () => {
+    const owner = await callerFor(OWNER)
+    const { id } = await owner.owner.createProject({ clientEmail: BOB, name: 'Bakery', clientName: 'Bob' })
+    await owner.owner.addNote({ id, title: '', body: 'Bob seems hard up.', private: false })
+    await owner.owner.invite({ id, fromName: 'Bill' })
+    const bob = await callerFor(BOB)
+    script.say(reply([ask('How do orders arrive?')]))
+    await bob.client.start({ id })
+    script.say(
+      reply([
+        call('propose_requirement', { topic_ref: 't1', requirement: 'Order online', priority: 'must' }),
+        call('propose_requirement', { topic_ref: 't1', requirement: 'A morning list', priority: 'should' }),
+        ask('Who answers?'),
+      ]),
+    )
+    await bob.client.answer({ id, answer: { question: 1, text: 'By phone', choice: '', skipped: false } })
+    await bob.client.finish({ id })
+    return { id, bob, owner }
+  }
+
+  const documentFor = async (bob: Awaited<ReturnType<typeof callerFor>>, id: string) => {
+    const view = await bob.client.document({ id })
+    if (view.stage !== 'written') throw new Error(view.stage)
+    return view
+  }
+  const part = async (bob: Awaited<ReturnType<typeof callerFor>>, id: string, key: PartKey) =>
+    (await documentFor(bob, id)).parts.find((p) => p.key === key)!
+  const checkAll = async (bob: Awaited<ReturnType<typeof callerFor>>, id: string) => {
+    const { version, parts } = await documentFor(bob, id)
+    for (const { key, revision } of parts) await bob.client.checkPart({ id, version, key, revision })
+  }
+
+  beforeAll(async () => {
+    await migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' })
+  })
+  beforeEach(async () => {
+    await db.execute(sql`truncate "user", verification, rate_limit, project cascade`)
+    await ensureAccounts(db, { OWNER_EMAIL: OWNER })
+    script = scripted()
+  })
+  afterAll(() => pool.end())
+
+  it('is written once, without the owner’s notes and with every recorded requirement', async () => {
+    const { id, bob } = await interviewed()
+    expect(await bob.client.document({ id })).toMatchObject({ stage: 'unwritten' })
+
+    script.say(written())
+    await bob.client.writeDocument({ id })
+    const view = await documentFor(bob, id)
+    expect(view.parts.map((p) => p.key)).toEqual(PART_KEYS)
+    expect(view).toMatchObject({ version: 1, signedOff: false })
+    expect((await part(bob, id, 'requirements')).lines).toEqual([
+      { label: 'Must have', text: 'Order online' },
+      { label: 'Should have', text: 'A morning list' },
+    ])
+    const sent = JSON.stringify(script.requests.at(-1)!.messages)
+    expect(sent).toContain('By phone')
+    expect(sent).not.toContain('hard up')
+
+    const calls = script.requests.length
+    await bob.client.writeDocument({ id })
+    expect(script.requests).toHaveLength(calls)
+  })
+
+  it('can be tried again after the model fails', async () => {
+    const { id, bob } = await interviewed()
+    script.say(new Error('overloaded'))
+    await expect(bob.client.writeDocument({ id })).rejects.toThrow('Try again')
+    expect(await bob.client.document({ id })).toMatchObject({ stage: 'unwritten' })
+    script.say(written())
+    expect(await bob.client.writeDocument({ id })).toMatchObject({ stage: 'written' })
+  })
+
+  it('is checked part by part, corrected, then signed off', async () => {
+    const { id, bob, owner } = await interviewed()
+    script.say(written())
+    await bob.client.writeDocument({ id })
+    const users = await part(bob, id, 'users')
+    await bob.client.checkPart({ id, version: 1, key: 'users', revision: users.revision })
+    expect(await part(bob, id, 'users')).toMatchObject({ checked: true })
+    await expect(owner.owner.signOff({ id, version: 1 })).rejects.toThrow('hasn’t checked every part')
+
+    script.say(
+      rewrite([
+        { key: 'users', lines: [...users.lines, { label: 'Dani', text: 'Takes phone orders' }] },
+        { key: 'problem', lines: [{ label: '', text: 'About problem' }] },
+      ]),
+    )
+    await bob.client.fixPart({ id, version: 1, key: 'users', correction: 'Dani is missing' })
+    expect(await part(bob, id, 'users')).toMatchObject({
+      checked: false,
+      revision: 2,
+      lines: [
+        { label: '', text: 'About users' },
+        { label: 'Dani', text: 'Takes phone orders', changed: true },
+      ],
+    })
+    // A part handed back word for word isn't a change.
+    expect(await part(bob, id, 'problem')).toMatchObject({ revision: 1 })
+
+    // Confirming the words that were there before does nothing.
+    await bob.client.checkPart({ id, version: 1, key: 'users', revision: 1 })
+    expect(await part(bob, id, 'users')).toMatchObject({ checked: false })
+
+    script.say(rewrite([]))
+    await expect(bob.client.fixPart({ id, version: 1, key: 'users', correction: 'Hello' })).rejects.toThrow(
+      'didn’t change',
+    )
+
+    await checkAll(bob, id)
+    expect((await part(bob, id, 'users')).lines.at(-1)).toEqual({ label: 'Dani', text: 'Takes phone orders' })
+    expect(await owner.owner.signOff({ id, version: 1 })).toMatchObject({
+      current: { checked: 10, total: 10, signedOffAt: expect.any(Date) },
+    })
+    await expect(bob.client.fixPart({ id, version: 1, key: 'users', correction: 'More' })).rejects.toThrow('signed off')
+
+    const { filename, markdown } = await owner.owner.exportDocument({ id, version: 1 })
+    expect(filename).toBe('bakery-v1.md')
+    expect(markdown).toContain('# Bakery: requirements')
+    expect(markdown).toContain('signed off')
+    expect(markdown).toContain('### Must have\n\n- **R1.** Order online')
+    expect(markdown).toContain('- **Dani:** Takes phone orders')
+  })
+
+  it('gets a second version when the owner reopens the project', async () => {
+    const { id, bob, owner } = await interviewed()
+    await expect(owner.owner.reopen({ id })).rejects.toThrow('Write this version first')
+    script.say(written())
+    await owner.owner.writeDocument({ id })
+
+    await owner.owner.reopen({ id })
+    expect(await bob.client.interview({ id })).toMatchObject({ stage: 'paused', round: 2 })
+    expect(await bob.client.document({ id })).toMatchObject({ stage: 'none' })
+
+    script.say(reply([ask('What is new?')]))
+    expect(await bob.client.start({ id })).toMatchObject({ stage: 'question', question: 'What is new?' })
+    const brief = JSON.stringify(script.requests.at(-1)!.messages)
+    expect(brief).toContain('another round')
+    expect(brief).toContain('About problem')
+    expect(brief).toContain('since version 1')
+
+    await bob.client.finish({ id })
+    // The client took the morning list out of version 1, so it mustn't be added back.
+    script.say(written({ goals: [{ label: '', text: 'And cakes' }] }))
+    await bob.client.writeDocument({ id })
+    expect(await documentFor(bob, id)).toMatchObject({ version: 2 })
+    expect((await part(bob, id, 'requirements')).lines).toEqual([{ label: 'Must have', text: 'Order online' }])
+    expect(JSON.stringify(script.requests.at(-1)!.messages)).toContain('previous_document')
+    expect(await owner.owner.document({ id })).toMatchObject({ versions: [1, 2], current: { version: 2 } })
+    expect((await owner.owner.exportDocument({ id, version: 1 })).markdown).toContain('About goals')
+  })
+
+  it('lets the owner read a draft of an interview still going, and keeps none of it', async () => {
+    const owner = await callerFor(OWNER)
+    const { id } = await owner.owner.createProject({ clientEmail: BOB })
+    await expect(owner.owner.draftDocument({ id })).rejects.toThrow('hasn’t started')
+    expect(await owner.owner.document({ id })).toMatchObject({ interview: 'none', versions: [] })
+    await owner.owner.invite({ id, fromName: 'Bill' })
+    const bob = await callerFor(BOB)
+    script.say(reply([ask('How do orders arrive?')]))
+    await bob.client.start({ id })
+
+    script.say(written())
+    const { markdown } = await owner.owner.draftDocument({ id })
+    expect(markdown).toContain('Draft from an interview that is still going')
+    expect(await owner.owner.document({ id })).toMatchObject({ versions: [], current: null })
+    const [row] = await db.select().from(schema.interview)
+    expect(row!.costMicros).toBeGreaterThan(0)
+  })
+
+  it('is only for the project’s own people', async () => {
+    const { id, bob } = await interviewed()
+    script.say(written())
+    await bob.client.writeDocument({ id })
+    const owner = await callerFor(OWNER)
+    const other = await owner.owner.createProject({ clientEmail: ANN })
+    await owner.owner.invite({ id: other.id, fromName: 'Bill' })
+    const ann = await callerFor(ANN)
+    await expect(ann.client.document({ id })).rejects.toThrow('isn’t here')
+    await expect(ann.client.checkPart({ id, version: 1, key: 'users', revision: 1 })).rejects.toThrow('isn’t here')
+    await expect(ann.client.fixPart({ id, version: 1, key: 'users', correction: 'x' })).rejects.toThrow('isn’t here')
+    await expect(bob.owner.exportDocument({ id, version: 1 })).rejects.toThrow()
+  })
+})

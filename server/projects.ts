@@ -22,7 +22,7 @@ const notFound = () => new TRPCError({ code: 'NOT_FOUND', message: 'That project
 const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
 
 /** Every owner action goes through this, so nobody can touch a project that isn't theirs. */
-async function ownProject(db: Db, ownerId: string, id: string) {
+export async function ownProject(db: Db, ownerId: string, id: string) {
   const [found] = await db
     .select()
     .from(project)

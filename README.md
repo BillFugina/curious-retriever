@@ -2,7 +2,7 @@
 
 An agent interviews a client and writes the requirements document they confirm.
 
-Steps 1 to 4 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, the interview and its test bench, then the reviewer.
+Steps 1 to 5 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, the interview and its test bench, the reviewer, then the requirements document.
 
 ## Run it locally
 
@@ -52,13 +52,26 @@ A second agent reads the interview fresh, without the interviewer's reasoning, a
 - The interviewer can't finish while a follow-up is waiting. If the client wants to stop, what is left stays on record as open questions.
 - If it fails, or takes more than 75 seconds, the interview carries on without it. A request reads once at most.
 
+## The requirements document
+
+A third agent, the writer, turns a finished interview into ten parts (`server/parts.ts`).
+
+- It writes when the client presses "Check what we wrote", or when the owner asks. It is never given the owner's notes, because the client reads every word.
+- The client confirms each part. Saying what's wrong rewrites whatever that affects, and those parts need checking again.
+- Once every part is checked, the owner can sign the version off. It downloads as Markdown.
+- "Ask for another round" reopens the interview. It ends in the next version, and the earlier ones are kept.
+- While an interview is still going, the owner can download a draft. It isn't stored.
+- Writing, correcting and drafts count against the project's `INTERVIEW_BUDGET_USD`.
+
 ## Test bench
 
 ```sh
 ANTHROPIC_API_KEY=... npm run bench -- --effort medium --budget 5
 ```
 
-It interviews the invented client in `bench/clients/bakery.md` over two sessions and writes a report to `bench/out/`: whether it finished, topics covered, hidden facts drawn out, the transcript and the cost. It calls the real model, so it costs money. "Test bench" under the repository's Actions does the same, using an `ANTHROPIC_API_KEY` repository secret.
+It interviews the invented client in `bench/clients/bakery.md` over two sessions and writes a report to `bench/out/`: whether it finished, topics covered, hidden facts drawn out, the transcript, the cost and the requirements document. It calls the real model, so it costs money. "Test bench" under the repository's Actions does the same, using an `ANTHROPIC_API_KEY` repository secret.
+
+`npm run bench:document` checks the writer alone on the stored transcript: every part has something in it and a correction lands. It is the "document" choice of the same action.
 
 `npm run bench:review` checks the reviewer alone: it reads the invented transcript in `bench/transcripts/`, which has gaps planted in it, and fails if any doesn't come back as a follow-up. It also costs money, and is the "reviewer" choice of the same action.
 
