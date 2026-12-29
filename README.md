@@ -120,5 +120,5 @@ The sign-in tests need Postgres in `DATABASE_URL` and empty its tables, so point
 
 - The owner is emailed when there are questions or disagreements to answer, when a document is ready for sign-off, and when a client has been quiet for 7 days.
 - A client who goes quiet for 3 days gets one reminder for that step: invitation not opened, interview not finished, or document not checked. The owner can turn this off for a project.
-- What no action sets off is found by a daily run (`/api/cron`, in `vercel.json`). Vercel runs it on production only. Set `CRON_SECRET` so nothing else can start it.
+- What no action sets off is found by a daily run (`/api/cron`, in `vercel.json`). Vercel runs it on production only, and a preview refuses to, since its database is a copy of the real one. Set `CRON_SECRET` so nothing else can start it.
 - The owner's agent can subscribe to `needs_input` and `ready_to_build` (MCP events, by polling). Events carry ids and counts, never a client's words.

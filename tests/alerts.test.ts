@@ -150,6 +150,13 @@ describe.skipIf(!url)('alerts', () => {
     expect(sent[1]!.text).toContain('I sent one reminder on')
   })
 
+  it('does nothing on a preview, which holds a copy of the real addresses', async () => {
+    await invited()
+    const preview = { ...deps(), env: { ...env, VERCEL_ENV: 'preview' as const } }
+    await dailyRun(preview, Date.now() + 3 * DAY + 60_000)
+    expect(sent).toEqual([])
+  })
+
   it('leaves the reminding to the owner when it is turned off', async () => {
     const { id, owner } = await invited()
     await owner.owner.setReminders({ id, remind: false })

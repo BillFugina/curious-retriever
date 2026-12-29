@@ -254,6 +254,8 @@ async function checkProject(deps: Deps, p: Project, now: number) {
 
 /** Once a day: what no action of anyone's would set off, and whatever was missed. */
 export async function dailyRun(deps: Deps, now = Date.now()) {
+  // A preview works on a copy of the real data, with real addresses in it, and can send email.
+  if (deps.env.VERCEL_ENV === 'preview') return { projects: 0, failed: 0 }
   const projects = await deps.db
     .select()
     .from(project)
