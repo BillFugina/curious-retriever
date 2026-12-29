@@ -61,12 +61,15 @@ export const READ_TOOLS: ModelTool[] = [
 ]
 
 const line = z.string().trim().min(1).max(400)
-const INPUT = z.object({
-  lines: z.array(z.object({ section: z.enum(APP_SECTION_KEYS), text: line, from: z.array(z.string()) })).min(1),
-  mismatches: z.array(
-    z.object({ section: z.enum(APP_SECTION_KEYS), text: z.string().trim().min(1).max(600), claim: line }),
-  ),
-})
+/** All of it may be in doubt, so there can be mismatches and no lines yet. There can't be neither. */
+const INPUT = z
+  .object({
+    lines: z.array(z.object({ section: z.enum(APP_SECTION_KEYS), text: line, from: z.array(z.string()) })),
+    mismatches: z.array(
+      z.object({ section: z.enum(APP_SECTION_KEYS), text: z.string().trim().min(1).max(600), claim: line }),
+    ),
+  })
+  .refine((found) => found.lines.length + found.mismatches.length > 0)
 
 export type Read = z.infer<typeof INPUT>
 

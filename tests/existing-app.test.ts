@@ -148,6 +148,18 @@ describe.skipIf(!url)('changes to an app that exists', () => {
     expect(after.summary!.mismatches[0]!.answer).toBe('not_built')
   })
 
+  it('keeps a reading where everything is still in doubt', async () => {
+    const id = await project()
+    const app = await owner()
+    await app.saveAppText({ id, pasted: 'A daily limit, not built yet?' })
+    script.say(reply([call('write_app_summary', { lines: [], mismatches: summary.mismatches })]))
+    await app.readApp({ id })
+    const found = await app.app({ id })
+    expect(found.summary!.lines).toEqual([])
+    await app.answerAppMismatch({ id, mismatchId: found.summary!.mismatches[0]!.id, built: true })
+    expect((await app.app({ id })).summary!.lines).toHaveLength(1)
+  })
+
   it('limits files and tells same-named ones apart', async () => {
     const id = await project()
     const app = await owner()
