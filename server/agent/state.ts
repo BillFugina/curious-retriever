@@ -1,13 +1,16 @@
 /** What carries from one session to the next, apart from the transcript. */
 
-export type TopicStatus = 'todo' | 'active' | 'covered' | 'open'
-export type ItemKind = 'answer' | 'question' | 'conflict' | 'requirement'
+export type TopicStatus = 'todo' | 'active' | 'covered' | 'open' | 'skipped'
+/** `skipped` holds why a topic was left out. */
+export type ItemKind = 'answer' | 'question' | 'conflict' | 'requirement' | 'skipped'
 export type Priority = '' | 'must' | 'should' | 'could'
 
 export interface Topic {
   ref: string
   title: string
   status: TopicStatus
+  /** The interviewer can't skip it: the owner asked for it, or every project needs it. */
+  required: boolean
 }
 
 export interface Item {
@@ -60,15 +63,35 @@ export const STANDARD_TOPICS = [
   'Stages of the rollout, and how you will know it works',
 ]
 
+/** What no requirements document can do without, whatever the project. */
+export const CORE_TOPICS = [
+  'The problem today, with real numbers',
+  'Who will use it, and what each person must not see',
+  'What must be in the first version, and what can wait',
+  'Privacy and security',
+]
+
+export const isRequired = (title: string, ownerTopics: string[]) =>
+  CORE_TOPICS.includes(title) || ownerTopics.includes(title)
+
 export function startingTopics(ownerTopics: string[]): Topic[] {
-  return [...ownerTopics, ...STANDARD_TOPICS].map((title, i) => ({ ref: `t${i + 1}`, title, status: 'todo' }))
+  return [...ownerTopics, ...STANDARD_TOPICS].map((title, i) => ({
+    ref: `t${i + 1}`,
+    title,
+    status: 'todo',
+    required: isRequired(title, ownerTopics),
+  }))
 }
 
-/** How far along the client is: a topic counts once it's covered or left open. */
+/**
+ * How far along the client is. A topic counts once it's covered or left open,
+ * and a skipped one isn't part of this project at all.
+ */
 export function progress(topics: Topic[], currentRef: string) {
+  const inPlay = topics.filter((t) => t.status !== 'skipped')
   return {
-    done: topics.filter((t) => t.status === 'covered' || t.status === 'open').length,
-    total: topics.length,
+    done: inPlay.filter((t) => t.status === 'covered' || t.status === 'open').length,
+    total: inPlay.length,
     current: topics.find((t) => t.ref === currentRef)?.title ?? '',
   }
 }

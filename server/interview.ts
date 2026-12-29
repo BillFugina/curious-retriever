@@ -5,7 +5,7 @@ import type { Anthropic } from '@anthropic-ai/sdk'
 import { runTurn, TurnFailed, versionOf, type Pending, type Turn } from './agent/engine.js'
 import type { Model, ModelMessage } from './agent/model.js'
 import { briefFor } from './agent/prompt.js'
-import { progress, startingTopics, TOPIC_LIMIT, type State } from './agent/state.js'
+import { isRequired, progress, startingTopics, TOPIC_LIMIT, type State } from './agent/state.js'
 import { contentBlock, looksRight, seal, unseal } from './attachments.js'
 import { schema } from './db/client.js'
 import { LIMITS, TEXT_TYPES, type answerInput, type FileType, type fileInput } from './inputs.js'
@@ -78,12 +78,21 @@ function onScreen(session: Session | undefined, asked: Exchange | undefined) {
 }
 
 async function loadState(deps: Deps, project: Project): Promise<State> {
-  const topics = await deps.db
+  const { topics: ownerTopics } = await agentContext(deps.db, project.id)
+  const stored = await deps.db
     .select({ ref: interviewTopic.ref, title: interviewTopic.title, status: interviewTopic.status })
     .from(interviewTopic)
     .where(eq(interviewTopic.projectId, project.id))
     .orderBy(asc(interviewTopic.position))
-  const items = await deps.db
+  // The owner can ask for a topic after it was skipped. Then it's back, and the reason no longer holds.
+  const back = new Set<string>()
+  const topics = stored.map((t) => {
+    const required = isRequired(t.title, ownerTopics)
+    if (!required || t.status !== 'skipped') return { ...t, required }
+    back.add(t.ref)
+    return { ...t, required, status: 'todo' as const }
+  })
+  const rows = await deps.db
     .select({
       ref: interviewItem.ref,
       topicRef: interviewItem.topicRef,
@@ -95,6 +104,7 @@ async function loadState(deps: Deps, project: Project): Promise<State> {
     .from(interviewItem)
     .where(eq(interviewItem.projectId, project.id))
     .orderBy(asc(interviewItem.position))
+  const items = rows.map((i) => (i.kind === 'skipped' && back.has(i.topicRef ?? '') ? { ...i, closed: true } : i))
   return { clientName: project.clientName, projectName: project.name, topics, items }
 }
 
@@ -102,7 +112,7 @@ async function saveState(deps: Deps, projectId: string, state: State) {
   if (state.topics.length) {
     await deps.db
       .insert(interviewTopic)
-      .values(state.topics.map((t, position) => ({ ...t, projectId, position })))
+      .values(state.topics.map(({ ref, title, status }, position) => ({ ref, title, status, projectId, position })))
       .onConflictDoUpdate({
         target: [interviewTopic.projectId, interviewTopic.ref],
         set: { status: sql`excluded.status` },
@@ -361,7 +371,9 @@ async function addOwnersTopics(deps: Deps, projectId: string) {
   if (!added.length) return
   await deps.db
     .insert(interviewTopic)
-    .values(added.map((t, i) => ({ ...t, projectId, position: existing.length + i })))
+    .values(
+      added.map(({ ref, title, status }, i) => ({ ref, title, status, projectId, position: existing.length + i })),
+    )
     .onConflictDoNothing()
 }
 
@@ -477,12 +489,11 @@ export async function pause(deps: Deps, clientId: string, projectId: string, que
 
 /** The client says they're done. What wasn't covered stays open. No model call, so it always works. */
 export async function finish(deps: Deps, clientId: string, projectId: string) {
-  await clientProject(deps.db, clientId, projectId)
+  const project = await clientProject(deps.db, clientId, projectId)
   await alone(deps, projectId, async () => {
-    await deps.db
-      .update(interviewTopic)
-      .set({ status: 'open' })
-      .where(and(eq(interviewTopic.projectId, projectId), inArray(interviewTopic.status, ['todo', 'active'])))
+    const state = await loadState(deps, project)
+    for (const t of state.topics) if (t.status === 'todo' || t.status === 'active') t.status = 'open'
+    await saveState(deps, projectId, state)
     await deps.db
       .update(interview)
       .set({ status: 'finished', closing: 'Thank you. What we didn’t get to is noted as still open.' })

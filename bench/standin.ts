@@ -185,7 +185,7 @@ ${settings}
 | Finished | ${result.finished ? 'yes' : `no, ${result.stopped}`} |
 | Sessions | ${result.sessions} |
 | Questions answered | ${result.transcript.length} |
-| Topics covered / left open / total | ${count('covered')} / ${count('open')} / ${result.state.topics.length} |
+| Topics covered / left open / skipped / total | ${count('covered')} / ${count('open')} / ${count('skipped')} / ${result.state.topics.length} |
 | Requirements / open questions / conflicts | ${items('requirement').length} / ${items('question').length} / ${items('conflict').length} |
 | Questions that may ask two things | ${two.length} |
 | Hidden facts drawn out | ${drawn ? `${drawn.filter(Boolean).length} of ${drawn.length}` : 'not judged'} |
@@ -202,6 +202,10 @@ ${list('requirement')}
 ## Open questions
 
 ${list('question')}
+
+## Skipped topics
+
+${list('skipped')}
 
 ## Conflicts still open
 

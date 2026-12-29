@@ -64,6 +64,7 @@ const INPUTS = {
   flag_conflict: z.object({ topic_ref: z.string(), description: line(2000) }),
   close_item: z.object({ item_ref: z.string() }),
   mark_topic: z.object({ topic_ref: z.string(), status: z.enum(['active', 'covered', 'open']) }),
+  skip_topic: z.object({ topic_ref: z.string(), reason: line(500) }),
   add_topic: z.object({ title: line(200) }),
   set_names: z.object({ client_name: z.string().trim().max(120), project_name: z.string().trim().max(120) }),
   ask: z.object({
@@ -119,14 +120,27 @@ function record(state: State, name: Exclude<ToolName, 'ask' | 'finish_interview'
     }
     case 'mark_topic': {
       const input = INPUTS.mark_topic.parse(raw)
-      topic(input.topic_ref).status = input.status
+      const marked = topic(input.topic_ref)
+      if (marked.status === 'skipped') {
+        for (const i of state.items) if (i.kind === 'skipped' && i.topicRef === marked.ref) i.closed = true
+      }
+      marked.status = input.status
       return 'Marked.'
+    }
+    case 'skip_topic': {
+      const input = INPUTS.skip_topic.parse(raw)
+      const skipped = topic(input.topic_ref)
+      if (skipped.required) throw new Refusal('That topic is required, so it has to be covered or left open.')
+      if (skipped.status === 'skipped') return 'Already skipped.'
+      add('skipped', skipped.ref, input.reason)
+      skipped.status = 'skipped'
+      return 'Skipped.'
     }
     case 'add_topic': {
       const { title } = INPUTS.add_topic.parse(raw)
       if (state.topics.length >= TOPIC_LIMIT) throw new Refusal('The topic list is full.')
       const ref = `t${state.topics.length + 1}`
-      state.topics.push({ ref, title, status: 'todo' })
+      state.topics.push({ ref, title, status: 'todo', required: false })
       return `Added as ${ref}.`
     }
     case 'set_names': {
