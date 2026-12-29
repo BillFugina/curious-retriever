@@ -20,7 +20,7 @@ function CopyBox({ value, what }: { value: string; what: string }) {
     )
   return (
     <div className="flex flex-col items-start gap-1 rounded-control bg-track/40 px-4.5 pt-3 pb-1">
-      <code className="text-sm leading-5 break-all">{value}</code>
+      <code className="text-sm leading-5 wrap-anywhere">{value}</code>
       <Button variant="link" aria-label={`Copy ${what}`} onClick={() => void copy()}>
         Copy
       </Button>
@@ -88,6 +88,43 @@ export function Connect({ address }: { address: string }) {
   )
 }
 
+/** How Claude Code can be woken by what happens here, and what it can't. */
+export function Events() {
+  return (
+    <>
+      <Section
+        title="Have Claude Code tell you"
+        hint="A beta in Claude Code. It needs the command way of connecting, and works while that terminal session is open. Claude chats and connectors can’t do this yet, so email is still how you’ll hear."
+      >
+        <ol className="flex list-decimal flex-col gap-3 pl-5 leading-6 marker:font-bold">
+          <li>
+            <div className="flex flex-col gap-2">
+              <span>Start Claude Code like this:</span>
+              <CopyBox value="CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude" what="the start command" />
+            </div>
+          </li>
+          <li>
+            <div className="flex flex-col gap-2">
+              <span>Then ask it:</span>
+              <CopyBox value="Subscribe to needs_input and ready_to_build from curious-retriever" what="the request" />
+            </div>
+          </li>
+        </ol>
+      </Section>
+      <Section title="What it can tell you">
+        <div className="flex flex-col gap-2 leading-6">
+          <p>
+            <strong>Needs input:</strong> a question or disagreement to answer, or a sign-off.
+          </p>
+          <p>
+            <strong>Ready to build:</strong> you’ve signed the document off.
+          </p>
+        </div>
+      </Section>
+    </>
+  )
+}
+
 /** Running your side from your own agent: how to add it, what's connected and what it did. */
 export function Agent() {
   const queries = useQueryClient()
@@ -113,6 +150,7 @@ export function Agent() {
       }
     >
       <Connect address={address} />
+      <Events />
       <Section title="Connected">
         {apps.length === 0 ? (
           <p className="leading-6 text-muted-foreground">Nothing yet.</p>

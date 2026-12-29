@@ -2,7 +2,7 @@
 
 An agent interviews a client and writes the requirements document they confirm.
 
-Steps 1 to 7 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, the interview and its test bench, the reviewer, the requirements document, the owner’s screens, then the owner’s agent.
+Steps 1 to 8 are built: sign-in for the owner (password and a second factor) and for clients (emailed link), projects and invitations, the interview and its test bench, the reviewer, the requirements document, the owner’s screens, then the owner’s agent, then alerts.
 
 ## Run it locally
 
@@ -115,3 +115,10 @@ npm run lint && npm run format:check && npm run typecheck && npm test && npm run
 ```
 
 The sign-in tests need Postgres in `DATABASE_URL` and empty its tables, so point it at a throwaway database. They are skipped without one.
+
+## Alerts
+
+- The owner is emailed when there are questions or disagreements to answer, when a document is ready for sign-off, and when a client has been quiet for 7 days.
+- A client who goes quiet for 3 days gets one reminder for that step: invitation not opened, interview not finished, or document not checked. The owner can turn this off for a project.
+- What no action sets off is found by a daily run (`/api/cron`, in `vercel.json`). Vercel runs it on production only, and a preview refuses to, since its database is a copy of the real one. Set `CRON_SECRET` so nothing else can start it.
+- The owner's agent can subscribe to `needs_input` and `ready_to_build` (MCP events, by polling). Events carry ids and counts, never a client's words.

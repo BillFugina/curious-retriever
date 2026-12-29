@@ -1,5 +1,6 @@
 import {
   bigint,
+  bigserial,
   boolean,
   index,
   integer,
@@ -10,8 +11,10 @@ import {
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
+import { ALERT_KINDS } from '../alert-kinds.js'
 import { PART_KEYS, type Line } from '../parts.js'
 
 /** Sign-in tables, as Better Auth expects them. */
@@ -316,6 +319,10 @@ export const project = pgTable(
     clientId: text('client_id').references(() => user.id, { onDelete: 'set null' }),
     invitedAt: timestamp('invited_at', { withTimezone: true }),
     openedAt: timestamp('opened_at', { withTimezone: true }),
+    /** When the client last did anything here. Quiet is counted from it. */
+    clientSeenAt: timestamp('client_seen_at', { withTimezone: true }),
+    /** Whether the client gets a reminder if they go quiet. */
+    remind: boolean('remind').notNull().default(true),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -584,4 +591,24 @@ export const agentUse = pgTable(
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.clientId] })],
+)
+
+/**
+ * A moment worth telling someone about, at most once each: the unique key is what
+ * stops a second email. The owner's agent reads some of them as events, in the
+ * order of `seq`.
+ */
+export const alert = pgTable(
+  'alert',
+  {
+    seq: bigserial('seq', { mode: 'number' }).primaryKey(),
+    projectId: projectId(),
+    kind: text('kind', { enum: ALERT_KINDS }).notNull(),
+    /** What tells one moment of this kind from the next, like a record's ref or a version. */
+    key: text('key').notNull(),
+    createdAt: createdAt(),
+    /** When its email was taken to be sent. Empty while one is still owed. */
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('alert_once_idx').on(t.projectId, t.kind, t.key)],
 )

@@ -10,6 +10,7 @@ import {
 import { TRPCError } from '@trpc/server'
 import { createHash } from 'node:crypto'
 import { z, ZodError } from 'zod'
+import { ownerEvents } from './agent-events.js'
 import { recordEvent } from './connections.js'
 import { appOrigin } from './env.js'
 import { LIMITS } from './inputs.js'
@@ -101,7 +102,7 @@ export function buildServer({ deps, owner, clientId }: AgentSession): McpServer 
 
   const server = new McpServer(
     { name: 'curious-retriever', title: 'Curious Retriever', version: '1.0.0' },
-    { instructions: INSTRUCTIONS },
+    { instructions: INSTRUCTIONS, extensions: [ownerEvents(deps.db, owner.id)] },
   )
 
   const reads = { readOnlyHint: true, openWorldHint: false }

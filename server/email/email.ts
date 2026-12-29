@@ -12,6 +12,9 @@ export interface EmailSender {
 
 export const DEFAULT_EMAIL_FROM = 'Curious Retriever <noreply@notify.billfugina.com>'
 
+/** The email certainly wasn't sent, so it is safe to try again. Any other error leaves that unknown. */
+export class EmailRefused extends Error {}
+
 /**
  * Resend when a key is set. Without one, local dev and previews write the email
  * to the server log. Production refuses, so sign-in links never land in a log.
@@ -21,7 +24,7 @@ export function emailSender(e: Env, fetchImpl: typeof fetch = fetch): EmailSende
   return {
     async send(email) {
       if (!key) {
-        if (e.VERCEL_ENV === 'production') throw new Error('RESEND_API_KEY is not set, so no email can be sent')
+        if (e.VERCEL_ENV === 'production') throw new EmailRefused('RESEND_API_KEY is not set, so no email can be sent')
         console.info(`[email] not sent (no RESEND_API_KEY) to ${email.to}: ${email.subject}\n${email.text}`)
         return
       }
@@ -31,7 +34,7 @@ export function emailSender(e: Env, fetchImpl: typeof fetch = fetch): EmailSende
         body: JSON.stringify({ from: e.EMAIL_FROM ?? DEFAULT_EMAIL_FROM, ...email, to: [email.to] }),
         signal: AbortSignal.timeout(8000),
       })
-      if (!response.ok) throw new Error(`Resend refused the email: HTTP ${response.status}`)
+      if (!response.ok) throw new EmailRefused(`Resend refused the email: HTTP ${response.status}`)
     },
   }
 }

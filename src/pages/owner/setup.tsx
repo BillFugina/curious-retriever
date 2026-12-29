@@ -6,6 +6,7 @@ import { SHOWN_TO_CLIENT, TextAreaField, TextField } from '@/components/form-fie
 import { Remove } from '@/components/remove'
 import { ErrorNote, Section } from '@/components/screen'
 import { Button } from '@/components/ui/button'
+import { ago } from '@/lib/ago'
 import { useRefresh } from '@/lib/owner-refresh'
 import { submitting } from '@/lib/submitting'
 import { trpc } from '@/lib/trpc'
@@ -231,6 +232,46 @@ function Invitation({ project, savedName }: { project: Detail['project']; savedN
   )
 }
 
+const STEPS = {
+  remind_unopened: 'invitation not opened',
+  remind_stalled: 'interview not finished',
+  remind_unchecked: 'document not checked',
+} as const
+
+function Reminders({ project, reminder }: { project: Detail['project']; reminder: Detail['reminder'] }) {
+  const refresh = useRefresh()
+  const set = useMutation(trpc.owner.setReminders.mutationOptions({ onSuccess: refresh }))
+  const who = project.clientName || 'your client'
+  // What was just asked for shows at once, and the saved setting once it is back.
+  const on = set.isPending ? set.variables.remind : project.remind
+
+  return (
+    <Section title="Reminders">
+      <label className="flex min-h-11 cursor-pointer items-start gap-3">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-6 shrink-0 accent-link"
+          checked={on}
+          disabled={set.isPending}
+          onChange={(event) => set.mutate({ id: project.id, remind: event.target.checked })}
+        />
+        <span className="flex flex-col gap-0.5">
+          <span className="leading-6 font-bold break-words">Remind {who} if they go quiet</span>
+          <span className="text-sm leading-5 text-muted-foreground">
+            One email after 3 days, for each step. Turn it off to chase them yourself.
+          </span>
+        </span>
+      </label>
+      <ErrorNote message={set.error?.message} />
+      {reminder?.sentAt && (
+        <p className="text-sm leading-5 font-bold text-muted-foreground">
+          Reminder sent {ago(reminder.sentAt)}: {STEPS[reminder.kind as keyof typeof STEPS]}.
+        </p>
+      )}
+    </Section>
+  )
+}
+
 /** What the owner tells the interview before and while it runs, and the invitation. */
 export function Setup({ detail }: { detail: Detail }) {
   const { project, notes, topics } = detail
@@ -239,6 +280,7 @@ export function Setup({ detail }: { detail: Detail }) {
       <Notes id={project.id} notes={notes} />
       <Topics id={project.id} topics={topics} />
       <Invitation project={project} savedName={detail.ownerName} />
+      <Reminders project={project} reminder={detail.reminder} />
       <Details key={project.id} project={project} />
     </>
   )

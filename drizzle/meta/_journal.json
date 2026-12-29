@@ -57,6 +57,13 @@
       "when": 1798571654047,
       "tag": "0007_owner_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798575279676,
+      "tag": "0008_alerts",
+      "breakpoints": true
     }
   ]
 }

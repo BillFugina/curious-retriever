@@ -3,7 +3,12 @@
   "framework": "vite",
   "buildCommand": "npm run vercel-build",
   "outputDirectory": "dist",
-  "functions": { "api/trpc.ts": { "maxDuration": 300 }, "api/mcp.ts": { "maxDuration": 300 } },
+  "functions": {
+    "api/trpc.ts": { "maxDuration": 300 },
+    "api/mcp.ts": { "maxDuration": 300 },
+    "api/cron.ts": { "maxDuration": 300 }
+  },
+  "crons": [{ "path": "/api/cron", "schedule": "0 14 * * *" }],
   "rewrites": [
     { "source": "/api/trpc/:path*", "destination": "/api/trpc" },
     { "source": "/api/auth/:path*", "destination": "/api/auth" },

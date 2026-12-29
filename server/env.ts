@@ -15,6 +15,8 @@ const schema = z.object({
   VERCEL_PROJECT_PRODUCTION_URL: optional(z.string()),
   RESEND_API_KEY: optional(z.string()),
   EMAIL_FROM: optional(z.string()),
+  /** Vercel sends it with the daily run. When set, nothing else may start one. */
+  CRON_SECRET: optional(z.string()),
   /** Without it there are no interviews; everything else works. */
   ANTHROPIC_API_KEY: optional(z.string()),
   INTERVIEW_MODEL: optional(z.string()),
