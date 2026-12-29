@@ -38,15 +38,11 @@ export function DeleteProject({ project, answered }: { project: Project; answere
       onSuccess: async () => {
         await navigate('/', { replace: true })
         // Dropped, not reloaded: the list mustn't show it again, and there is nothing left to ask about it.
-        for (const query of [
-          trpc.owner.project.queryFilter(),
-          trpc.owner.interview.queryFilter(),
-          trpc.owner.projects.queryFilter(),
-          trpc.owner.agent.queryFilter(),
-          trpc.owner.trials.queryFilter(),
-        ]) {
-          queries.removeQueries(query)
-        }
+        queries.removeQueries(trpc.owner.project.queryFilter())
+        queries.removeQueries(trpc.owner.interview.queryFilter())
+        queries.removeQueries(trpc.owner.projects.queryFilter())
+        queries.removeQueries(trpc.owner.agent.queryFilter())
+        queries.removeQueries(trpc.owner.trials.queryFilter())
       },
     }),
   )
