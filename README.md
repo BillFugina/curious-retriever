@@ -62,13 +62,18 @@ A project has three tabs for the owner: how the interview is going (topics, what
 
 ## The owner’s agent
 
-The owner can run their side from Claude Code, over MCP at `/api/mcp`. The "Your agent" page has the command:
+The owner can run their side from Claude, over MCP at `/api/mcp`. There are two ways to connect, and the "Your agent" page shows both. Both sign in as the owner and use the same tools.
+
+**As a connector**, saved in the owner's Claude account: in Claude's settings, add a custom connector with `https://your-address/api/mcp`, then sign in and approve. It works in Claude chats, and in Claude Code signed in with the same account.
+
+**With a command**, saved on one computer, for Claude Code only (for example when it signs in with a different account or an API key):
 
 ```sh
-claude mcp add --transport http curious-retriever https://your-address/api/mcp
+claude mcp add --scope user --transport http curious-retriever https://your-address/api/mcp
+claude mcp login curious-retriever
 ```
 
-Then `/mcp` in Claude Code opens the sign-in and an approval page.
+Without `--scope user`, Claude Code adds the server only for the folder the command is run in.
 
 - The agent registers itself (OAuth 2.1 with PKCE, through Better Auth). Only an app on the owner’s own computer, or Claude, can register.
 - Only the owner, with two-factor and a sign-in under 12 hours old, can approve. Every call checks the approval again, so Disconnect works at once. An app unused for 30 days has to be approved again.

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryClient, trpc } from '@/lib/trpc'
+import { Connect } from '@/pages/owner/agent'
 import { Ask } from '@/pages/owner/ask'
 import { Project } from '@/pages/owner/project'
 
@@ -95,5 +96,15 @@ describe('the owner’s screens', () => {
     expect(html).toContain('Ask Rosa something')
     expect(html).toContain('the next time Rosa answers or comes back')
     expect(html).toContain('Do cafes pay monthly?')
+  })
+})
+
+describe('connecting Claude', () => {
+  it('shows both ways, and what differs between them', () => {
+    const html = renderToStaticMarkup(<Connect address="https://example.com/api/mcp" />)
+    expect(html).toContain('What differs is where the setup is saved.')
+    expect(html).toContain('As a connector')
+    expect(html).toContain('claude mcp add --scope user --transport http curious-retriever https://example.com/api/mcp')
+    expect(html).toContain('claude mcp login curious-retriever')
   })
 })
