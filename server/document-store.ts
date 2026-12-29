@@ -1,6 +1,7 @@
 import { and, desc, eq } from 'drizzle-orm'
 import { schema, type Db } from './db/client.js'
-import { PART_KEYS, type Line, type PartKey } from './parts.js'
+import type { ShownLine } from './app-summary.js'
+import { ALL_KEYS, type Line, type PartKey } from './parts.js'
 
 /** Reading the stored document. A version exists once its `prd` row does: its parts are written first. */
 
@@ -16,11 +17,14 @@ export interface StoredPart {
 export interface StoredDocument {
   version: number
   records: number
+  /** For a list of changes: what the app did when it was written. Null for a requirements document. */
+  app: ShownLine[] | null
   corrections: string[]
   signedOffAt: Date | null
   createdAt: Date
   list: StoredPart[]
-  parts: Record<PartKey, Line[]>
+  /** Only the parts this kind of document has. */
+  parts: Partial<Record<PartKey, Line[]>>
 }
 
 export async function versionsOf(db: Db, projectId: string): Promise<number[]> {
@@ -38,9 +42,9 @@ export async function documentVersion(db: Db, projectId: string, version: number
     .select({ key: prdPart.key, lines: prdPart.lines, revision: prdPart.revision, checkedAt: prdPart.checkedAt })
     .from(prdPart)
     .where(and(eq(prdPart.projectId, projectId), eq(prdPart.version, version)))
-  const list = PART_KEYS.flatMap((key) => rows.filter((r) => r.key === key))
-  const parts = Object.fromEntries(PART_KEYS.map((key) => [key, list.find((p) => p.key === key)?.lines ?? []]))
-  return { ...found, list, parts: parts as Record<PartKey, Line[]> }
+  const list = ALL_KEYS.flatMap((key) => rows.filter((r) => r.key === key))
+  const parts = Object.fromEntries(list.map((p) => [p.key, p.lines]))
+  return { ...found, list, parts }
 }
 
 export async function latestDocument(db: Db, projectId: string): Promise<StoredDocument | undefined> {

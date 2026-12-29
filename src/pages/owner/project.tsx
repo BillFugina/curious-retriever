@@ -12,19 +12,22 @@ import { ExistingApp } from '@/pages/owner/existing-app'
 import { Overview, statusOf, TopicDetail, type Interview, type Topic } from '@/pages/owner/overview'
 import { Setup } from '@/pages/owner/setup'
 import { Transcript } from '@/pages/owner/transcript'
+import type { ProjectKind } from '../../../server/app-summary'
 
 const TABS = { interview: 'Interview', transcript: 'Transcript', setup: 'Setup', app: 'The app' } as const
 type Tab = keyof typeof TABS
 
-/** Changes to an app have no interview to follow yet. */
-const TABS_FOR = { new: ['interview', 'transcript', 'setup'], changes: ['app', 'setup'] } as const
+/** Changes to an app have nothing to follow until someone is invited. */
+function tabsFor(kind: ProjectKind, following: boolean): readonly Tab[] {
+  if (kind !== 'changes') return ['interview', 'transcript', 'setup']
+  return following ? ['app', 'interview', 'transcript', 'setup'] : ['app', 'setup']
+}
+
+const COLUMNS: Record<number, string> = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' }
 
 function Tabs({ tabs, on }: { tabs: readonly Tab[]; on: Tab }) {
   return (
-    <nav
-      aria-label="Project"
-      className={`grid max-w-[440px] border-b border-track ${tabs.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}
-    >
+    <nav aria-label="Project" className={`grid max-w-[440px] border-b border-track ${COLUMNS[tabs.length]}`}>
       {tabs.map((tab) => (
         <Link
           key={tab}
@@ -94,9 +97,10 @@ export function Project() {
   const { name, clientName, clientEmail } = project
   const { stage } = interview.data
   const asked = search.get('tab')
-  const tabs: readonly Tab[] = TABS_FOR[project.kind ?? 'new']
+  const tabs = tabsFor(project.kind ?? 'new', Boolean(project.invitedAt) || stage !== 'none')
   // Before the start there is nothing to follow yet, only things to set up.
-  const usual: Tab = project.kind === 'changes' ? 'app' : stage === 'none' ? 'setup' : 'interview'
+  const before: Tab = project.kind === 'changes' ? 'app' : 'setup'
+  const usual: Tab = stage === 'none' ? before : 'interview'
   const tab: Tab = tabs.find((t) => t === asked) ?? usual
   const title = projectLabels(project)[0]!
   const allProjects = (

@@ -26,7 +26,9 @@ export function ClientProjects() {
               to={`/interview/${item.id}`}
               className="flex min-h-14 flex-col gap-1 rounded-control border-2 border-input px-4 py-3 break-words outline-none focus-visible:ring-3 focus-visible:ring-ring"
             >
-              <span className="text-[17px] leading-6 font-semibold">{item.name || 'Your software project'}</span>
+              <span className="text-[17px] leading-6 font-semibold">
+                {item.name || (item.kind === 'changes' ? 'Your app' : 'Your software project')}
+              </span>
               <span className="text-sm leading-5 text-muted-foreground">From {item.ownerName}</span>
             </Link>
           </li>

@@ -1,3 +1,5 @@
+import type { ProjectKind } from '../app-summary.js'
+
 /** What carries from one session to the next, apart from the transcript. */
 
 export type TopicStatus = 'todo' | 'active' | 'covered' | 'open' | 'skipped'
@@ -109,11 +111,15 @@ export const CORE_TOPICS = [
   'Privacy and security',
 ]
 
-export const isRequired = (title: string, ownerTopics: string[]) =>
-  CORE_TOPICS.includes(title) || ownerTopics.includes(title)
+/** All an interview about changes to an existing app asks about. None can be skipped. */
+export const CHANGE_TOPICS = ['What works, and should stay', 'What gets in the way', 'What’s missing']
 
-export function startingTopics(ownerTopics: string[]): Topic[] {
-  return [...ownerTopics, ...STANDARD_TOPICS].map((title, i) => ({
+export const isRequired = (title: string, ownerTopics: string[]) =>
+  CORE_TOPICS.includes(title) || CHANGE_TOPICS.includes(title) || ownerTopics.includes(title)
+
+export function startingTopics(ownerTopics: string[], kind: ProjectKind = 'new'): Topic[] {
+  const standard = kind === 'changes' ? CHANGE_TOPICS : STANDARD_TOPICS
+  return [...ownerTopics, ...standard].map((title, i) => ({
     ref: `t${i + 1}`,
     title,
     status: 'todo',

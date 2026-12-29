@@ -52,6 +52,8 @@ export async function ownerApp(deps: Deps, ownerId: string, id: string) {
     summary: app.summary,
     revision: app.revision,
     checkedAt: app.checkedAt,
+    /** Whether the client has a version of the lines: the one last said to be right. */
+    shared: app.checked !== null,
     reading: Boolean(app.readingSince && row?.busyUntil && row.busyUntil > new Date()),
     canRead: Boolean(deps.model),
   }
@@ -219,6 +221,7 @@ export async function confirm(deps: Deps, ownerId: string, id: string, revision:
     if (app.revision !== revision) throw refuse('This page changed. Read it once more.')
     if (!app.summary.lines.length) throw refuse('Add at least one line first.')
     if (app.summary.mismatches.some((m) => !m.answer)) throw refuse('Say whether each of these is built first.')
-    await deps.db.update(existingApp).set({ checkedAt: new Date() }).where(eq(existingApp.projectId, id))
+    const checked = app.summary.lines.map(({ section, text }) => ({ section, text }))
+    await deps.db.update(existingApp).set({ checkedAt: new Date(), checked }).where(eq(existingApp.projectId, id))
   })
 }

@@ -95,6 +95,8 @@ describe('the owner’s screens', () => {
   it('shows the summary of an existing app to check', () => {
     const changes = { ...project, project: { ...project.project, kind: 'changes', invitedAt: null, openedAt: null } }
     queryClient.setQueryData(trpc.owner.project.queryKey({ id }), changes as never)
+    // Nobody is invited yet, so there is no interview to follow.
+    queryClient.setQueryData(trpc.owner.interview.queryKey({ id }), { ...interview, stage: 'none' } as never)
     queryClient.setQueryData(trpc.owner.app.queryKey({ id }), {
       pasted: 'Orders.',
       repo: '',

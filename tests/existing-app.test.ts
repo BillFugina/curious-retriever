@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
@@ -5,13 +6,14 @@ import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ensureAccounts } from '../server/accounts.js'
 import { PASTED } from '../server/app-summary.js'
+import { CHANGES_SYSTEM } from '../server/agent/prompt.js'
 import { schema, type Db } from '../server/db/client.js'
 import type { Email } from '../server/email/email.js'
 import { parseEnv } from '../server/env.js'
 import { LIMITS } from '../server/inputs.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
-import { call, reply, scripted } from './scripted.js'
+import { ask, call, reply, scripted } from './scripted.js'
 import { download } from './tar.js'
 
 const url = process.env.DATABASE_URL
@@ -206,13 +208,152 @@ describe.skipIf(!url)('changes to an app that exists', () => {
     await expect(app.addAppFile({ id, file: { ...csv, type: 'application/pdf' } })).rejects.toThrow('isn’t what')
   })
 
-  it('can’t invite anyone yet, and is closed to new-app projects', async () => {
+  it('can’t invite before the summary is checked, and is closed to new-app projects', async () => {
     const id = await project()
     const app = await owner()
-    await expect(app.invite({ id, fromName: 'Bill' })).rejects.toThrow('aren’t ready yet')
+    await expect(app.invite({ id, fromName: 'Bill' })).rejects.toThrow('what the app does today is right')
     expect(sent).toHaveLength(0)
     const plain = await project('new')
     await expect(app.app({ id: plain })).rejects.toThrow('for a new app')
     await expect(app.saveAppSources({ id: plain, pasted: 'x', repo: '' })).rejects.toThrow('for a new app')
+  })
+
+  const rosa = async () => {
+    const [row] = await db.select().from(schema.user).where(eq(schema.user.email, 'rosa@example.com'))
+    const user: SessionUser = {
+      id: row!.id,
+      email: row!.email,
+      role: 'client',
+      twoFactorEnabled: false,
+      signedInAt: new Date(),
+    }
+    return createCallerFactory(appRouter)({ user, deps: { db, env, email, model: script.model } }).client
+  }
+
+  /** A checked summary, with Rosa invited to it. */
+  const invited = async () => {
+    const id = await project()
+    const app = await owner()
+    await app.saveAppSources({ id, repo: '', pasted: 'Private remark.' })
+    const found = await read(id)
+    const [mismatch] = found.summary!.mismatches
+    await app.answerAppMismatch({ id, mismatchId: mismatch!.id, built: false })
+    await app.confirmApp({ id, revision: (await app.app({ id })).revision })
+    await app.invite({ id, fromName: 'Bill' })
+    return id
+  }
+
+  const sentToModel = () => JSON.stringify(script.requests.at(-1))
+
+  it('asks the client about changes only, from the lines the owner last said were right', async () => {
+    const id = await invited()
+    expect(sent.at(-1)!.text).toContain('what you’d change in your app')
+
+    // A line added and not yet confirmed stays with the owner.
+    await (await owner()).addAppLine({ id, section: 'can', text: 'Not read back yet.' })
+    const client = await rosa()
+    const intro = await client.interview({ id })
+    expect(intro).toMatchObject({
+      stage: 'intro',
+      kind: 'changes',
+      app: [
+        { section: 'can', text: 'Customers order bread online.' },
+        { section: 'keeps', text: 'Orders and breads.' },
+      ],
+    })
+    expect(Object.keys((intro as { app: object[] }).app[0]!).sort()).toEqual(['section', 'text'])
+
+    script.say(reply([ask('What works well today?')]))
+    const view = await client.start({ id })
+    expect(view).toMatchObject({ stage: 'question', progress: { total: 3, current: 'What works, and should stay' } })
+    const request = script.requests.at(-1)!
+    expect(request.system).toBe(CHANGES_SYSTEM)
+    expect(sentToModel()).toContain('Customers order bread online.')
+    for (const unseen of ['Private remark', 'Not read back yet', 'made-up.pdf', 'Orders stop at 40']) {
+      expect(sentToModel()).not.toContain(unseen)
+    }
+  })
+
+  const listed = reply([
+    call('write_change_list', {
+      changes: [
+        { label: 'New', text: 'Add a phone order yourself.', refs: ['f1'] },
+        { label: 'Fix', text: 'Show late changes on the list.', refs: [] },
+        { label: 'Change', text: 'Print the list on one page.', refs: [] },
+      ],
+      keep: [{ label: '', text: 'Ordering online.' }],
+      privacy: [],
+      open: [],
+    }),
+  ])
+
+  it('ends in a ranked list the client orders, confirms once, and the owner signs off', async () => {
+    const id = await invited()
+    const client = await rosa()
+    script.say(reply([ask('What gets in the way?')]))
+    await client.start({ id })
+    await client.finish({ id })
+    script.say(listed)
+    const written = await client.writeDocument({ id })
+    if (written.stage !== 'written') throw new Error(written.stage)
+    expect(written.kind).toBe('changes')
+    expect(written.parts.map((p) => p.key)).toEqual(['changes', 'keep', 'privacy', 'open'])
+    const lines = written.parts[0]!.lines
+
+    await expect(client.orderChanges({ id, version: 1, lines: lines.slice(1) })).rejects.toThrow('list has changed')
+    const moved = [lines[2]!, lines[0]!, lines[1]!]
+    const ordered = await client.orderChanges({ id, version: 1, lines: moved })
+    if (ordered.stage !== 'written') throw new Error(ordered.stage)
+    expect(ordered.parts[0]!.lines.map((l) => l.text)).toEqual(moved.map((l) => l.text))
+
+    // A yes to the order as it was before the move counts for nothing.
+    const as = (parts: typeof ordered.parts) => parts.map(({ key, revision }) => ({ key, revision }))
+    await expect(client.checkList({ id, version: 1, parts: as(written.parts) })).rejects.toThrow('list has changed')
+    const app = await owner()
+    await expect(app.signOff({ id, version: 1 })).rejects.toThrow('hasn’t checked every part')
+    const checked = await client.checkList({ id, version: 1, parts: as(ordered.parts) })
+    expect(checked).toMatchObject({
+      parts: [{ checked: true }, { checked: true }, { checked: true }, { checked: true }],
+    })
+    expect(sent.at(-1)!.text).toContain('confirmed the list of changes')
+
+    await app.signOff({ id, version: 1 })
+    // What the owner confirms later isn't what this list was written against.
+    await app.addAppLine({ id, section: 'can', text: 'Added after signing.' })
+    await app.confirmApp({ id, revision: (await app.app({ id })).revision })
+    const { markdown } = await app.exportDocument({ id, version: 1 })
+    expect(markdown).not.toContain('Added after signing')
+    expect(markdown).toContain('# Bakery: changes')
+    expect(markdown).toContain('## What it does today')
+    expect(markdown).toContain('1. **Change:** Print the list on one page.\n2. **New:** Add a phone order yourself.')
+    expect(markdown).not.toContain('Private remark')
+  })
+
+  it('changes the list by a correction, and keeps each line saying what it is', async () => {
+    const id = await invited()
+    const client = await rosa()
+    script.say(reply([ask('What gets in the way?')]))
+    await client.start({ id })
+    await client.finish({ id })
+    script.say(listed)
+    await client.writeDocument({ id })
+    script.say(
+      reply([call('rewrite_parts', { parts: [{ key: 'changes', lines: [{ label: '', text: 'Text me.' }] }] })]),
+    )
+    const fixed = await client.fixPart({ id, version: 1, key: 'changes', correction: 'Only texts matter.' })
+    if (fixed.stage !== 'written') throw new Error(fixed.stage)
+    expect(fixed.parts[0]!.lines).toEqual([{ label: 'Change', text: 'Text me.', changed: true }])
+    await expect(client.fixPart({ id, version: 1, key: 'goals', correction: 'x' })).rejects.toThrow('moved on')
+  })
+
+  it('gives a summary confirmed before the upgrade to the client', async () => {
+    const id = await project()
+    await (await owner()).saveAppSources({ id, repo: '', pasted: 'Orders.' })
+    const found = await read(id)
+    await db.update(schema.existingApp).set({ checkedAt: new Date() }).where(eq(schema.existingApp.projectId, id))
+    const migration = readFileSync('drizzle/0013_list_app.sql', 'utf8')
+    await db.execute(sql.raw(migration.split('--> statement-breakpoint')[1]!))
+    const [row] = await db.select().from(schema.existingApp).where(eq(schema.existingApp.projectId, id))
+    expect(row!.checked).toEqual(found.summary!.lines.map(({ section, text }) => ({ section, text })))
   })
 })

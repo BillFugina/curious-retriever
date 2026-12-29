@@ -32,7 +32,9 @@ The owner creates a project, adds notes and topics, then sends the invitation. N
 
 ## Changes to an app that exists
 
-A project can be about changes to an app that already exists. The owner pastes text, links a public GitHub repository, adds files or any mix, the app writes a summary of what it does today, and the owner checks it line by line. The client will only ever see those lines. Inviting a client to such a project is refused until the interview can ask about changes.
+A project can be about changes to an app that already exists. The owner pastes text, links a public GitHub repository, adds files or any mix, the app writes a summary of what it does today, and the owner checks it line by line. The client only ever sees those lines, as the owner last said they were right (`existing_app.checked`), so nothing added or re-read reaches them unseen. A client can be invited once there is such a version.
+
+The client reads the lines, then is asked only what works and should stay, what gets in the way and what is missing (`CHANGES_SYSTEM`, `CHANGE_TOPICS`). The interview ends in a list of new features, changes and fixes, most important first. The client can drag it into their own order (or use the keyboard, or the Move up and Move down buttons), correct it, and confirm it with one yes. The owner signs it off, and the download includes what the app does today.
 
 The repository is downloaded at each reading and not stored. Dependencies, build output, hidden files, data files, seeds and fixtures are never read, anything shaped like a key is blanked, and about 500,000 characters of code fit in one reading (server/repo.ts).
 

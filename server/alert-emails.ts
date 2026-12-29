@@ -26,10 +26,12 @@ export function answersEmail(label: string, items: string[], link: string): Word
   return { subject: `${label}: ${many} for you to answer`, text: body(shown.join('\n'), `Open the project:\n${link}`) }
 }
 
-export function signOffEmail(label: string, client: string, parts: number, link: string): Words {
+/** `parts` is how many parts were confirmed, or null for a list of changes, which gets one yes. */
+export function signOffEmail(label: string, client: string, parts: number | null, link: string): Words {
+  const what = parts === null ? 'the list of changes' : `all ${parts} parts`
   return {
     subject: `${label} is ready for your sign-off`,
-    text: body(`${client} confirmed all ${parts} parts.`, `Read it and sign off:\n${link}`),
+    text: body(`${client} confirmed ${what}.`, `Read it and sign off:\n${link}`),
   }
 }
 
@@ -40,6 +42,8 @@ export interface Quiet {
   days: number
   /** Whether they have answered anything yet. */
   answered: boolean
+  /** Whether what they check is a list of changes to an app. */
+  changes: boolean
   /** When the reminder went to them, if one did. */
   reminded: string | null
   /** Where they stopped, like "7 of 12 topics done". */
@@ -47,11 +51,11 @@ export interface Quiet {
   link: string
 }
 
-export function quietEmail({ step, client, days, answered, reminded, where, link }: Quiet): Words {
+export function quietEmail({ step, client, days, answered, changes, reminded, where, link }: Quiet): Words {
   const subject = {
     unopened: `${client} hasn’t opened your invitation`,
     stalled: answered ? `${client} stopped partway through` : `${client} hasn’t started the interview`,
-    unchecked: `${client} hasn’t checked the document`,
+    unchecked: `${client} hasn’t checked the ${changes ? 'list' : 'document'}`,
   }[step]
   const follow =
     reminded === null
@@ -76,16 +80,18 @@ export interface Reminder {
   fromName: string
   /** Whether they have answered anything yet. */
   answered: boolean
+  /** Whether it is about changes to an app that exists. */
+  changes: boolean
   link: string
 }
 
-export function reminderEmail({ step, clientName, projectName, fromName, answered, link }: Reminder): Words {
-  const about = projectName || 'your software project'
+export function reminderEmail({ step, clientName, projectName, fromName, answered, changes, link }: Reminder): Words {
+  const about = projectName || (changes ? 'your app' : 'your software project')
   const words = {
     unopened: {
       subject: `A reminder: ${fromName} invited you to chat about ${about}`,
       lines: [
-        `${fromName} invited you to chat with an AI agent about your software project. It’s still waiting for you.`,
+        `${fromName} invited you to chat with an AI agent about ${changes ? 'what you’d change in your app' : 'your software project'}. It’s still waiting for you.`,
       ],
       go: 'Start here:',
     },
@@ -95,8 +101,10 @@ export function reminderEmail({ step, clientName, projectName, fromName, answere
       go: answered ? 'Carry on:' : 'Start here:',
     },
     unchecked: {
-      subject: `Your document is ready to check: ${about}`,
-      lines: ['Read it one part at a time and say what’s wrong.'],
+      subject: `Your ${changes ? 'list of changes' : 'document'} is ready to check: ${about}`,
+      lines: [
+        changes ? 'Put it in your order and say what’s wrong.' : 'Read it one part at a time and say what’s wrong.',
+      ],
       go: 'Check it:',
     },
   }[step]

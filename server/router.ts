@@ -22,7 +22,7 @@ import * as documents from './document.js'
 import { mcpResource } from './env.js'
 import * as interviews from './interview.js'
 import { peekInvitation } from './invitations.js'
-import { PART_KEYS } from './parts.js'
+import { ALL_KEYS } from './parts.js'
 import * as projects from './projects.js'
 import * as steer from './steer.js'
 import * as trials from './trial.js'
@@ -30,7 +30,8 @@ import { ownerProcedure, protectedProcedure, publicProcedure, router } from './t
 
 const byId = z.object({ id: z.uuid() })
 const version = byId.extend({ version: z.number().int().positive() })
-const part = version.extend({ key: z.enum(PART_KEYS) })
+const part = version.extend({ key: z.enum(ALL_KEYS) })
+const shownLine = z.object({ label: z.string().max(120), text: z.string().max(2000) })
 
 /**
  * An answer or a new session can end the interview, which the owner may need to
@@ -206,6 +207,16 @@ const clientRouter = router({
     .input(part.extend({ revision: z.number().int().positive() }))
     .mutation(async ({ ctx, input: { id, ...which } }) => {
       const document = await documents.checkPart(ctx.deps, ctx.user.id, id, which)
+      await alerts.partChecked(ctx.deps, id)
+      return document
+    }),
+  orderChanges: protectedProcedure
+    .input(version.extend({ lines: z.array(shownLine).min(1).max(400) }))
+    .mutation(({ ctx, input: { id, ...order } }) => documents.orderChanges(ctx.deps, ctx.user.id, id, order)),
+  checkList: protectedProcedure
+    .input(version.extend({ parts: z.array(z.object({ key: z.enum(ALL_KEYS), revision: z.number().int() })) }))
+    .mutation(async ({ ctx, input: { id, ...seen } }) => {
+      const document = await documents.checkList(ctx.deps, ctx.user.id, id, seen)
       await alerts.partChecked(ctx.deps, id)
       return document
     }),

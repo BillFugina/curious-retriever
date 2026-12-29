@@ -7,7 +7,8 @@ import { documentVersion, latestDocument, versionsOf, type StoredDocument } from
 import { alone, budgetOf, interviewRow, loadState, spend, transcriptFor } from './interview.js'
 import { LIMITS } from './inputs.js'
 import { toMarkdown } from './markdown.js'
-import { PART_KEYS, type Line, type PartKey } from './parts.js'
+import type { ProjectKind } from './app-summary.js'
+import { keysFor, type Line, type PartKey } from './parts.js'
 import { agentContext, clientProject, ownProject, type Deps } from './projects.js'
 import { trialOf } from './trial-store.js'
 
@@ -22,7 +23,7 @@ type Row = Awaited<ReturnType<typeof interviewRow>> & object
 const overBudget = (deps: Deps, row: Row) => row.costMicros >= budgetOf(deps) * 1e6
 const busy = (row: Row) => Boolean(row.busyUntil && row.busyUntil > new Date())
 
-export type ClientDocument = { ownerName: string } & (
+export type ClientDocument = { ownerName: string; kind: ProjectKind } & (
   | { stage: 'none' | 'unwritten' | 'writing' | 'unavailable' | 'budget' }
   | {
       stage: 'written'
@@ -45,20 +46,21 @@ const forClient = (document: StoredDocument) => ({
 })
 
 export async function clientDocument(deps: Deps, clientId: string, projectId: string): Promise<ClientDocument> {
-  const { ownerName } = await clientProject(deps.db, clientId, projectId)
+  const { ownerName, kind } = await clientProject(deps.db, clientId, projectId)
+  const who = { ownerName, kind }
   const row = await interviewRow(deps, projectId)
   // A trial ends in a one-page summary, never in the document.
-  if (row?.status !== 'finished' || (await trialOf(deps.db, projectId))) return { ownerName, stage: 'none' }
+  if (row?.status !== 'finished' || (await trialOf(deps.db, projectId))) return { ...who, stage: 'none' }
   const document = await documentVersion(deps.db, projectId, row.round)
-  if (document) return { ownerName, ...forClient(document) }
-  if (busy(row)) return { ownerName, stage: 'writing' }
-  if (!deps.model) return { ownerName, stage: 'unavailable' }
-  return { ownerName, stage: overBudget(deps, row) ? 'budget' : 'unwritten' }
+  if (document) return { ...who, ...forClient(document) }
+  if (busy(row)) return { ...who, stage: 'writing' }
+  if (!deps.model) return { ...who, stage: 'unavailable' }
+  return { ...who, stage: overBudget(deps, row) ? 'budget' : 'unwritten' }
 }
 
 /** What the writer reads. The owner's notes are left out: the client reads what it writes. */
 async function sourceFor(deps: Deps, projectId: string): Promise<Source> {
-  const [{ about }, state, transcript, sent] = [
+  const [{ about, app }, state, transcript, sent] = [
     await agentContext(deps.db, projectId),
     await loadState(deps, await projectFor(deps, projectId)),
     await transcriptFor(deps, projectId),
@@ -68,12 +70,13 @@ async function sourceFor(deps: Deps, projectId: string): Promise<Source> {
       .where(eq(attachment.projectId, projectId))
       .orderBy(asc(attachment.createdAt)),
   ]
-  return { about, state, transcript, files: sent.map((f) => f.name) }
+  return { about, app, state, transcript, files: sent.map((f) => f.name) }
 }
 
 async function projectFor(deps: Deps, projectId: string) {
   const [found] = await deps.db.select().from(schema.project).where(eq(schema.project.id, projectId))
-  return { id: found!.id, name: found!.name, clientName: found!.clientName, ownerName: '' }
+  const { id, name, kind, clientName } = found!
+  return { id, name, kind, clientName, ownerName: '' }
 }
 
 async function draft(deps: Deps & { model: Model }, projectId: string, before?: StoredDocument) {
@@ -82,7 +85,7 @@ async function draft(deps: Deps & { model: Model }, projectId: string, before?: 
   const written = await writeDocument(deps.model, { ...source, previous })
   await spend(deps, projectId, written.costUsd)
   if (!written.ok) throw failed()
-  return { parts: written.value, records: source.state.items.length }
+  return { parts: written.value, records: source.state.items.length, app: source.app }
 }
 
 /** Writes this round's version, if the interview is over and it isn't written yet. */
@@ -92,14 +95,15 @@ async function writeVersion(deps: Deps, projectId: string) {
   await alone(deps, projectId, async (row) => {
     if (row.status !== 'finished' || overBudget(deps, row)) return
     if (await documentVersion(deps.db, projectId, row.round)) return
-    const { parts, records } = await draft({ ...deps, model }, projectId, await latestDocument(deps.db, projectId))
+    const { parts, records, app } = await draft({ ...deps, model }, projectId, await latestDocument(deps.db, projectId))
     const version = row.round
+    const keys = keysFor(app ? 'changes' : 'new')
     // Parts first: the version exists once its own row does.
     await deps.db
       .insert(prdPart)
-      .values(PART_KEYS.map((key) => ({ projectId, version, key, lines: parts[key] })))
+      .values(keys.map((key) => ({ projectId, version, key, lines: parts[key] ?? [] })))
       .onConflictDoNothing()
-    await deps.db.insert(prd).values({ projectId, version, records })
+    await deps.db.insert(prd).values({ projectId, version, records, app })
   })
 }
 
@@ -144,6 +148,62 @@ export async function checkPart(
   return clientDocument(deps, clientId, projectId)
 }
 
+const same = (l: Line) => JSON.stringify([l.label, l.text])
+
+/** The client's own order for the changes. No model is called: the same lines, moved. */
+export async function orderChanges(
+  deps: Deps,
+  clientId: string,
+  projectId: string,
+  { version, lines }: { version: number; lines: Line[] },
+) {
+  await clientProject(deps.db, clientId, projectId)
+  await alone(deps, projectId, async (row) => {
+    const document = await openVersion(deps, projectId, row, version)
+    const part = document.list.find((p) => p.key === 'changes')
+    if (!part) throw refuse('There’s no list to put in order.')
+    const left = [...part.lines]
+    const moved = lines.flatMap((wanted) => {
+      const at = left.findIndex((l) => same(l) === same(wanted))
+      return at < 0 ? [] : left.splice(at, 1)
+    })
+    // Rewritten since it was on their screen: show it again instead.
+    if (left.length || moved.length !== lines.length) throw refuse('The list has changed. Have another look.')
+    if (JSON.stringify(moved) === JSON.stringify(part.lines)) return
+    await deps.db
+      .update(prdPart)
+      .set({ lines: moved, revision: part.revision + 1, checkedAt: null })
+      .where(thisPart(projectId, version, 'changes'))
+  })
+  return clientDocument(deps, clientId, projectId)
+}
+
+/** One yes to the whole list of changes, as it was on their screen. */
+export async function checkList(
+  deps: Deps,
+  clientId: string,
+  projectId: string,
+  { version, parts }: { version: number; parts: { key: PartKey; revision: number }[] },
+) {
+  const { kind } = await clientProject(deps.db, clientId, projectId)
+  // A requirements document is checked a part at a time.
+  if (kind !== 'changes') throw refuse('Check this one part at a time.')
+  await alone(deps, projectId, async (row) => {
+    const document = await openVersion(deps, projectId, row, version)
+    const seen = new Map(parts.map((p) => [p.key, p.revision]))
+    if (document.list.some((p) => seen.get(p.key) !== p.revision)) {
+      throw refuse('The list has changed. Have another look.')
+    }
+    for (const part of document.list) {
+      await deps.db
+        .update(prdPart)
+        .set({ checkedAt: new Date(), lines: unmarked(part.lines) })
+        .where(thisPart(projectId, version, part.key))
+    }
+  })
+  return clientDocument(deps, clientId, projectId)
+}
+
 export async function fixPart(
   deps: Deps,
   clientId: string,
@@ -155,12 +215,15 @@ export async function fixPart(
   if (!model) throw refuse('The document can’t be changed yet.')
   await alone(deps, projectId, async (row) => {
     const document = await openVersion(deps, projectId, row, version)
+    if (!document.list.some((p) => p.key === key)) throw refuse('The document has moved on.')
     if (overBudget(deps, row)) throw refuse('Changes are paused. Please tell the person who invited you.')
     if (document.corrections.length >= LIMITS.corrections) {
       throw refuse('That’s as many changes as this document takes. Please tell the person who invited you.')
     }
     const revised = await reviseDocument(model, {
       ...(await sourceFor(deps, projectId)),
+      // The app as it was when this list was written, whatever has been confirmed since.
+      ...(document.app && { app: document.app }),
       parts: document.parts,
       reading: key,
       correction,
@@ -195,12 +258,13 @@ export async function fixPart(
 
 /** What the owner sees of the document, and what they can do with it. */
 export async function ownerDocument(deps: Deps, ownerId: string, projectId: string) {
-  await ownProject(deps.db, ownerId, projectId)
+  const { kind } = await ownProject(deps.db, ownerId, projectId)
   const row = await interviewRow(deps, projectId)
   const versions = await versionsOf(deps.db, projectId)
   const found = row && (await documentVersion(deps.db, projectId, row.round))
   const answered = row ? (await transcriptFor(deps, projectId)).length : 0
   return {
+    kind,
     interview: !row || (row.status === 'open' && !answered) ? ('none' as const) : row.status,
     answered,
     writing: Boolean(row && busy(row)),
@@ -232,6 +296,7 @@ function statusOf(document: StoredDocument) {
   if (document.signedOffAt) return `${version}, signed off ${day(document.signedOffAt)}`
   const checked = document.list.filter((p) => p.checkedAt).length
   if (checked === document.list.length) return `${version}, checked by the client, not signed off`
+  if (document.list.some((p) => p.key === 'changes')) return `${version}, not confirmed by the client yet`
   return `${version}, not checked yet: the client has confirmed ${checked} of ${document.list.length} parts`
 }
 
@@ -250,7 +315,10 @@ export async function exportDocument(deps: Deps, ownerId: string, projectId: str
   const document = await documentVersion(deps.db, projectId, version)
   if (!document) throw refuse('That version isn’t here.')
   const heading = { projectName: found.name, clientName: found.clientName, status: statusOf(document) }
-  return file(`${found.name || 'requirements'} v${version}`, toMarkdown(heading, document.parts))
+  return file(
+    `${found.name || 'requirements'} v${version}`,
+    toMarkdown(heading, document.parts, document.app ?? undefined),
+  )
 }
 
 /** The document as it would read now, while the interview is still going. Nothing is stored. */
@@ -259,17 +327,17 @@ export async function draftSoFar(deps: Deps, ownerId: string, projectId: string)
   const { model } = deps
   if (!model) throw refuse('The document can’t be written yet.')
   if (!(await interviewRow(deps, projectId))) throw refuse('The interview hasn’t started.')
-  const parts = await alone(deps, projectId, async (row) => {
+  const { parts, app } = await alone(deps, projectId, async (row) => {
     if (row.status !== 'open') throw refuse('The interview is over, so write the document itself.')
     if (overBudget(deps, row)) throw refuse('This project has reached its spending limit.')
-    return (await draft({ ...deps, model }, projectId, await latestDocument(deps.db, projectId))).parts
+    return draft({ ...deps, model }, projectId, await latestDocument(deps.db, projectId))
   })
   const heading = {
     projectName: found.name,
     clientName: found.clientName,
     status: `Draft from an interview that is still going, ${day(new Date())}`,
   }
-  return file(`${found.name || 'requirements'} draft`, toMarkdown(heading, parts))
+  return file(`${found.name || 'requirements'} draft`, toMarkdown(heading, parts, app))
 }
 
 export async function signOff(deps: Deps, ownerId: string, projectId: string, version: number) {

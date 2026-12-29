@@ -11,6 +11,7 @@ import { ACCEPTED_FILES, readPicked } from '@/lib/read-file'
 import { trpc } from '@/lib/trpc'
 import { Review } from '@/pages/client/review'
 import { TrialSummary } from '@/pages/client/trial-summary'
+import { APP_SECTIONS, type ShownLine } from '../../../server/app-summary'
 import { LIMITS } from '../../../server/inputs'
 import type { AppRouter } from '../../../server/router'
 import { TRIAL_ANSWER_LIMIT, TRIAL_QUESTIONS } from '../../../server/trial-limits'
@@ -47,7 +48,8 @@ function Stage({ id, view }: { id: string; view: View }) {
   const start = useMutation(trpc.client.start.mutationOptions(step))
   const finish = useMutation(trpc.client.finish.mutationOptions(step))
   const { clientName, projectName, ownerName } = view
-  const about = projectName || 'your software project'
+  const changes = view.kind === 'changes'
+  const about = projectName || (changes ? 'your app' : 'your software project')
   const hi = clientName ? `Hi ${clientName}` : 'Hi there'
 
   if (start.isPending) return <Waiting />
@@ -85,6 +87,7 @@ function Stage({ id, view }: { id: string; view: View }) {
   }
 
   const first = view.stage === 'intro'
+  const app = view.stage === 'intro' ? view.app : undefined
   const again = !first && view.round > 1
   if (first && view.trial) {
     return (
@@ -98,18 +101,36 @@ function Stage({ id, view }: { id: string; view: View }) {
       </Screen>
     )
   }
+  const readApp = first && app
   return (
     <Screen
-      title={first ? hi : again ? 'A few more questions' : 'Your answers are saved'}
+      title={
+        readApp
+          ? `${hi}. Here’s your app today`
+          : first
+            ? hi
+            : again
+              ? 'A few more questions'
+              : 'Your answers are saved'
+      }
       hint={
-        first
-          ? `An AI agent will ask you about ${about}, one question at a time.`
-          : again
-            ? `${ownerName} would like to hear what’s new about ${about}.`
-            : 'Come back whenever you like. We’ll pick up where you left off.'
+        readApp
+          ? `${ownerName} asked us to find out what you’d change.`
+          : first
+            ? `An AI agent will ask you about ${about}, one question at a time.`
+            : again
+              ? `${ownerName} would like to hear what’s new about ${about}.`
+              : 'Come back whenever you like. We’ll pick up where you left off.'
       }
       action={<SignOut />}
     >
+      {readApp && <AppToday lines={app} />}
+      {readApp && (
+        <p className="leading-6">
+          Next, an AI asks a few questions: what works, what gets in the way and what’s missing. If anything above is
+          wrong, say so as you answer.
+        </p>
+      )}
       {first && (
         <ul className="flex list-disc flex-col gap-2 pl-5 leading-6">
           <li>Go at your own pace. You can stop and come back.</li>
@@ -121,6 +142,30 @@ function Stage({ id, view }: { id: string; view: View }) {
       <ErrorNote message={start.error?.message} />
       <Button onClick={() => start.mutate({ id })}>{start.isError ? 'Try again' : first ? 'Start' : 'Continue'}</Button>
     </Screen>
+  )
+}
+
+/** What the app does now, as the owner said it is right. */
+function AppToday({ lines }: { lines: ShownLine[] }) {
+  return (
+    <div className="flex flex-col gap-3">
+      {APP_SECTIONS.map(({ key, title }) => {
+        const some = lines.filter((l) => l.section === key)
+        if (!some.length) return null
+        return (
+          <section key={key} className="flex flex-col">
+            <h2 className="font-bold">{title}</h2>
+            <ul className="flex flex-col">
+              {some.map((line, i) => (
+                <li key={i} className="border-b border-track py-2 leading-6 break-words">
+                  {line.text}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )
+      })}
+    </div>
   )
 }
 
@@ -143,7 +188,7 @@ function Waiting({ saved, last }: { saved?: string; last?: boolean }) {
   )
 }
 
-function Progress({ done, total, current }: Question['progress']) {
+function Progress({ done, total, current, changes }: Question['progress'] & { changes: boolean }) {
   const now = Math.min(done + 1, total)
   return (
     <div className="flex flex-col gap-2">
@@ -158,8 +203,9 @@ function Progress({ done, total, current }: Question['progress']) {
         <div className="h-full bg-ring" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
       </div>
       <p className="text-sm break-words text-muted-foreground">
-        Topic {now} of {total}
-        {current && `: ${current}`}
+        {/* There are only a few topics about changes, so each one's name leads. */}
+        {changes && current ? `${current}: ${now} of ${total}` : `Topic ${now} of ${total}`}
+        {!changes && current && `: ${current}`}
       </p>
     </div>
   )
@@ -241,7 +287,11 @@ function Asking({ id, view }: { id: string; view: Question }) {
       }
       above={
         <>
-          {view.trial ? <TrialProgress number={view.number} /> : <Progress {...view.progress} />}
+          {view.trial ? (
+            <TrialProgress number={view.number} />
+          ) : (
+            <Progress {...view.progress} changes={view.kind === 'changes'} />
+          )}
           {view.recap.length > 0 && (
             <section className="rounded-control bg-track/40 px-4.5 py-3.5">
               <h2 className="text-sm font-bold text-muted-foreground">Where we are</h2>
@@ -301,6 +351,7 @@ function Asking({ id, view }: { id: string; view: Question }) {
 function Files({ id, view }: { id: string; view: Question }) {
   const step = useStep(id)
   const attach = useMutation(trpc.client.attach.mutationOptions(step))
+  const changes = view.kind === 'changes'
   const remove = useMutation(trpc.client.removeFile.mutationOptions(step))
   const [problem, setProblem] = useState<string | null>(null)
 
@@ -331,9 +382,13 @@ function Files({ id, view }: { id: string; view: Question }) {
         </div>
       ))}
       <label className="flex min-h-11 cursor-pointer flex-col justify-center">
-        <span className="font-bold text-link">{attach.isPending ? 'Attaching…' : 'Attach a blank example'}</span>
+        <span className="font-bold text-link">
+          {attach.isPending ? 'Attaching…' : changes ? 'Attach a picture or file' : 'Attach a blank example'}
+        </span>
         <span className="text-sm leading-5 text-muted-foreground">
-          A PDF, picture or text file of a form or document. No real records.
+          {changes
+            ? 'A screenshot, PDF or text file that shows what you mean. No real records.'
+            : 'A PDF, picture or text file of a form or document. No real records.'}
         </span>
         <input
           type="file"

@@ -95,6 +95,7 @@ describe.skipIf(!url)('projects and invitations', () => {
     expect(await stranger().invitation({ token })).toEqual({
       projectName: 'Bakery orders',
       about: '',
+      kind: 'new',
       ownerName: 'Bill',
     })
 
@@ -247,6 +248,7 @@ describe.skipIf(!url)('projects and invitations', () => {
     expect(await stranger().invitation({ token })).toEqual({
       projectName: 'Bakery orders',
       about: 'Taking cake orders online.',
+      kind: 'new',
       ownerName: 'Bill',
     })
     expect(await agentContext(db, id)).toMatchObject({ about: 'Taking cake orders online.' })

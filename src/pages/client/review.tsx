@@ -8,6 +8,8 @@ import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { trpc } from '@/lib/trpc'
+import { ChangeList } from '@/pages/client/change-list'
+import { Working } from '@/pages/client/working'
 import { LIMITS } from '../../../server/inputs'
 import { partTitle, type PartKey } from '../../../server/parts'
 import type { AppRouter } from '../../../server/router'
@@ -42,6 +44,7 @@ export function Review({ id, closing }: { id: string; closing: string }) {
   }
   const view = found.data
   const { ownerName } = view
+  const changes = view.kind === 'changes'
 
   if (write.isPending || view.stage === 'writing') {
     return <Working title="Writing it up…" note="This can take a few minutes. Your answers are saved." />
@@ -51,9 +54,14 @@ export function Review({ id, closing }: { id: string; closing: string }) {
       <Screen title="That’s everything" hint={closing} action={<SignOut />}>
         {view.stage === 'unwritten' ? (
           <>
-            <p className="leading-6">Next, check what we wrote down. {ownerName} reads it after you.</p>
+            <p className="leading-6">
+              Next, {changes ? 'check your list of changes' : 'check what we wrote down'}. {ownerName} reads it after
+              you.
+            </p>
             <ErrorNote message={write.error?.message} />
-            <Button onClick={() => write.mutate({ id })}>{write.isError ? 'Try again' : 'Check what we wrote'}</Button>
+            <Button onClick={() => write.mutate({ id })}>
+              {write.isError ? 'Try again' : changes ? 'See my list' : 'Check what we wrote'}
+            </Button>
           </>
         ) : (
           <p className="leading-6">
@@ -73,6 +81,8 @@ export function Review({ id, closing }: { id: string; closing: string }) {
     )
   }
 
+  if (changes) return <ChangeList id={id} view={view} leave={() => setLeft(true)} />
+
   // The part they opened, or else the next one still to check.
   const current =
     view.parts.find((p) => p.key === opened) ?? (view.signedOff ? undefined : view.parts.find((p) => !p.checked))
@@ -87,25 +97,6 @@ export function Review({ id, closing }: { id: string; closing: string }) {
       open={setOpened}
       leave={() => setLeft(true)}
     />
-  )
-}
-
-function Working({ title, note, saved }: { title: string; note: string; saved?: string }) {
-  return (
-    <Screen title={title}>
-      {saved && (
-        <div className="rounded-control bg-track/40 px-4.5 py-3.5">
-          <p className="text-sm text-muted-foreground">What you said</p>
-          <p className="max-h-40 overflow-y-auto font-semibold break-words whitespace-pre-wrap">{saved}</p>
-        </div>
-      )}
-      <div role="status" className="flex flex-col gap-3">
-        <p className="text-muted-foreground">{note}</p>
-        {['w-full', 'w-11/12', 'w-3/5'].map((width) => (
-          <div key={width} className={`h-4.5 animate-pulse rounded-sm bg-track motion-reduce:animate-none ${width}`} />
-        ))}
-      </div>
-    </Screen>
   )
 }
 

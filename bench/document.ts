@@ -50,7 +50,7 @@ const revised = await reviseDocument(model, {
 })
 if (!revised.ok) throw new Error('The correction could not be read.')
 
-const empty = PART_KEYS.filter((key) => !written.value[key].length)
+const empty = PART_KEYS.filter((key) => !written.value[key]?.length)
 const added = (revised.value.requirements ?? []).some((l) => /cancel/i.test(l.text))
 const costUsd = written.costUsd + revised.costUsd
 const parts = { ...written.value, ...revised.value }

@@ -47,7 +47,12 @@ const stillGood = (token: string) =>
 /** What the invitation page says before anyone presses the button. */
 export async function peekInvitation(db: Db, token: string) {
   const [found] = await db
-    .select({ projectName: schema.project.name, about: schema.project.about, ownerName: schema.user.name })
+    .select({
+      projectName: schema.project.name,
+      about: schema.project.about,
+      kind: schema.project.kind,
+      ownerName: schema.user.name,
+    })
     .from(schema.invitation)
     .innerJoin(schema.project, eq(schema.project.id, schema.invitation.projectId))
     .innerJoin(schema.user, eq(schema.user.id, schema.project.ownerId))
