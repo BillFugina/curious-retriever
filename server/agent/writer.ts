@@ -21,6 +21,7 @@ const RULES = `The client reads this document and confirms it, part by part, the
 - Write only what the client said or agreed to. Never invent a number, a feature or a rule. What is missing or undecided goes in "Still open".
 - Each part is a short list of lines. Each line has a label and a text. The label is a few words that name the line, such as the kind of user, the thing being kept or the stage, or "" when a line needs none.
 - Keep the client's real numbers and examples.
+- Where the client sent a blank example of a form, say what is on it. Never make up a form or a template of your own.
 - In "What the app must do", one line is one thing the software does, labelled "Must have", "Should have" or "Could have", the must-haves first. Put in refs the refs of the recorded requirements the line covers, and join only lines that say the same thing.
 - In "What it keeps track of", one line is one kind of record: what is in it, how it connects to the others, and where it is kept today.
 - In "Rollout and success", give the stages in order, what has to be true before the next one, and how they will know it works.
