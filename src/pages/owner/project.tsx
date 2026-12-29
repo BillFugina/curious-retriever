@@ -88,7 +88,7 @@ export function Project() {
   const { stage } = interview.data
   const asked = search.get('tab')
   // Before the start there is nothing to follow yet, only things to set up.
-  const tab: Tab = asked && asked in TABS ? (asked as Tab) : stage === 'none' ? 'setup' : 'interview'
+  const tab: Tab = asked && Object.hasOwn(TABS, asked) ? (asked as Tab) : stage === 'none' ? 'setup' : 'interview'
   const title = projectLabels(project)[0]!
   const allProjects = (
     <Button variant="link" asChild>

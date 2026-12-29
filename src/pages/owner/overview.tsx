@@ -113,7 +113,7 @@ function Topics({ interview, selected }: { interview: Interview; selected?: stri
             <Link
               to={{ search: `?tab=interview&topic=${topic.ref}` }}
               aria-current={topic.ref === selected ? 'true' : undefined}
-              className="flex min-h-12 scroll-mb-32 items-center justify-between gap-3 rounded-sm py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring"
+              className={`flex min-h-12 scroll-mb-32 items-center justify-between gap-3 rounded-sm py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring ${topic.ref === selected ? 'bg-track/40 px-3' : ''}`}
             >
               <span className="min-w-0 leading-6 font-semibold break-words">{topic.title}</span>
               <span
@@ -175,7 +175,7 @@ export function Overview({
       <ToSortOut id={id} interview={interview} who={who} />
       {!wide && <Topics interview={interview} />}
       <div className="sticky bottom-0 mt-auto flex flex-col gap-1 bg-background pt-2 pb-2 lg:static">
-        <Button asChild>
+        <Button variant={interview.stage === 'finished' ? 'link' : 'default'} asChild>
           <Link to={`/projects/${id}/ask`}>Add a question</Link>
         </Button>
         {waiting > 0 && (

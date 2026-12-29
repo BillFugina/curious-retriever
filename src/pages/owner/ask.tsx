@@ -66,6 +66,7 @@ export function Ask() {
       }
     >
       <form noValidate className="flex flex-col gap-4.5" onSubmit={submitting(() => form.handleSubmit())}>
+        {about.topic && !added && <p className="leading-6 font-bold break-words">About: {about.topic}</p>}
         <form.Field name="text">
           {(field) => (
             <TextAreaField
