@@ -127,16 +127,38 @@ describe.skipIf(!url)('the client’s interview', () => {
     const { bob } = await started(id)
     script.say(reply([ask('Who answers?')]))
     await bob.client.answer({ id, answer: says(1, 'Phone') })
-    expect(await bob.client.pause({ id, question: 2, draft: 'half typed' })).toMatchObject({ stage: 'paused' })
+    expect(await bob.client.pause({ id, question: 2, draft: '' })).toMatchObject({ stage: 'paused' })
 
     script.say(reply([ask('Who answers the phone?', { recap: ['Orders come by phone'] })]))
     const back = await bob.client.start({ id })
-    expect(back).toMatchObject({ stage: 'question', number: 3, recap: ['Orders come by phone'], draft: 'half typed' })
+    expect(back).toMatchObject({ stage: 'question', number: 3, recap: ['Orders come by phone'] })
     expect(await sessions()).toHaveLength(2)
     const brief = script.requests.at(-1)!.messages
     expect(brief).toHaveLength(1)
     expect(lastSent()).toContain('The client has come back')
     expect(lastSent()).toContain('How do orders arrive?')
+  })
+
+  it('brings back the same question when something was typed or attached for it', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await bob.client.pause({ id, question: 1, draft: 'half typed' })
+    expect(await bob.client.start({ id })).toMatchObject({
+      number: 1,
+      question: 'How do orders arrive?',
+      draft: 'half typed',
+    })
+
+    const data = Buffer.from('a,b').toString('base64')
+    await bob.client.attach({ id, question: 1, file: { name: 'list.csv', type: 'text/csv', data } })
+    await bob.client.pause({ id, question: 1, draft: '' })
+    await db.update(schema.interviewSession).set({ lastActivityAt: new Date(Date.now() - 5 * 60 * 60 * 1000) })
+    expect(await bob.client.start({ id })).toMatchObject({ number: 1, files: [{ name: 'list.csv' }] })
+    expect(script.requests).toHaveLength(1)
+    expect(await sessions()).toHaveLength(1)
+
+    script.say(reply([ask('Who answers?')]))
+    expect(await bob.client.answer({ id, answer: says(1, 'By phone') })).toMatchObject({ number: 2 })
   })
 
   it('starts a new session for an answer from a tab left open for hours', async () => {

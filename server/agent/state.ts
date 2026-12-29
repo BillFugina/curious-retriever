@@ -36,8 +36,13 @@ export interface Ask {
   topicRef: string
 }
 
-export const TOPIC_LIMIT = 60
 export const ITEM_LIMIT = 600
+
+/**
+ * Room for every topic an owner may add (`LIMITS.topics` in inputs.ts) and the
+ * standard ones, with some left for the interviewer's own.
+ */
+export const TOPIC_LIMIT = 160
 
 /** Every project covers these, whatever the owner adds. Together they're the quality bar. */
 export const STANDARD_TOPICS = [
@@ -56,9 +61,7 @@ export const STANDARD_TOPICS = [
 ]
 
 export function startingTopics(ownerTopics: string[]): Topic[] {
-  return [...ownerTopics, ...STANDARD_TOPICS]
-    .slice(0, TOPIC_LIMIT)
-    .map((title, i) => ({ ref: `t${i + 1}`, title, status: 'todo' }))
+  return [...ownerTopics, ...STANDARD_TOPICS].map((title, i) => ({ ref: `t${i + 1}`, title, status: 'todo' }))
 }
 
 /** How far along the client is: a topic counts once it's covered or left open. */

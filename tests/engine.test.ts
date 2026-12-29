@@ -3,7 +3,8 @@ import { costOf } from '../server/agent/cost.js'
 import { runTurn, TurnFailed, versionOf } from '../server/agent/engine.js'
 import type { ModelMessage } from '../server/agent/model.js'
 import { briefFor, TOOLS } from '../server/agent/prompt.js'
-import { startingTopics, STANDARD_TOPICS, type State } from '../server/agent/state.js'
+import { startingTopics, STANDARD_TOPICS, TOPIC_LIMIT, type State } from '../server/agent/state.js'
+import { LIMITS } from '../server/inputs.js'
 import { ask, call, reply, scripted } from './scripted.js'
 
 const state = (): State => ({
@@ -105,6 +106,13 @@ describe('a turn of the interview', () => {
 describe('the rest of the interviewer', () => {
   it('covers the owner’s topics first, then the standard ones', () => {
     expect(startingTopics(['Pickup times']).map((t) => t.title)).toEqual(['Pickup times', ...STANDARD_TOPICS])
+  })
+
+  it('keeps every standard topic however many the owner adds', () => {
+    const many = Array.from({ length: LIMITS.topics }, (_, i) => `Topic ${i}`)
+    const titles = startingTopics(many).map((t) => t.title)
+    expect(titles).toEqual([...many, ...STANDARD_TOPICS])
+    expect(TOPIC_LIMIT).toBeGreaterThan(titles.length)
   })
 
   it('sends tools the API can check strictly', () => {

@@ -84,7 +84,7 @@ function Stage({ id, view }: { id: string; view: View }) {
       hint={
         first
           ? `An AI agent will ask you about ${about}, one question at a time.`
-          : 'Come back whenever you like. We’ll start with a short recap.'
+          : 'Come back whenever you like. We’ll pick up where you left off.'
       }
       action={<SignOut />}
     >

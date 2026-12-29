@@ -326,8 +326,6 @@ async function takeTurn(
   }
   if (turn.ask) {
     const { topicRef, recap, question, why, choices } = turn.ask
-    // Coming back: what was typed or attached but never sent moves to the new question.
-    const unsent = answered === undefined && asked?.answer === null ? asked : undefined
     await deps.db.insert(exchange).values({
       projectId: project.id,
       number: nextNumber,
@@ -337,14 +335,7 @@ async function takeTurn(
       question,
       why,
       choices,
-      draft: unsent?.draft ?? '',
     })
-    if (unsent) {
-      await deps.db
-        .update(attachment)
-        .set({ exchangeNumber: nextNumber })
-        .where(and(eq(attachment.projectId, project.id), eq(attachment.exchangeNumber, unsent.number)))
-    }
   } else {
     await deps.db
       .update(interview)
@@ -392,6 +383,15 @@ async function turnFor(
   return view(deps, clientId, projectId)
 }
 
+async function hasFiles(deps: Deps, projectId: string, question: number) {
+  const [found] = await deps.db
+    .select({ id: attachment.id })
+    .from(attachment)
+    .where(and(eq(attachment.projectId, projectId), eq(attachment.exchangeNumber, question)))
+    .limit(1)
+  return Boolean(found)
+}
+
 /** Opens the first session, or a new one for someone coming back. */
 export function start(deps: Deps, clientId: string, projectId: string) {
   return turnFor(deps, clientId, projectId, async (deps, project) => {
@@ -399,6 +399,15 @@ export function start(deps: Deps, clientId: string, projectId: string) {
     // Already at a question, under the same instructions: nothing to do.
     const context = await agentContext(deps.db, projectId)
     if (onScreen(session, asked) && session!.version === versionOf(deps.model, context)) return
+    // Something typed or attached belongs to the question it was for, so that one comes back as it was.
+    const open = session && asked?.sessionId === session.id && asked.answer === null
+    if (open && (asked.draft || (await hasFiles(deps, projectId, asked.number)))) {
+      await deps.db
+        .update(interviewSession)
+        .set({ endedAt: null, lastActivityAt: new Date() })
+        .where(eq(interviewSession.id, session.id))
+      return
+    }
     await takeTurn(deps, project)
   })
 }
