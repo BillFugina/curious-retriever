@@ -1,11 +1,11 @@
 import { TRPCError } from '@trpc/server'
-import { and, asc, eq, gt, isNull, lt, or } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull, lt, ne, notExists, or, sql } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import { writeSummary } from './agent/summary.js'
 import { STANDARD_TOPICS } from './agent/state.js'
 import { trialDeclineEmail, trialInviteEmail, trialKnownEmail, trialLinkEmail } from './alert-emails.js'
 import { trialRequested } from './alerts.js'
-import { schema } from './db/client.js'
+import { schema, type Db } from './db/client.js'
 import type { Email } from './email/email.js'
 import { appOrigin } from './env.js'
 import { alone, interviewRow, spend, transcriptFor } from './interview.js'
@@ -280,13 +280,28 @@ export async function decideTrial(deps: Deps, ownerId: string, projectId: string
     await send(trialInviteEmail(owner.name, `${origin}/invite#${token}`, origin))
   } catch (error) {
     await withdraw(deps.db, token)
-    if (promoted.length) await deps.db.update(user).set({ role: 'visitor' }).where(eq(user.id, its.clientId))
+    if (promoted.length) await backToVisitor(deps.db, its.clientId, projectId)
     throw error
   }
   await carryOn(deps, projectId)
   // Last: until this lands the project stays a trial, and the owner can press again.
   await deps.db.update(trial).set({ status: 'approved' }).where(eq(trial.id, found.id))
   return { approved: true, email: its.clientEmail }
+}
+
+/**
+ * Undoes a promotion, unless another invitation reached the same address in the
+ * meantime: that link only signs in a client.
+ */
+async function backToVisitor(db: Db, userId: string, trialProjectId: string) {
+  const elsewhere = db
+    .select({ one: sql`1` })
+    .from(schema.invitation)
+    .where(and(eq(schema.invitation.userId, userId), ne(schema.invitation.projectId, trialProjectId)))
+  await db
+    .update(user)
+    .set({ role: 'visitor' })
+    .where(and(eq(user.id, userId), notExists(elsewhere)))
 }
 
 /** Reopens a finished trial as a full interview. Running it twice changes nothing more. */

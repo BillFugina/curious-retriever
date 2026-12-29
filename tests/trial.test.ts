@@ -28,8 +28,11 @@ describe.skipIf(!url)('the public trial', () => {
   const env = parseEnv(base)
   const sent: Email[] = []
   let failEmail = false
+  /** Runs while an email is going out, so a test can slip something in before it fails. */
+  let duringSend: ((message: Email) => Promise<void>) | undefined
   const email = {
     send: async (message: Email) => {
+      await duringSend?.(message)
       if (failEmail) throw new Error('refused')
       sent.push(message)
     },
@@ -115,6 +118,7 @@ describe.skipIf(!url)('the public trial', () => {
     await db.update(schema.user).set({ name: 'Bill' }).where(eq(schema.user.email, OWNER))
     sent.length = 0
     failEmail = false
+    duringSend = undefined
     script = scripted()
   })
   afterAll(() => pool.end())
@@ -282,6 +286,20 @@ describe.skipIf(!url)('the public trial', () => {
     expect(await account()).toMatchObject({ role: 'visitor' })
     failEmail = false
     expect(await owner.owner.decideTrial({ id, approve: true })).toMatchObject({ approved: true })
+  })
+
+  it('stays a client when another invitation reached them while the email was failing', async () => {
+    const { id, owner } = await asked()
+    const other = await owner.owner.createProject({ clientEmail: SAM, clientName: 'Sam', name: 'Another', about: '' })
+    duringSend = async (message) => {
+      if (!message.text.includes('/invite#')) return
+      duringSend = undefined
+      await owner.owner.invite({ id: other.id, fromName: 'Bill' })
+      throw new Error('refused')
+    }
+    await expect(owner.owner.decideTrial({ id, approve: true })).rejects.toThrow('nothing changed')
+    const [account] = await db.select().from(schema.user).where(eq(schema.user.email, SAM))
+    expect(account).toMatchObject({ role: 'client' })
   })
 
   it('declines with a short note, and deletes the trial after thirty days', async () => {
