@@ -7,6 +7,7 @@ import {
   ownerName,
   projectDetails,
   projectInput,
+  questionInput,
   topicInput,
 } from './inputs.js'
 import * as documents from './document.js'
@@ -14,6 +15,7 @@ import * as interviews from './interview.js'
 import { peekInvitation } from './invitations.js'
 import { PART_KEYS } from './parts.js'
 import * as projects from './projects.js'
+import * as steer from './steer.js'
 import { ownerProcedure, protectedProcedure, publicProcedure, router } from './trpc.js'
 
 const byId = z.object({ id: z.uuid() })
@@ -67,6 +69,21 @@ const ownerRouter = router({
     .input(version)
     .mutation(({ ctx, input }) => documents.signOff(ctx.deps, ctx.user.id, input.id, input.version)),
   reopen: ownerProcedure.input(byId).mutation(({ ctx, input }) => documents.reopen(ctx.deps, ctx.user.id, input.id)),
+  interview: ownerProcedure
+    .input(byId)
+    .query(({ ctx, input }) => steer.ownerInterview(ctx.deps, ctx.user.id, input.id)),
+  transcript: ownerProcedure
+    .input(byId)
+    .query(({ ctx, input }) => steer.ownerTranscript(ctx.deps, ctx.user.id, input.id)),
+  file: ownerProcedure
+    .input(byId.extend({ fileId: z.uuid() }))
+    .mutation(({ ctx, input }) => steer.ownerFile(ctx.deps, ctx.user.id, input.id, input.fileId)),
+  addQuestion: ownerProcedure
+    .input(byId.extend(questionInput.shape))
+    .mutation(({ ctx, input: { id, ...question } }) => steer.addQuestion(ctx.deps, ctx.user.id, id, question)),
+  removeQuestion: ownerProcedure
+    .input(byId.extend({ questionId: z.uuid() }))
+    .mutation(({ ctx, input }) => steer.removeQuestion(ctx.deps, ctx.user.id, input.id, input.questionId)),
 })
 
 const clientRouter = router({

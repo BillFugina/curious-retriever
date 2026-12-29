@@ -8,7 +8,7 @@ import { appOrigin, type Env } from './env.js'
 import { LIMITS, type noteInput, type projectDetails, type projectInput, type topicInput } from './inputs.js'
 import { INVITATION_DAYS, issueInvitation, retireOlder, withdraw } from './invitations.js'
 
-const { project, projectNote, projectTopic, invitation, user, exchange } = schema
+const { project, projectNote, projectTopic, ownerQuestion, invitation, user, exchange } = schema
 
 export interface Deps {
   db: Db
@@ -254,5 +254,11 @@ export async function agentContext(db: Db, id: string) {
     .from(projectTopic)
     .where(eq(projectTopic.projectId, id))
     .orderBy(asc(projectTopic.createdAt))
-  return { ...found, notes, topics: topics.map((t) => t.text) }
+  // The owner's questions are here so that adding or removing one opens a new session.
+  const questions = await db
+    .select({ id: ownerQuestion.id, text: ownerQuestion.text, topic: ownerQuestion.topic })
+    .from(ownerQuestion)
+    .where(eq(ownerQuestion.projectId, id))
+    .orderBy(asc(ownerQuestion.createdAt), asc(ownerQuestion.id))
+  return { ...found, notes, topics: topics.map((t) => t.text), ...(questions.length > 0 && { questions }) }
 }

@@ -86,6 +86,7 @@ export function Requirements({ id }: { id: string }) {
   const onSuccess = (next: Document) => {
     queries.setQueryData(trpc.owner.document.queryKey({ id }), next)
     void queries.invalidateQueries(trpc.owner.project.queryFilter())
+    void queries.invalidateQueries(trpc.owner.interview.queryFilter())
   }
   const write = useMutation(trpc.owner.writeDocument.mutationOptions({ onSuccess }))
   const draft = useMutation(trpc.owner.draftDocument.mutationOptions({ onSuccess: save }))

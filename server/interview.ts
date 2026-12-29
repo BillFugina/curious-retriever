@@ -23,7 +23,16 @@ import { agentContext, clientProject, type Deps } from './projects.js'
 
 /** The interview as the client drives it: start, answer, leave, come back, finish. */
 
-const { interview, interviewSession, interviewMessage, interviewTopic, interviewItem, exchange, attachment } = schema
+const {
+  interview,
+  interviewSession,
+  interviewMessage,
+  interviewTopic,
+  interviewItem,
+  exchange,
+  attachment,
+  ownerQuestion,
+} = schema
 
 /** After this long, coming back starts a new session, with a recap. */
 export const IDLE_MS = 4 * 60 * 60 * 1000
@@ -122,6 +131,40 @@ export async function loadState(deps: Deps, project: Project): Promise<State> {
     .orderBy(asc(interviewItem.position))
   const items = rows.map((i) => (i.kind === 'skipped' && back.has(i.topicRef ?? '') ? { ...i, closed: true } : i))
   return { clientName: project.clientName, projectName: project.name, topics, items }
+}
+
+/**
+ * Adds the owner's waiting questions to the records as follow-ups, and returns
+ * their refs. Call it under the project's lock, once the topics exist.
+ */
+export async function takeInQuestions(deps: Deps, project: Project, questions: { id: string }[]): Promise<string[]> {
+  if (!questions.length) return []
+  const waiting = await deps.db
+    .select()
+    .from(ownerQuestion)
+    .where(
+      and(
+        eq(ownerQuestion.projectId, project.id),
+        eq(ownerQuestion.itemRef, ''),
+        inArray(
+          ownerQuestion.id,
+          questions.map((q) => q.id),
+        ),
+      ),
+    )
+    .orderBy(asc(ownerQuestion.createdAt), asc(ownerQuestion.id))
+  if (!waiting.length) return []
+  const state = await loadState(deps, project)
+  const taken = waiting.flatMap((q) => {
+    const topicRef = state.topics.find((t) => t.title === q.topic)?.ref ?? ''
+    const [item] = addFollowUps(state, [{ topicRef, question: q.text, missing: '' }])
+    return item ? [{ id: q.id, ref: item.ref }] : []
+  })
+  await saveState(deps, project.id, state)
+  for (const { id, ref } of taken) {
+    await deps.db.update(ownerQuestion).set({ itemRef: ref }).where(eq(ownerQuestion.id, id))
+  }
+  return taken.map((t) => t.ref)
 }
 
 async function saveState(deps: Deps, projectId: string, state: State) {
@@ -309,11 +352,13 @@ async function takeTurn(
   carried?: { question: string; answer: string; files: { id: string }[] },
 ) {
   const until = Date.now() + MODEL_MS
+  const context = await agentContext(deps.db, project.id)
+  // Only a new session is briefed, and a new question of the owner's always opens one.
+  const queued = reply ? [] : await takeInQuestions(deps, project, context.questions ?? [])
   const state = await loadState(deps, project)
   const { session: previous, asked } = await latest(deps, project.id)
   const number = previous ? previous.number + (reply ? 0 : 1) : 1
   const files = (reply ?? carried)?.files ?? []
-  const context = await agentContext(deps.db, project.id)
   const answered = reply?.answer ?? carried?.answer
   const current = asked && answered !== undefined ? { question: asked.question, answer: answered } : undefined
 
@@ -361,6 +406,7 @@ async function takeTurn(
       state,
       recent: recent.reverse().map((e) => ({ question: e.question, answer: e.answer! })),
       justAnswered: carried && { question: carried.question, answer: carried.answer },
+      askNext: queued,
     })
     message = { role: 'user', content: [{ type: 'text', text: brief }, ...files.map((f) => fileRef(f.id))] }
   }
@@ -588,6 +634,9 @@ export async function pause(deps: Deps, clientId: string, projectId: string, que
 export async function finish(deps: Deps, clientId: string, projectId: string) {
   const project = await clientProject(deps.db, clientId, projectId)
   await alone(deps, projectId, async () => {
+    // Questions the owner was still waiting on stay on record as open ones.
+    const { questions } = await agentContext(deps.db, projectId)
+    await takeInQuestions(deps, project, questions ?? [])
     const state = await loadState(deps, project)
     for (const t of state.topics) if (t.status === 'todo' || t.status === 'active') t.status = 'open'
     leaveFollowUpsOpen(state)

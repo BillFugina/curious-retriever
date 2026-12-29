@@ -105,6 +105,8 @@ export interface Brief {
   justAnswered?: { question: string; answer: string }
   /** The document the client checked, when the owner has asked for another round. */
   previous?: { version: number; parts: unknown }
+  /** Follow-ups added since the last session, to be asked soon. */
+  askNext?: string[]
 }
 
 /** Keeps a very large set of notes from filling the model's memory. */
@@ -124,7 +126,17 @@ export function fitNotes(notes: { title: string; body: string }[]) {
  * The first message of a session. Everything about the project goes in as JSON,
  * so nothing typed into it can pass for part of these instructions.
  */
-export function briefFor({ session, ownerName, about, notes, state, recent, justAnswered, previous }: Brief): string {
+export function briefFor({
+  session,
+  ownerName,
+  about,
+  notes,
+  state,
+  recent,
+  justAnswered,
+  previous,
+  askNext,
+}: Brief): string {
   const next = justAnswered
     ? 'The client just gave the answer in "just_answered". Record what it tells you, then ask your next question.'
     : previous
@@ -145,5 +157,10 @@ export function briefFor({ session, ownerName, about, notes, state, recent, just
     just_answered: justAnswered,
     previous_document: previous?.parts,
   }
-  return `${JSON.stringify(data, null, 1)}\n\n${next}`
+  // Not in the first session: that one opens with the big picture.
+  const soon =
+    session > 1 && askNext?.length
+      ? ` ${askNext.join(', ')} ${askNext.length > 1 ? 'are follow_up items' : 'is a follow_up item'} just added: ask about ${askNext.length > 1 ? 'them' : 'it'} next, unless already answered.`
+      : ''
+  return `${JSON.stringify(data, null, 1)}\n\n${next}${soon}`
 }

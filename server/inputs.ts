@@ -12,6 +12,9 @@ export const LIMITS = {
   notes: 100,
   topics: 100,
   answer: 8_000,
+  /** A question the owner adds, and how many can be waiting at once. */
+  question: 500,
+  questions: 40,
   /** How many times a client can say a version is wrong. */
   corrections: 40,
   fileBytes: 3 * 1024 * 1024,
@@ -57,6 +60,12 @@ export const noteInput = z.object({
 })
 
 export const topicInput = z.object({ text: words(LIMITS.topic, 'Name the topic.') })
+
+/** Something the owner wants the interview to find out. */
+export const questionInput = z.object({
+  text: words(LIMITS.question, 'Type your question first.'),
+  topic: z.string().max(LIMITS.topic).default(''),
+})
 
 /** The name the client sees on the invitation. */
 export const ownerName = words(LIMITS.name, 'Enter your name, as the client will see it.')

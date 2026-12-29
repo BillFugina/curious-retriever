@@ -1,301 +1,134 @@
-import { useForm } from '@tanstack/react-form'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { inferRouterOutputs } from '@trpc/server'
-import { useState } from 'react'
-import { Link, useParams } from 'react-router'
-import { SHOWN_TO_CLIENT, TextAreaField, TextField } from '@/components/form-fields'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, type ReactNode } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
-import { ErrorNote, Screen, Section } from '@/components/screen'
+import { Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
+import { ago } from '@/lib/ago'
 import { invitationStatus, projectLabels } from '@/lib/project-status'
 import { trpc } from '@/lib/trpc'
-import { Requirements } from '@/pages/owner/requirements'
-import { noteInput, ownerName, projectDetails, topicInput } from '../../../server/inputs'
-import type { AppRouter } from '../../../server/router'
+import { useWide } from '@/lib/use-wide'
+import { Overview, statusOf, TopicDetail, type Interview, type Topic } from '@/pages/owner/overview'
+import { Setup } from '@/pages/owner/setup'
+import { Transcript } from '@/pages/owner/transcript'
 
-type Detail = inferRouterOutputs<AppRouter>['owner']['project']
+const TABS = { interview: 'Interview', transcript: 'Transcript', setup: 'Setup' } as const
+type Tab = keyof typeof TABS
 
-/** Reload this project and the list after any change. */
-function useRefresh() {
-  const queries = useQueryClient()
-  return () =>
-    Promise.all([
-      queries.invalidateQueries(trpc.owner.project.queryFilter()),
-      queries.invalidateQueries(trpc.owner.projects.queryFilter()),
-    ])
-}
-
-const submitting = (submit: () => Promise<void>) => (event: React.FormEvent) => {
-  event.preventDefault()
-  void submit()
-}
-
-/** Two presses, so one slip doesn't lose a pasted email. */
-function Remove({ what, onRemove, disabled }: { what: string; onRemove: () => void; disabled: boolean }) {
-  const [asked, setAsked] = useState(false)
-  if (!asked) {
-    return (
-      <Button variant="link" aria-label={`Remove ${what}`} onClick={() => setAsked(true)}>
-        Remove
-      </Button>
-    )
-  }
+function Tabs({ on }: { on: Tab }) {
   return (
-    <span className="flex gap-4">
-      <Button variant="link" className="text-destructive" autoFocus disabled={disabled} onClick={onRemove}>
-        Yes, remove it
-      </Button>
-      <Button variant="link" onClick={() => setAsked(false)}>
-        Keep it
-      </Button>
-    </span>
+    <nav aria-label="Project" className="grid max-w-[440px] grid-cols-3 border-b border-track">
+      {(Object.keys(TABS) as Tab[]).map((tab) => (
+        <Link
+          key={tab}
+          to={{ search: `?tab=${tab}` }}
+          replace
+          aria-current={tab === on ? 'page' : undefined}
+          className={`flex min-h-11 items-center justify-center border-b-3 outline-none focus-visible:ring-3 focus-visible:ring-ring ${
+            tab === on ? 'border-ring font-extrabold' : 'border-transparent font-semibold text-muted-foreground'
+          }`}
+        >
+          {TABS[tab]}
+        </Link>
+      ))}
+    </nav>
   )
 }
 
-function Notes({ id, notes }: { id: string; notes: Detail['notes'] }) {
-  const refresh = useRefresh()
-  const add = useMutation(trpc.owner.addNote.mutationOptions({ onSuccess: refresh }))
-  const share = useMutation(trpc.owner.setNotePrivate.mutationOptions({ onSuccess: refresh }))
-  const remove = useMutation(trpc.owner.removeNote.mutationOptions({ onSuccess: refresh }))
+function answeredLine(interview: Interview) {
+  if (!interview.lastAnsweredAt) return 'started, no answers yet'
+  return `last answered ${ago(interview.lastAnsweredAt)}`
+}
 
-  const form = useForm({
-    defaultValues: { title: '', body: '', private: false },
-    validators: { onSubmit: noteInput },
-    onSubmit: async ({ value }) => {
-      const saved = await add.mutateAsync({ id, ...value }).then(
-        () => true,
-        () => false,
-      )
-      if (saved) form.reset()
-    },
-  })
-
+/** One topic on a phone. */
+function TopicScreen({
+  id,
+  topic,
+  interview,
+  project,
+  action,
+}: {
+  id: string
+  topic: Topic
+  interview: Interview
+  project: string
+  action: ReactNode
+}) {
+  // It opens from far down a list, so start at its top.
+  useEffect(() => window.scrollTo(0, 0), [topic.ref])
   return (
-    <Section title="What you already know" hint="Notes, emails or documents. Your client never sees these.">
-      {notes.length > 0 && (
-        <ul className="flex flex-col gap-2.5">
-          {notes.map((note) => (
-            <li key={note.id} className="flex flex-col gap-2 rounded-control border-2 border-input px-4 py-3">
-              {note.title && <h3 className="font-semibold break-words">{note.title}</h3>}
-              <p className="max-h-32 overflow-y-auto leading-6 break-words whitespace-pre-wrap" tabIndex={0}>
-                {note.body}
-              </p>
-              <p className="text-sm leading-5 font-bold text-muted-foreground">
-                {note.private ? 'Private: the interviewer never gets this' : 'The interviewer can use this'}
-              </p>
-              <div className="flex flex-wrap justify-between gap-x-4">
-                <Button
-                  variant="link"
-                  disabled={share.isPending}
-                  onClick={() => share.mutate({ id, noteId: note.id, private: !note.private })}
-                >
-                  {note.private ? 'Let the interviewer use it' : 'Make private'}
-                </Button>
-                <Remove
-                  what={note.title || 'this note'}
-                  disabled={remove.isPending}
-                  onRemove={() => remove.mutate({ id, noteId: note.id })}
-                />
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      <ErrorNote message={share.error?.message ?? remove.error?.message} />
-      <form noValidate className="flex flex-col gap-4.5" onSubmit={submitting(() => form.handleSubmit())}>
-        <form.Field name="title">{(field) => <TextField field={field} label="Title (optional)" />}</form.Field>
-        <form.Field name="body">{(field) => <TextAreaField field={field} label="Note" />}</form.Field>
-        <form.Field name="private">
-          {(field) => (
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 leading-6">
-              <input
-                type="checkbox"
-                className="size-6 shrink-0 accent-link"
-                checked={field.state.value}
-                onChange={(event) => field.handleChange(event.target.checked)}
-              />
-              Keep this private from the interviewer
-            </label>
-          )}
-        </form.Field>
-        <ErrorNote message={add.error?.message} />
-        <Button type="submit" variant="link" className="self-start" disabled={add.isPending}>
-          {add.isPending ? 'Adding…' : 'Add note'}
+    <Screen
+      title={topic.title}
+      hint={[topic.yours && 'You asked for this topic', statusOf(topic, interview)].filter(Boolean).join(' · ')}
+      action={action}
+      above={
+        <Button variant="link" className="self-start" asChild>
+          <Link to={{ search: '?tab=interview' }}>‹ {project}</Link>
         </Button>
-      </form>
-    </Section>
-  )
-}
-
-function Topics({ id, topics }: { id: string; topics: Detail['topics'] }) {
-  const refresh = useRefresh()
-  const add = useMutation(trpc.owner.addTopic.mutationOptions({ onSuccess: refresh }))
-  const remove = useMutation(trpc.owner.removeTopic.mutationOptions({ onSuccess: refresh }))
-
-  const form = useForm({
-    defaultValues: { text: '' },
-    validators: { onSubmit: topicInput },
-    onSubmit: async ({ value }) => {
-      const saved = await add.mutateAsync({ id, ...value }).then(
-        () => true,
-        () => false,
-      )
-      if (saved) form.reset()
-    },
-  })
-
-  return (
-    <Section title="Topics to cover" hint="The interview won’t finish without these.">
-      {topics.length > 0 && (
-        <ul className="flex flex-col gap-1">
-          {topics.map((topic) => (
-            <li key={topic.id} className="flex flex-wrap items-center justify-between gap-x-4">
-              <span className="min-w-0 py-2 leading-6 break-words">{topic.text}</span>
-              <Remove
-                what={topic.text}
-                disabled={remove.isPending}
-                onRemove={() => remove.mutate({ id, topicId: topic.id })}
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-      <ErrorNote message={remove.error?.message} />
-      <form noValidate className="flex flex-col gap-4.5" onSubmit={submitting(() => form.handleSubmit())}>
-        <form.Field name="text">{(field) => <TextField field={field} label="New topic" />}</form.Field>
-        <ErrorNote message={add.error?.message} />
-        <Button type="submit" variant="link" className="self-start" disabled={add.isPending}>
-          {add.isPending ? 'Adding…' : 'Add topic'}
-        </Button>
-      </form>
-    </Section>
-  )
-}
-
-function Details({ project }: { project: Detail['project'] }) {
-  const refresh = useRefresh()
-  const save = useMutation(trpc.owner.updateProject.mutationOptions({ onSuccess: refresh }))
-
-  const form = useForm({
-    defaultValues: {
-      clientEmail: project.clientEmail,
-      clientName: project.clientName,
-      name: project.name,
-      about: project.about,
-    },
-    validators: { onSubmit: projectDetails },
-    onSubmit: async ({ value }) => {
-      await save.mutateAsync({ id: project.id, ...value }).catch(() => null)
-    },
-  })
-
-  return (
-    <details className="mt-6">
-      <summary className="min-h-11 cursor-pointer py-2.5 font-bold text-link">Change the details</summary>
-      <form noValidate className="flex flex-col gap-4.5 pt-2" onSubmit={submitting(() => form.handleSubmit())}>
-        <form.Field name="clientEmail">
-          {(field) => (
-            <TextField
-              field={field}
-              label="Client’s email"
-              type="email"
-              help={
-                project.invitedAt
-                  ? 'A new address closes the project to the old one until you invite again.'
-                  : undefined
-              }
-            />
-          )}
-        </form.Field>
-        <form.Field name="clientName">
-          {(field) => <TextField field={field} label="Client’s name (optional)" />}
-        </form.Field>
-        <form.Field name="name">
-          {(field) => <TextField field={field} label="Project name (optional)" help={SHOWN_TO_CLIENT} />}
-        </form.Field>
-        <form.Field name="about">
-          {(field) => <TextAreaField field={field} label="About the project (optional)" help={SHOWN_TO_CLIENT} />}
-        </form.Field>
-        <ErrorNote message={save.error?.message} />
-        {save.isSuccess && <p role="status">Saved.</p>}
-        <Button type="submit" variant="link" className="self-start" disabled={save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save details'}
-        </Button>
-      </form>
-    </details>
-  )
-}
-
-function Invitation({ project, savedName }: { project: Detail['project']; savedName: string }) {
-  const refresh = useRefresh()
-  const invite = useMutation(trpc.owner.invite.mutationOptions({ onSuccess: refresh }))
-  const [sentTo, setSentTo] = useState<string | null>(null)
-
-  const form = useForm({
-    // "Owner" is the placeholder the account is created with.
-    defaultValues: { fromName: savedName === 'Owner' ? '' : savedName },
-    onSubmit: async ({ value }) => {
-      setSentTo(null)
-      const sent = await invite.mutateAsync({ id: project.id, ...value }).then(
-        () => true,
-        () => false,
-      )
-      if (sent) setSentTo(project.clientEmail)
-    },
-  })
-
-  return (
-    <Section
-      title="Invitation"
-      hint={`Emails ${project.clientEmail} a link into this project. It works once, for 7 days.${
-        project.invitedAt ? ' A new one replaces the last.' : ''
-      }`}
+      }
     >
-      <form noValidate className="flex flex-col gap-4.5" onSubmit={submitting(() => form.handleSubmit())}>
-        <form.Field name="fromName" validators={{ onSubmit: ownerName }}>
-          {(field) => <TextField field={field} label="Your name, as they’ll see it" autoComplete="name" />}
-        </form.Field>
-        <ErrorNote message={invite.error?.message} />
-        {sentTo === project.clientEmail && (
-          <p role="status" className="leading-6 font-bold">
-            Invitation sent to {sentTo}.
-          </p>
-        )}
-        <Button type="submit" disabled={invite.isPending}>
-          {invite.isPending ? 'Sending…' : project.invitedAt ? 'Send a new invitation' : 'Send invitation'}
-        </Button>
-      </form>
-    </Section>
+      <TopicDetail id={id} topic={topic} />
+    </Screen>
   )
 }
 
 export function Project() {
   const { id = '' } = useParams()
+  const [search] = useSearchParams()
+  const wide = useWide()
   const detail = useQuery(trpc.owner.project.queryOptions({ id }))
+  const interview = useQuery(trpc.owner.interview.queryOptions({ id }))
 
-  if (detail.isPending) return <Screen title="One moment…" />
+  if (detail.isPending || interview.isPending) return <Screen title="One moment…" />
   if (detail.isError) return <LoadProblem error={detail.error} retry={() => detail.refetch()} />
+  if (interview.isError) return <LoadProblem error={interview.error} retry={() => interview.refetch()} />
 
-  const { project, notes, topics } = detail.data
+  const { project } = detail.data
   const { name, clientName, clientEmail } = project
-  const who = clientName ? `${clientName} (${clientEmail})` : clientEmail
+  const { stage } = interview.data
+  const asked = search.get('tab')
+  // Before the start there is nothing to follow yet, only things to set up.
+  const tab: Tab = asked && asked in TABS ? (asked as Tab) : stage === 'none' ? 'setup' : 'interview'
+  const title = projectLabels(project)[0]!
+  const allProjects = (
+    <Button variant="link" asChild>
+      <Link to="/">All projects</Link>
+    </Button>
+  )
+
+  const topic = interview.data.topics.find((t) => t.ref === search.get('topic'))
+  // A phone gives a topic its own screen. A laptop shows it beside the rest.
+  if (tab === 'interview' && topic && !wide) {
+    return <TopicScreen id={id} topic={topic} interview={interview.data} project={title} action={allProjects} />
+  }
+
   // The title already shows the first label, so the line under it doesn't say it again.
-  const forWhom = name ? `For ${who}. ` : clientName ? `${clientEmail}. ` : ''
+  const who = name ? [clientName || clientEmail] : []
+  const { answered, sessions } = interview.data
+  const about =
+    tab === 'setup'
+      ? invitationStatus(project)
+      : tab === 'transcript' && answered
+        ? `${answered} ${answered === 1 ? 'answer' : 'answers'} over ${sessions} ${sessions === 1 ? 'session' : 'sessions'}`
+        : stage === 'none'
+          ? invitationStatus(project)
+          : stage === 'finished'
+            ? 'the interview is over'
+            : answeredLine(interview.data)
+  const line = [...who, about].join(' · ')
+
   return (
-    <Screen
-      title={projectLabels(project)[0]!}
-      hint={`${forWhom}${invitationStatus(project)}.`}
-      action={
-        <Button variant="link" asChild>
-          <Link to="/">All projects</Link>
-        </Button>
-      }
-    >
-      <Requirements id={project.id} />
-      <Notes id={project.id} notes={notes} />
-      <Topics id={project.id} topics={topics} />
-      <Invitation project={project} savedName={detail.data.ownerName} />
-      <Details key={project.id} project={project} />
+    <Screen title={title} hint={line.charAt(0).toUpperCase() + line.slice(1)} action={allProjects} wide>
+      <Tabs on={tab} />
+      {tab === 'interview' && (
+        <Overview id={id} interview={interview.data} who={clientName || 'your client'} wide={wide} selected={topic} />
+      )}
+      {tab === 'transcript' && <Transcript id={id} />}
+      {tab === 'setup' && (
+        <div className="flex w-full max-w-[600px] flex-col gap-4.5">
+          <Setup detail={detail.data} />
+        </div>
+      )}
     </Screen>
   )
 }

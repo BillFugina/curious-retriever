@@ -167,6 +167,25 @@ export const projectTopic = pgTable(
   (t) => [index('project_topic_project_idx').on(t.projectId)],
 )
 
+/**
+ * A question the owner wants asked. The interview takes it in as a follow-up
+ * when its next session opens, and can't finish without asking it.
+ */
+export const ownerQuestion = pgTable(
+  'owner_question',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: projectId(),
+    text: text('text').notNull(),
+    /** The title of the topic it was asked from, or empty. A title, because refs don't exist before the start. */
+    topic: text('topic').notNull().default(''),
+    /** The follow-up it became. Empty until a session has taken it in. */
+    itemRef: text('item_ref').notNull().default(''),
+    createdAt: createdAt(),
+  },
+  (t) => [index('owner_question_project_idx').on(t.projectId)],
+)
+
 /** A single-use link that signs the client in. Only a hash of the token is kept. */
 export const invitation = pgTable(
   'invitation',
