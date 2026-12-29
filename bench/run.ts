@@ -8,6 +8,8 @@ import Anthropic from '@anthropic-ai/sdk'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
 import { costOf } from '../server/agent/cost.js'
+import { writeDocument } from '../server/agent/writer.js'
+import { toMarkdown } from '../server/markdown.js'
 import {
   anthropicModel,
   DEFAULT_EFFORT,
@@ -115,10 +117,22 @@ if (standIn.hidden.length && result.transcript.length) {
   }
 }
 
+let document = ''
+if (result.finished) {
+  const written = await writeDocument(interviewer, {
+    about: standIn.about,
+    state: result.state,
+    transcript: result.transcript.map(({ question, answer }) => ({ question, answer })),
+  })
+  result.costUsd += written.costUsd
+  const heading = { projectName: standIn.project, clientName: standIn.name, status: 'From the test bench' }
+  document = written.ok ? toMarkdown(heading, written.value) : 'The document could not be written.'
+}
+
 const settings = `Model \`${values.model}\`, effort \`${effort}\`.`
 await mkdir(values.out, { recursive: true })
 const file = `${values.out}/${new Date().toISOString().replaceAll(':', '-')}-${effort}.md`
-await writeFile(file, report(standIn, result, drawn, settings))
+await writeFile(file, `${report(standIn, result, drawn, settings)}\n${document}`)
 console.info(
   `\n${result.finished ? 'Finished' : `Stopped: ${result.stopped}`}. $${result.costUsd.toFixed(2)}. Report: ${file}`,
 )

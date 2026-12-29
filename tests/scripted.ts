@@ -31,6 +31,7 @@ export function scripted() {
     id: 'claude-opus-5-6',
     respond: async (request) => {
       const { signal, ...sent } = request
+      delete sent.timeoutMs
       requests.push({ ...structuredClone(sent), signal })
       const next = queue.shift()
       if (!next) throw new Error('the script ran out')

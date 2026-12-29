@@ -8,6 +8,7 @@ import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { trpc } from '@/lib/trpc'
+import { Review } from '@/pages/client/review'
 import { fileInput, LIMITS } from '../../../server/inputs'
 import type { AppRouter } from '../../../server/router'
 
@@ -51,15 +52,7 @@ function Stage({ id, view }: { id: string; view: View }) {
 
   if (view.stage === 'question') return <Asking key={view.number} id={id} view={view} />
 
-  if (view.stage === 'finished') {
-    return (
-      <Screen title="That’s everything" hint={view.closing} action={<SignOut />}>
-        <p className="leading-6">
-          {ownerName} has what you told us about {about}. There’s nothing else to do here.
-        </p>
-      </Screen>
-    )
-  }
+  if (view.stage === 'finished') return <Review key={view.round} id={id} closing={view.closing} />
   if (view.stage === 'unavailable') {
     return (
       <Screen title={hi} hint={`This is your space for ${about}. The questions aren’t ready yet.`} action={<SignOut />}>
@@ -78,13 +71,16 @@ function Stage({ id, view }: { id: string; view: View }) {
   }
 
   const first = view.stage === 'intro'
+  const again = !first && view.round > 1
   return (
     <Screen
-      title={first ? hi : 'Your answers are saved'}
+      title={first ? hi : again ? 'A few more questions' : 'Your answers are saved'}
       hint={
         first
           ? `An AI agent will ask you about ${about}, one question at a time.`
-          : 'Come back whenever you like. We’ll pick up where you left off.'
+          : again
+            ? `${ownerName} would like to hear what’s new about ${about}.`
+            : 'Come back whenever you like. We’ll pick up where you left off.'
       }
       action={<SignOut />}
     >
@@ -322,7 +318,8 @@ function FinishEarly({ id, ownerName }: { id: string; ownerName: string }) {
       {asked ? (
         <>
           <p className="leading-6">
-            End the interview? {ownerName} gets what you’ve said so far, and you can’t add more.
+            End the interview? There are no more questions after this. You’ll check what we wrote before {ownerName}{' '}
+            does.
           </p>
           <span className="flex gap-4">
             <Button

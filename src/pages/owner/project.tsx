@@ -1,14 +1,15 @@
 import { useForm } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { SHOWN_TO_CLIENT, TextAreaField, TextField } from '@/components/form-fields'
 import { LoadProblem } from '@/components/load-problem'
-import { ErrorNote, Screen } from '@/components/screen'
+import { ErrorNote, Screen, Section } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { invitationStatus, projectLabels } from '@/lib/project-status'
 import { trpc } from '@/lib/trpc'
+import { Requirements } from '@/pages/owner/requirements'
 import { noteInput, ownerName, projectDetails, topicInput } from '../../../server/inputs'
 import type { AppRouter } from '../../../server/router'
 
@@ -27,18 +28,6 @@ function useRefresh() {
 const submitting = (submit: () => Promise<void>) => (event: React.FormEvent) => {
   event.preventDefault()
   void submit()
-}
-
-function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
-  return (
-    <section className="mt-6 flex flex-col gap-4.5">
-      <div className="flex flex-col gap-1">
-        <h2 className="text-xl font-bold">{title}</h2>
-        {hint && <p className="leading-6 text-muted-foreground">{hint}</p>}
-      </div>
-      {children}
-    </section>
-  )
 }
 
 /** Two presses, so one slip doesn't lose a pasted email. */
@@ -302,6 +291,7 @@ export function Project() {
         </Button>
       }
     >
+      <Requirements id={project.id} />
       <Notes id={project.id} notes={notes} />
       <Topics id={project.id} topics={topics} />
       <Invitation project={project} savedName={detail.data.ownerName} />

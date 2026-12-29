@@ -1,0 +1,317 @@
+import { TRPCError } from '@trpc/server'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { reviseDocument, writeDocument, type Source } from './agent/writer.js'
+import type { Model } from './agent/model.js'
+import { schema } from './db/client.js'
+import { documentVersion, latestDocument, versionsOf, type StoredDocument } from './document-store.js'
+import { alone, budgetOf, interviewRow, loadState, spend, transcriptFor } from './interview.js'
+import { LIMITS } from './inputs.js'
+import { toMarkdown } from './markdown.js'
+import { PART_KEYS, type Line, type PartKey } from './parts.js'
+import { agentContext, clientProject, ownProject, type Deps } from './projects.js'
+
+/** The requirements document: written from the interview, checked by the client, signed off by the owner. */
+
+const { attachment, interview, interviewSession, prd, prdPart, projectTopic } = schema
+
+const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
+const failed = () => new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'That didn’t work. Try again.' })
+
+type Row = Awaited<ReturnType<typeof interviewRow>> & object
+const overBudget = (deps: Deps, row: Row) => row.costMicros >= budgetOf(deps) * 1e6
+const busy = (row: Row) => Boolean(row.busyUntil && row.busyUntil > new Date())
+
+export type ClientDocument = { ownerName: string } & (
+  | { stage: 'none' | 'unwritten' | 'writing' | 'unavailable' | 'budget' }
+  | {
+      stage: 'written'
+      version: number
+      signedOff: boolean
+      parts: { key: PartKey; lines: Line[]; revision: number; checked: boolean }[]
+    }
+)
+
+const forClient = (document: StoredDocument) => ({
+  stage: 'written' as const,
+  version: document.version,
+  signedOff: Boolean(document.signedOffAt),
+  parts: document.list.map(({ key, lines, revision, checkedAt }) => ({
+    key,
+    lines,
+    revision,
+    checked: Boolean(checkedAt),
+  })),
+})
+
+export async function clientDocument(deps: Deps, clientId: string, projectId: string): Promise<ClientDocument> {
+  const { ownerName } = await clientProject(deps.db, clientId, projectId)
+  const row = await interviewRow(deps, projectId)
+  if (row?.status !== 'finished') return { ownerName, stage: 'none' }
+  const document = await documentVersion(deps.db, projectId, row.round)
+  if (document) return { ownerName, ...forClient(document) }
+  if (busy(row)) return { ownerName, stage: 'writing' }
+  if (!deps.model) return { ownerName, stage: 'unavailable' }
+  return { ownerName, stage: overBudget(deps, row) ? 'budget' : 'unwritten' }
+}
+
+/** What the writer reads. The owner's notes are left out: the client reads what it writes. */
+async function sourceFor(deps: Deps, projectId: string): Promise<Source> {
+  const [{ about }, state, transcript, sent] = [
+    await agentContext(deps.db, projectId),
+    await loadState(deps, await projectFor(deps, projectId)),
+    await transcriptFor(deps, projectId),
+    await deps.db
+      .select({ name: attachment.name })
+      .from(attachment)
+      .where(eq(attachment.projectId, projectId))
+      .orderBy(asc(attachment.createdAt)),
+  ]
+  return { about, state, transcript, files: sent.map((f) => f.name) }
+}
+
+async function projectFor(deps: Deps, projectId: string) {
+  const [found] = await deps.db.select().from(schema.project).where(eq(schema.project.id, projectId))
+  return { id: found!.id, name: found!.name, clientName: found!.clientName, ownerName: '' }
+}
+
+async function draft(deps: Deps & { model: Model }, projectId: string, before?: StoredDocument) {
+  const source = await sourceFor(deps, projectId)
+  const previous = before && { parts: before.parts, records: before.records }
+  const written = await writeDocument(deps.model, { ...source, previous })
+  await spend(deps, projectId, written.costUsd)
+  if (!written.ok) throw failed()
+  return { parts: written.value, records: source.state.items.length }
+}
+
+/** Writes this round's version, if the interview is over and it isn't written yet. */
+async function writeVersion(deps: Deps, projectId: string) {
+  const { model } = deps
+  if (!model) throw refuse('The document can’t be written yet.')
+  await alone(deps, projectId, async (row) => {
+    if (row.status !== 'finished' || overBudget(deps, row)) return
+    if (await documentVersion(deps.db, projectId, row.round)) return
+    const { parts, records } = await draft({ ...deps, model }, projectId, await latestDocument(deps.db, projectId))
+    const version = row.round
+    // Parts first: the version exists once its own row does.
+    await deps.db
+      .insert(prdPart)
+      .values(PART_KEYS.map((key) => ({ projectId, version, key, lines: parts[key] })))
+      .onConflictDoNothing()
+    await deps.db.insert(prd).values({ projectId, version, records })
+  })
+}
+
+export async function writeForClient(deps: Deps, clientId: string, projectId: string) {
+  await clientProject(deps.db, clientId, projectId)
+  await writeVersion(deps, projectId)
+  return clientDocument(deps, clientId, projectId)
+}
+
+/** The version the client may still change: this round's, not yet signed off. */
+async function openVersion(deps: Deps, projectId: string, row: Row, version: number) {
+  const found =
+    row.status === 'finished' && version === row.round && (await documentVersion(deps.db, projectId, version))
+  if (!found) throw refuse('The document has moved on.')
+  if (found.signedOffAt) throw refuse('It has been signed off, so it can’t change now.')
+  return found
+}
+
+const thisPart = (projectId: string, version: number, key: PartKey) =>
+  and(eq(prdPart.projectId, projectId), eq(prdPart.version, version), eq(prdPart.key, key))
+
+const unmarked = (lines: Line[]) => lines.map(({ label, text }) => ({ label, text }))
+
+export async function checkPart(
+  deps: Deps,
+  clientId: string,
+  projectId: string,
+  { version, key, revision }: { version: number; key: PartKey; revision: number },
+) {
+  await clientProject(deps.db, clientId, projectId)
+  await alone(deps, projectId, async (row) => {
+    const document = await openVersion(deps, projectId, row, version)
+    const part = document.list.find((p) => p.key === key)
+    // Rewritten since it was on their screen: show it again instead.
+    if (!part || part.revision !== revision) return
+    await deps.db
+      .update(prdPart)
+      .set({ checkedAt: new Date(), lines: unmarked(part.lines) })
+      .where(thisPart(projectId, version, key))
+  })
+  return clientDocument(deps, clientId, projectId)
+}
+
+export async function fixPart(
+  deps: Deps,
+  clientId: string,
+  projectId: string,
+  { version, key, correction }: { version: number; key: PartKey; correction: string },
+) {
+  await clientProject(deps.db, clientId, projectId)
+  const { model } = deps
+  if (!model) throw refuse('The document can’t be changed yet.')
+  await alone(deps, projectId, async (row) => {
+    const document = await openVersion(deps, projectId, row, version)
+    if (overBudget(deps, row)) throw refuse('Changes are paused. Please tell the person who invited you.')
+    if (document.corrections.length >= LIMITS.corrections) {
+      throw refuse('That’s as many changes as this document takes. Please tell the person who invited you.')
+    }
+    const revised = await reviseDocument(model, {
+      ...(await sourceFor(deps, projectId)),
+      parts: document.parts,
+      reading: key,
+      correction,
+      earlier: document.corrections,
+    })
+    await spend(deps, projectId, revised.costUsd)
+    if (!revised.ok) throw failed()
+
+    const changed = document.list.flatMap((part) => {
+      const lines = revised.value[part.key]
+      if (!lines || JSON.stringify(lines) === JSON.stringify(unmarked(part.lines))) return []
+      const had = new Set(part.lines.map((l) => `${l.label}\n${l.text}`))
+      const marked = lines.map((l) => (had.has(`${l.label}\n${l.text}`) ? l : { ...l, changed: true }))
+      return [{ projectId, version, key: part.key, lines: marked, revision: part.revision + 1, checkedAt: null }]
+    })
+    if (!changed.length) throw refuse('That didn’t change what we wrote. Say what should be different.')
+    // One statement, so a correction that touches several parts is all there or none of it.
+    await deps.db
+      .insert(prdPart)
+      .values(changed)
+      .onConflictDoUpdate({
+        target: [prdPart.projectId, prdPart.version, prdPart.key],
+        set: { lines: sql`excluded.lines`, revision: sql`excluded.revision`, checkedAt: null },
+      })
+    await deps.db
+      .update(prd)
+      .set({ corrections: [...document.corrections, correction] })
+      .where(and(eq(prd.projectId, projectId), eq(prd.version, version)))
+  })
+  return clientDocument(deps, clientId, projectId)
+}
+
+/** What the owner sees of the document, and what they can do with it. */
+export async function ownerDocument(deps: Deps, ownerId: string, projectId: string) {
+  await ownProject(deps.db, ownerId, projectId)
+  const row = await interviewRow(deps, projectId)
+  const versions = await versionsOf(deps.db, projectId)
+  const found = row && (await documentVersion(deps.db, projectId, row.round))
+  const answered = row ? (await transcriptFor(deps, projectId)).length : 0
+  return {
+    interview: !row || (row.status === 'open' && !answered) ? ('none' as const) : row.status,
+    answered,
+    writing: Boolean(row && busy(row)),
+    ready: Boolean(deps.model),
+    versions,
+    current: found
+      ? {
+          version: found.version,
+          signedOffAt: found.signedOffAt,
+          checked: found.list.filter((p) => p.checkedAt).length,
+          total: found.list.length,
+          parts: found.list.map(({ key, lines }) => ({ key, lines })),
+        }
+      : null,
+  }
+}
+
+export async function writeForOwner(deps: Deps, ownerId: string, projectId: string) {
+  await ownProject(deps.db, ownerId, projectId)
+  await writeVersion(deps, projectId)
+  return ownerDocument(deps, ownerId, projectId)
+}
+
+const day = (date: Date) =>
+  date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' })
+
+function statusOf(document: StoredDocument) {
+  const version = `Version ${document.version}`
+  if (document.signedOffAt) return `${version}, signed off ${day(document.signedOffAt)}`
+  const checked = document.list.filter((p) => p.checkedAt).length
+  if (checked === document.list.length) return `${version}, checked by the client, not signed off`
+  return `${version}, not checked yet: the client has confirmed ${checked} of ${document.list.length} parts`
+}
+
+const file = (name: string, markdown: string) => ({
+  filename: `${
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'requirements'
+  }.md`,
+  markdown,
+})
+
+export async function exportDocument(deps: Deps, ownerId: string, projectId: string, version: number) {
+  const found = await ownProject(deps.db, ownerId, projectId)
+  const document = await documentVersion(deps.db, projectId, version)
+  if (!document) throw refuse('That version isn’t here.')
+  const heading = { projectName: found.name, clientName: found.clientName, status: statusOf(document) }
+  return file(`${found.name || 'requirements'} v${version}`, toMarkdown(heading, document.parts))
+}
+
+/** The document as it would read now, while the interview is still going. Nothing is stored. */
+export async function draftSoFar(deps: Deps, ownerId: string, projectId: string) {
+  const found = await ownProject(deps.db, ownerId, projectId)
+  const { model } = deps
+  if (!model) throw refuse('The document can’t be written yet.')
+  if (!(await interviewRow(deps, projectId))) throw refuse('The interview hasn’t started.')
+  const parts = await alone(deps, projectId, async (row) => {
+    if (row.status !== 'open') throw refuse('The interview is over, so write the document itself.')
+    if (overBudget(deps, row)) throw refuse('This project has reached its spending limit.')
+    return (await draft({ ...deps, model }, projectId, await latestDocument(deps.db, projectId))).parts
+  })
+  const heading = {
+    projectName: found.name,
+    clientName: found.clientName,
+    status: `Draft from an interview that is still going, ${day(new Date())}`,
+  }
+  return file(`${found.name || 'requirements'} draft`, toMarkdown(heading, parts))
+}
+
+export async function signOff(deps: Deps, ownerId: string, projectId: string, version: number) {
+  await ownProject(deps.db, ownerId, projectId)
+  await alone(deps, projectId, async (row) => {
+    const document = await openVersion(deps, projectId, row, version)
+    if (document.list.some((p) => !p.checkedAt)) throw refuse('Your client hasn’t checked every part yet.')
+    await deps.db
+      .update(prd)
+      .set({ signedOffAt: new Date() })
+      .where(and(eq(prd.projectId, projectId), eq(prd.version, version), isNull(prd.signedOffAt)))
+  })
+  return ownerDocument(deps, ownerId, projectId)
+}
+
+/** Another round of questions, which ends in the next version. */
+export async function reopen(deps: Deps, ownerId: string, projectId: string) {
+  await ownProject(deps.db, ownerId, projectId)
+  await alone(deps, projectId, async (row) => {
+    if (row.status !== 'finished') throw refuse('The interview is still going.')
+    if (!(await documentVersion(deps.db, projectId, row.round))) throw refuse('Write this version first.')
+    const asked = await transcriptFor(deps, projectId)
+    // A topic of the owner's, so the interviewer has to ask and can't skip it.
+    const topics = await deps.db.select().from(projectTopic).where(eq(projectTopic.projectId, projectId))
+    if (topics.length < LIMITS.topics) {
+      await deps.db
+        .insert(projectTopic)
+        .values({ projectId, text: `What is new or has changed since version ${row.round}` })
+    }
+    await deps.db
+      .update(interviewSession)
+      .set({ endedAt: new Date() })
+      .where(and(eq(interviewSession.projectId, projectId), isNull(interviewSession.endedAt)))
+    await deps.db
+      .update(interview)
+      .set({
+        status: 'open',
+        closing: '',
+        round: row.round + 1,
+        reopenedAt: new Date(),
+        // The reviewer starts over, on what this round adds.
+        reviewPasses: 0,
+        reviewedAnswers: asked.length,
+      })
+      .where(eq(interview.projectId, projectId))
+  })
+  return ownerDocument(deps, ownerId, projectId)
+}

@@ -16,6 +16,7 @@ import {
   type State,
 } from './agent/state.js'
 import { contentBlock, looksRight, seal, unseal } from './attachments.js'
+import { latestDocument } from './document-store.js'
 import { schema } from './db/client.js'
 import { LIMITS, TEXT_TYPES, type answerInput, type FileType, type fileInput } from './inputs.js'
 import { agentContext, clientProject, type Deps } from './projects.js'
@@ -40,14 +41,14 @@ const AFTER_REVIEW_MS = 60 * 1000
 const LEAST_REVIEW_MS = 15 * 1000
 
 const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
-const budgetOf = (deps: Deps) => deps.env.INTERVIEW_BUDGET_USD ?? DEFAULT_BUDGET_USD
+export const budgetOf = (deps: Deps) => deps.env.INTERVIEW_BUDGET_USD ?? DEFAULT_BUDGET_USD
 
 type Project = Awaited<ReturnType<typeof clientProject>>
 type Row = typeof interview.$inferSelect
 type Session = typeof interviewSession.$inferSelect
 type Exchange = typeof exchange.$inferSelect
 
-export type View = { ownerName: string; clientName: string; projectName: string } & (
+export type View = { ownerName: string; clientName: string; projectName: string; round: number } & (
   | { stage: 'unavailable' | 'intro' | 'paused' | 'budget' }
   | { stage: 'finished'; closing: string }
   | {
@@ -63,7 +64,7 @@ export type View = { ownerName: string; clientName: string; projectName: string 
     }
 )
 
-async function interviewRow(deps: Deps, projectId: string): Promise<Row | undefined> {
+export async function interviewRow(deps: Deps, projectId: string): Promise<Row | undefined> {
   const [row] = await deps.db.select().from(interview).where(eq(interview.projectId, projectId))
   return row
 }
@@ -92,7 +93,7 @@ function onScreen(session: Session | undefined, asked: Exchange | undefined) {
   return asked
 }
 
-async function loadState(deps: Deps, project: Project): Promise<State> {
+export async function loadState(deps: Deps, project: Project): Promise<State> {
   const { topics: ownerTopics } = await agentContext(deps.db, project.id)
   const stored = await deps.db
     .select({ ref: interviewTopic.ref, title: interviewTopic.title, status: interviewTopic.status })
@@ -155,8 +156,13 @@ async function saveState(deps: Deps, projectId: string, state: State) {
 
 export async function view(deps: Deps, clientId: string, projectId: string): Promise<View> {
   const project = await clientProject(deps.db, clientId, projectId)
-  const names = { ownerName: project.ownerName, clientName: project.clientName, projectName: project.name }
   const row = await interviewRow(deps, projectId)
+  const names = {
+    ownerName: project.ownerName,
+    clientName: project.clientName,
+    projectName: project.name,
+    round: row?.round ?? 1,
+  }
   if (row?.status === 'finished') return { ...names, stage: 'finished', closing: row.closing }
   if (!deps.model) return { ...names, stage: 'unavailable' }
   if (!row) return { ...names, stage: 'intro' }
@@ -187,7 +193,7 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
 }
 
 /** Runs `work` alone: a second call for the same project is turned away until this one ends. */
-async function alone<T>(deps: Deps, projectId: string, work: (row: Row) => Promise<T>): Promise<T> {
+export async function alone<T>(deps: Deps, projectId: string, work: (row: Row) => Promise<T>): Promise<T> {
   await deps.db.insert(interview).values({ projectId }).onConflictDoNothing()
   const [row] = await deps.db
     .update(interview)
@@ -204,7 +210,7 @@ async function alone<T>(deps: Deps, projectId: string, work: (row: Row) => Promi
   }
 }
 
-const spend = (deps: Deps, projectId: string, costUsd: number) =>
+export const spend = (deps: Deps, projectId: string, costUsd: number) =>
   deps.db
     .update(interview)
     .set({ costMicros: sql`${interview.costMicros} + ${Math.ceil(costUsd * 1e6)}` })
@@ -253,7 +259,7 @@ const answerText = (input: z.infer<typeof answerInput>) =>
   input.skipped ? 'Skipped: not sure, come back to this.' : [input.choice, input.text].filter(Boolean).join('\n\n')
 
 /** Everything the client has answered, with the answer this turn carries, which isn't stored yet. */
-async function transcriptFor(deps: Deps, projectId: string, current?: { question: string; answer: string }) {
+export async function transcriptFor(deps: Deps, projectId: string, current?: { question: string; answer: string }) {
   const rows = await deps.db
     .select({ question: exchange.question, answer: exchange.answer })
     .from(exchange)
@@ -343,7 +349,11 @@ async function takeTurn(
       .where(and(eq(exchange.projectId, project.id), sql`${exchange.answer} is not null`))
       .orderBy(desc(exchange.number))
       .limit(RECENT)
+    // The first session after the owner reopened it starts from the document the client checked.
+    const { reopenedAt } = (await interviewRow(deps, project.id))!
+    const again = reopenedAt && (!previous || previous.startedAt < reopenedAt)
     const brief = briefFor({
+      previous: again ? await latestDocument(deps.db, project.id) : undefined,
       session: number,
       ownerName: project.ownerName,
       about: context.about,
@@ -496,7 +506,10 @@ export function start(deps: Deps, clientId: string, projectId: string) {
     const context = await agentContext(deps.db, projectId)
     if (onScreen(session, asked) && session!.version === versionOf(deps.model, context)) return
     // Something typed or attached belongs to the question it was for, so that one comes back as it was.
-    const open = session && asked?.sessionId === session.id && asked.answer === null
+    // Not across rounds: a question left from before the owner reopened it has had its day.
+    const { reopenedAt } = (await interviewRow(deps, projectId))!
+    const old = reopenedAt && session && session.startedAt < reopenedAt
+    const open = session && !old && asked?.sessionId === session.id && asked.answer === null
     if (open && (asked.draft || (await hasFiles(deps, projectId, asked.number)))) {
       await deps.db
         .update(interviewSession)

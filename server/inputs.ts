@@ -12,6 +12,8 @@ export const LIMITS = {
   notes: 100,
   topics: 100,
   answer: 8_000,
+  /** How many times a client can say a version is wrong. */
+  corrections: 40,
   fileBytes: 3 * 1024 * 1024,
   files: 10,
   /** All of a project's files together, so a session's history stays sendable. */

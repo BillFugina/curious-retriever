@@ -1,0 +1,179 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { inferRouterOutputs } from '@trpc/server'
+import { useState } from 'react'
+import { PartLines } from '@/components/part-lines'
+import { ErrorNote, Section } from '@/components/screen'
+import { Button } from '@/components/ui/button'
+import { trpc } from '@/lib/trpc'
+import { partTitle } from '../../../server/parts'
+import type { AppRouter } from '../../../server/router'
+
+type Document = inferRouterOutputs<AppRouter>['owner']['document']
+
+const day = (date: Date) => date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+
+function save({ filename, markdown }: { filename: string; markdown: string }) {
+  const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown' }))
+  const link = Object.assign(window.document.createElement('a'), { href: url, download: filename })
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+/** A step that can't be taken back takes two presses, and says what it does in between. */
+function Confirm({
+  label,
+  question,
+  yes,
+  disabled,
+  onYes,
+}: {
+  label: string
+  question: string
+  yes: string
+  disabled: boolean
+  onYes: () => void
+}) {
+  const [asked, setAsked] = useState(false)
+  if (!asked) {
+    return (
+      <Button variant="link" className="self-start" disabled={disabled} onClick={() => setAsked(true)}>
+        {label}
+      </Button>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="leading-6">{question}</p>
+      <span className="flex flex-wrap gap-x-6">
+        <Button
+          variant="link"
+          autoFocus
+          disabled={disabled}
+          onClick={() => {
+            setAsked(false)
+            onYes()
+          }}
+        >
+          {yes}
+        </Button>
+        <Button variant="link" onClick={() => setAsked(false)}>
+          Cancel
+        </Button>
+      </span>
+    </div>
+  )
+}
+
+function hint({ interview, writing, current }: Document) {
+  if (writing) return 'Working on it. This can take a few minutes.'
+  if (current?.signedOffAt) return `Version ${current.version}, signed off ${day(current.signedOffAt)}.`
+  if (current) {
+    return current.checked === current.total
+      ? `Version ${current.version}. Your client has checked every part.`
+      : `Version ${current.version}. Your client has checked ${current.checked} of ${current.total} parts.`
+  }
+  if (interview === 'open') return 'The interview is still going. You can read a draft of what it has so far.'
+  return 'The interview is over. It’s written when your client checks it, or you can write it now.'
+}
+
+/** The requirements document. Nothing shows until there is something to write it from. */
+export function Requirements({ id }: { id: string }) {
+  const queries = useQueryClient()
+  const found = useQuery({
+    ...trpc.owner.document.queryOptions({ id }),
+    refetchInterval: (query) => (query.state.data?.writing ? 5000 : false),
+  })
+  const onSuccess = (next: Document) => {
+    queries.setQueryData(trpc.owner.document.queryKey({ id }), next)
+    void queries.invalidateQueries(trpc.owner.project.queryFilter())
+  }
+  const write = useMutation(trpc.owner.writeDocument.mutationOptions({ onSuccess }))
+  const draft = useMutation(trpc.owner.draftDocument.mutationOptions({ onSuccess: save }))
+  const download = useMutation(trpc.owner.exportDocument.mutationOptions({ onSuccess: save }))
+  const sign = useMutation(trpc.owner.signOff.mutationOptions({ onSuccess }))
+  const reopen = useMutation(trpc.owner.reopen.mutationOptions({ onSuccess }))
+
+  const view = found.data
+  if (!view) return <ErrorNote message={found.error?.message} />
+  if (view.interview === 'none' && !view.versions.length) return null
+
+  const { current, versions, interview, writing } = view
+  const busy = writing || write.isPending || draft.isPending || sign.isPending || reopen.isPending
+  const earlier = versions.filter((v) => v !== current?.version)
+
+  return (
+    <Section title="Requirements document" hint={hint(view)}>
+      {current && (
+        <>
+          <Button
+            variant="link"
+            className="self-start"
+            disabled={download.isPending}
+            onClick={() => download.mutate({ id, version: current.version })}
+          >
+            Download as Markdown
+          </Button>
+          <details>
+            <summary className="min-h-11 cursor-pointer py-2.5 font-bold text-link">Read it</summary>
+            <div className="flex flex-col gap-4.5 pt-2">
+              {current.parts.map((part) => (
+                <div key={part.key} className="flex flex-col gap-2">
+                  <h3 className="font-bold">{partTitle(part.key)}</h3>
+                  <PartLines lines={part.lines} />
+                </div>
+              ))}
+            </div>
+          </details>
+          {!current.signedOffAt && current.checked === current.total && interview === 'finished' && (
+            <Confirm
+              label="Sign off"
+              question="Sign it off? Your client can’t change this version after that."
+              yes="Yes, sign it off"
+              disabled={busy}
+              onYes={() => sign.mutate({ id, version: current.version })}
+            />
+          )}
+          {interview === 'finished' && (
+            <Confirm
+              label="Ask for another round"
+              question="Open the interview again? It ends in a new version, and this one is kept. Send a new invitation afterwards so your client knows."
+              yes="Yes, open it again"
+              disabled={busy}
+              onYes={() => reopen.mutate({ id })}
+            />
+          )}
+        </>
+      )}
+      {!current && interview === 'finished' && view.ready && (
+        <Button variant="link" className="self-start" disabled={busy} onClick={() => write.mutate({ id })}>
+          {write.isPending || writing ? 'Writing…' : 'Write it now'}
+        </Button>
+      )}
+      {!current && interview === 'open' && view.ready && view.answered > 0 && (
+        <Button variant="link" className="self-start" disabled={busy} onClick={() => draft.mutate({ id })}>
+          {draft.isPending ? 'Writing the draft…' : 'Download a draft'}
+        </Button>
+      )}
+      {earlier.map((version) => (
+        <Button
+          key={version}
+          variant="link"
+          className="self-start"
+          disabled={download.isPending}
+          onClick={() => download.mutate({ id, version })}
+        >
+          Download version {version}
+        </Button>
+      ))}
+      <ErrorNote
+        message={
+          write.error?.message ??
+          draft.error?.message ??
+          download.error?.message ??
+          sign.error?.message ??
+          reopen.error?.message
+        }
+      />
+    </Section>
+  )
+}
