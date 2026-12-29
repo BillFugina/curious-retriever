@@ -12,6 +12,7 @@ import { LIMITS } from '../server/inputs.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
 import { call, reply, scripted } from './scripted.js'
+import { download } from './tar.js'
 
 const url = process.env.DATABASE_URL
 const OWNER = 'owner@example.com'
@@ -32,6 +33,8 @@ describe.skipIf(!url)('changes to an app that exists', () => {
   const env = parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER })
   const email = { send: async (e: Email) => void sent.push(e) }
   let script = scripted()
+  /** What GitHub answers. */
+  let github = () => download({ 'README.md': 'Bakery orders.' })
 
   const owner = async () => {
     const [row] = await db.select().from(schema.user).where(eq(schema.user.email, OWNER))
@@ -42,7 +45,8 @@ describe.skipIf(!url)('changes to an app that exists', () => {
       twoFactorEnabled: true,
       signedInAt: new Date(),
     }
-    return createCallerFactory(appRouter)({ user, deps: { db, env, email, model: script.model } }).owner
+    const fetcher = (async () => github()) as unknown as typeof fetch
+    return createCallerFactory(appRouter)({ user, deps: { db, env, email, model: script.model, fetch: fetcher } }).owner
   }
   const project = async (kind: 'new' | 'changes' = 'changes') =>
     (await (await owner()).createProject({ clientEmail: 'rosa@example.com', name: 'Bakery', kind })).id
@@ -60,6 +64,7 @@ describe.skipIf(!url)('changes to an app that exists', () => {
     await db.execute(sql`truncate table "user", "verification" cascade`)
     await ensureAccounts(db, { OWNER_EMAIL: OWNER })
     script = scripted()
+    github = () => download({ 'README.md': 'Bakery orders.' })
     sent.length = 0
   })
   afterAll(() => pool.end())
@@ -67,7 +72,7 @@ describe.skipIf(!url)('changes to an app that exists', () => {
   it('reads pasted text and files, and keeps only sources that were given', async () => {
     const id = await project()
     const app = await owner()
-    await app.saveAppText({ id, pasted: 'Customers order online. Private remark.' })
+    await app.saveAppSources({ id, repo: '', pasted: 'Customers order online. Private remark.' })
     await app.addAppFile({ id, file: csv })
     const found = await read(id)
 
@@ -91,7 +96,7 @@ describe.skipIf(!url)('changes to an app that exists', () => {
     const id = await project()
     const app = await owner()
     await app.addNote({ id, title: 'Mine', body: 'Rosa pays late.', private: false })
-    await app.saveAppText({ id, pasted: 'Orders.' })
+    await app.saveAppSources({ id, repo: '', pasted: 'Orders.' })
     await read(id)
     expect(JSON.stringify(script.requests[0])).not.toContain('pays late')
   })
@@ -99,8 +104,8 @@ describe.skipIf(!url)('changes to an app that exists', () => {
   it('needs something to read, and keeps the old summary when a reading fails', async () => {
     const id = await project()
     const app = await owner()
-    await expect(app.readApp({ id })).rejects.toThrow('Paste some text or add a file first.')
-    await app.saveAppText({ id, pasted: 'Orders.' })
+    await expect(app.readApp({ id })).rejects.toThrow('Paste some text, add a link or add a file first.')
+    await app.saveAppSources({ id, repo: '', pasted: 'Orders.' })
     const before = await read(id)
     script.say(new Error('down'))
     await expect(app.readApp({ id })).rejects.toThrow('The reading didn’t work.')
@@ -112,7 +117,7 @@ describe.skipIf(!url)('changes to an app that exists', () => {
   it('confirms only what was on screen, once every mismatch is answered', async () => {
     const id = await project()
     const app = await owner()
-    await app.saveAppText({ id, pasted: 'Orders.' })
+    await app.saveAppSources({ id, repo: '', pasted: 'Orders.' })
     let found = await read(id)
     await expect(app.confirmApp({ id, revision: found.revision })).rejects.toThrow('Say whether each')
 
@@ -140,7 +145,7 @@ describe.skipIf(!url)('changes to an app that exists', () => {
   it('leaves out what isn’t built', async () => {
     const id = await project()
     const app = await owner()
-    await app.saveAppText({ id, pasted: 'Orders.' })
+    await app.saveAppSources({ id, repo: '', pasted: 'Orders.' })
     const found = await read(id)
     await app.answerAppMismatch({ id, mismatchId: found.summary!.mismatches[0]!.id, built: false })
     const after = await app.app({ id })
@@ -151,13 +156,42 @@ describe.skipIf(!url)('changes to an app that exists', () => {
   it('keeps a reading where everything is still in doubt', async () => {
     const id = await project()
     const app = await owner()
-    await app.saveAppText({ id, pasted: 'A daily limit, not built yet?' })
+    await app.saveAppSources({ id, repo: '', pasted: 'A daily limit, not built yet?' })
     script.say(reply([call('write_app_summary', { lines: [], mismatches: summary.mismatches })]))
     await app.readApp({ id })
     const found = await app.app({ id })
     expect(found.summary!.lines).toEqual([])
     await app.answerAppMismatch({ id, mismatchId: found.summary!.mismatches[0]!.id, built: true })
     expect((await app.app({ id })).summary!.lines).toHaveLength(1)
+  })
+
+  it('reads a linked repository as the code', async () => {
+    const id = await project()
+    const app = await owner()
+    await app.saveAppSources({ id, pasted: '', repo: 'https://github.com/rosa/bakery.git' })
+    expect((await app.app({ id })).repo).toBe('rosa/bakery')
+    await read(id)
+    const asked = JSON.stringify(script.requests[0]!.messages)
+    expect(asked).toContain('The code')
+    expect(asked).toContain('Bakery orders.')
+    await expect(app.saveAppSources({ id, pasted: '', repo: 'https://example.com/x' })).rejects.toThrow()
+  })
+
+  it('says when a repository can’t be opened, and can go on without it', async () => {
+    const id = await project()
+    const app = await owner()
+    await app.saveAppSources({ id, pasted: 'Orders.', repo: 'rosa/private' })
+    github = () => new Response('', { status: 404 })
+    await expect(app.readApp({ id })).rejects.toMatchObject({
+      code: 'UNPROCESSABLE_CONTENT',
+      message: expect.stringContaining('We couldn’t open github.com/rosa/private.'),
+    })
+    expect((await app.app({ id })).reading).toBe(false)
+    expect(script.requests).toHaveLength(0)
+    script.say(reply([call('write_app_summary', summary)]))
+    await app.readApp({ id, skipRepo: true })
+    expect(JSON.stringify(script.requests[0]!.messages)).not.toContain('The code')
+    expect((await app.app({ id })).summary).not.toBeNull()
   })
 
   it('limits files and tells same-named ones apart', async () => {
@@ -179,6 +213,6 @@ describe.skipIf(!url)('changes to an app that exists', () => {
     expect(sent).toHaveLength(0)
     const plain = await project('new')
     await expect(app.app({ id: plain })).rejects.toThrow('for a new app')
-    await expect(app.saveAppText({ id: plain, pasted: 'x' })).rejects.toThrow('for a new app')
+    await expect(app.saveAppSources({ id: plain, pasted: 'x', repo: '' })).rejects.toThrow('for a new app')
   })
 })

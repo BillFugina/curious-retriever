@@ -1,12 +1,13 @@
 import { TRPCError } from '@trpc/server'
 import { and, asc, eq } from 'drizzle-orm'
 import { readApp as read, type Material } from './agent/app-reader.js'
-import { APP_LINES, PASTED, type AppSection, type AppSummary } from './app-summary.js'
+import { APP_LINES, CODE, PASTED, type AppSection, type AppSummary } from './app-summary.js'
 import { contentBlock, looksRight, seal, unseal } from './attachments.js'
 import { schema, type Db } from './db/client.js'
 import { LIMITS, type fileInput } from './inputs.js'
 import { alone, budgetOf, interviewRow, spend } from './interview.js'
 import { ownProject, type Deps } from './projects.js'
+import { readRepo, RepoProblem } from './repo.js'
 import type { z } from 'zod'
 
 /**
@@ -46,6 +47,7 @@ export async function ownerApp(deps: Deps, ownerId: string, id: string) {
   const row = await interviewRow(deps, id)
   return {
     pasted: app.pasted,
+    repo: app.repo,
     files: await filesOf(deps.db, id),
     summary: app.summary,
     revision: app.revision,
@@ -55,11 +57,11 @@ export async function ownerApp(deps: Deps, ownerId: string, id: string) {
   }
 }
 
-export async function saveText(deps: Deps, ownerId: string, id: string, pasted: string) {
+export async function saveSources(deps: Deps, ownerId: string, id: string, typed: { pasted: string; repo: string }) {
   await ownApp(deps.db, ownerId, id)
   await alone(deps, id, async () => {
     await stored(deps.db, id)
-    await deps.db.update(existingApp).set({ pasted }).where(eq(existingApp.projectId, id))
+    await deps.db.update(existingApp).set(typed).where(eq(existingApp.projectId, id))
   })
 }
 
@@ -79,7 +81,7 @@ export async function addFile(deps: Deps, ownerId: string, id: string, file: z.i
     }
     await deps.db.insert(appSource).values({
       projectId: id,
-      name: unusedName(file.name, [PASTED, ...have.map((f) => f.name)]),
+      name: unusedName(file.name, [PASTED, CODE, ...have.map((f) => f.name)]),
       type: file.type,
       size: data.length,
       data: seal(deps.env.BETTER_AUTH_SECRET, data),
@@ -102,8 +104,18 @@ export async function removeFile(deps: Deps, ownerId: string, id: string, fileId
   })
 }
 
+/** A repository that can't be opened, told apart so the screen can offer to go on without it. */
+async function code(deps: Deps, repo: string) {
+  try {
+    return await readRepo(repo, deps.fetch)
+  } catch (error) {
+    if (!(error instanceof RepoProblem)) throw error
+    throw new TRPCError({ code: 'UNPROCESSABLE_CONTENT', message: error.message })
+  }
+}
+
 /** Reads what the owner gave and writes the summary afresh, over whatever was there. */
-export async function readApp(deps: Deps, ownerId: string, id: string) {
+export async function readApp(deps: Deps, ownerId: string, id: string, { skipRepo = false } = {}) {
   const project = await ownApp(deps.db, ownerId, id)
   const { model } = deps
   if (!model) throw refuse('Reading needs your Anthropic key, and none is set.')
@@ -115,19 +127,28 @@ export async function readApp(deps: Deps, ownerId: string, id: string) {
       .from(appSource)
       .where(eq(appSource.projectId, id))
       .orderBy(asc(appSource.createdAt), asc(appSource.id))
-    const material: Material[] = files.map((f) => ({
-      name: f.name,
-      content: contentBlock(f.name, f.type as never, unseal(deps.env.BETTER_AUTH_SECRET, f.data)),
-    }))
-    if (app.pasted) {
-      material.unshift({ name: PASTED, content: contentBlock(PASTED, 'text/plain', Buffer.from(app.pasted)) })
-    }
-    if (!material.length) throw refuse('Paste some text or add a file first.')
+    const repo = skipRepo ? '' : app.repo
+    if (!files.length && !app.pasted && !repo) throw refuse('Paste some text, add a link or add a file first.')
 
-    await deps.db.update(existingApp).set({ readingSince: new Date() }).where(eq(existingApp.projectId, id))
-    const result = await read(model, { name: project.name, about: project.about, material }).finally(() =>
-      deps.db.update(existingApp).set({ readingSince: null }).where(eq(existingApp.projectId, id)),
-    )
+    const reading = (since: Date | null) =>
+      deps.db.update(existingApp).set({ readingSince: since }).where(eq(existingApp.projectId, id))
+    await reading(new Date())
+    let result
+    try {
+      const material: Material[] = files.map((f) => ({
+        name: f.name,
+        content: contentBlock(f.name, f.type as never, unseal(deps.env.BETTER_AUTH_SECRET, f.data)),
+      }))
+      const typed = (name: string, text: string) => ({
+        name,
+        content: contentBlock(name, 'text/plain', Buffer.from(text)),
+      })
+      if (app.pasted) material.unshift(typed(PASTED, app.pasted))
+      if (repo) material.push(typed(CODE, await code(deps, repo)))
+      result = await read(model, { name: project.name, about: project.about, material })
+    } finally {
+      await reading(null)
+    }
     await spend(deps, id, result.costUsd)
     if (!result.ok) {
       throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'The reading didn’t work. Try again.' })

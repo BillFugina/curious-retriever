@@ -38,6 +38,8 @@ export interface AppSummary {
 
 /** What pasted text is called, to the model and on the owner's screen. */
 export const PASTED = 'Your pasted text'
+/** And the repository's source. */
+export const CODE = 'The code'
 
 /** As many lines as one summary can hold. */
 export const APP_LINES = 80

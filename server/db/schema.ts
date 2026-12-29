@@ -360,6 +360,8 @@ export const existingApp = pgTable('existing_app', {
   projectId: projectId().primaryKey(),
   /** What the owner pasted: a requirements document, notes, an email. */
   pasted: text('pasted').notNull().default(''),
+  /** A public repository on GitHub as "owner/name", or empty. Fetched at each reading and never stored. */
+  repo: text('repo').notNull().default(''),
   /** Null until the sources have been read. */
   summary: jsonb('summary').$type<AppSummary>(),
   /** Set while the sources are being read. It only counts while the project is busy, so a killed call clears itself. */
