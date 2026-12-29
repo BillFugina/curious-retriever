@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { schema, type Db } from './db/client.js'
 import type { Env } from './env.js'
 import { hashToken } from './invitations.js'
-import { ownerAccount, trialHash, trialsBlocked } from './trial-store.js'
+import { ownerAccount, startedToday, trialDailyOf, trialHash, trialsBlocked } from './trial-store.js'
 
 /**
  * POST /api/auth/trial/accept: a button press on the start page trades the
@@ -53,6 +53,9 @@ async function openTrial(db: Db, env: Env, address: string): Promise<{ userId: s
   // No transaction on Neon's HTTP driver, so a failure is undone by hand.
   let projectId: string | undefined
   try {
+    // Counted again with this one in: of several presses at once for the last place, the one that counts
+    // last sees them all, so the day's limit holds. At worst they are all turned away.
+    if ((await startedToday(db)) > trialDailyOf(env)) throw refuse(BLOCKED.full)
     await db
       .insert(user)
       .values({ id: crypto.randomUUID(), name: '', email: address, emailVerified: true, role: 'visitor' })

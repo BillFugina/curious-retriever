@@ -100,7 +100,8 @@ export async function cleanUpTrials(db: Db, now = Date.now()) {
         .from(project)
         .where(and(eq(project.clientId, clientId), ne(project.id, projectId!)))
         .limit(1)
-      if (!other) await db.delete(user).where(and(eq(user.id, clientId), eq(user.role, 'visitor')))
+      // Whatever its role says: an invitation that got halfway may have made it a client. Never the owner.
+      if (!other) await db.delete(user).where(and(eq(user.id, clientId), ne(user.role, 'owner')))
     }
     await db.delete(project).where(eq(project.id, projectId!))
   }

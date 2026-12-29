@@ -66,15 +66,6 @@ export async function signUp(
   if (address === env.OWNER_EMAIL) return { result: 'sent' }
 
   const ipHash = ip ? trialHash(env, ip) : ''
-  const recent = await db
-    .select({ email: trialLink.email, ipHash: trialLink.ipHash })
-    .from(trialLink)
-    .where(gt(trialLink.createdAt, new Date(Date.now() - DAY)))
-  // So the form can't be used to fill someone's inbox, or to use up the day's email.
-  if (recent.length >= TRIAL_EMAILS_DAILY) return { result: 'full' }
-  if (recent.filter((r) => r.email === address).length >= TRIAL_EMAILS_PER_ADDRESS) return { result: 'sent' }
-  if (ipHash && recent.filter((r) => r.ipHash === ipHash).length >= TRIAL_EMAILS_PER_PLACE) return { result: 'full' }
-
   const [account] = await db.select({ id: user.id }).from(user).where(eq(user.email, address))
   const [used] = await db
     .select({ id: trial.id })
@@ -90,13 +81,33 @@ export async function signUp(
     // Counted toward the caps, but never usable.
     usedAt: account || used ? new Date() : null,
   })
+  const drop = () => db.delete(trialLink).where(eq(trialLink.tokenHash, tokenHash))
+
+  // Counted with this request in, so several at once can't all slip under a cap.
+  const recent = await db
+    .select({ email: trialLink.email, ipHash: trialLink.ipHash })
+    .from(trialLink)
+    .where(gt(trialLink.createdAt, new Date(Date.now() - DAY)))
+  // So the form can't be used to fill someone's inbox, or to use up the day's email.
+  const over =
+    recent.length > TRIAL_EMAILS_DAILY
+      ? 'full'
+      : recent.filter((r) => r.email === address).length > TRIAL_EMAILS_PER_ADDRESS
+        ? 'sent'
+        : ipHash && recent.filter((r) => r.ipHash === ipHash).length > TRIAL_EMAILS_PER_PLACE
+          ? 'full'
+          : null
+  if (over) {
+    await drop()
+    return { result: over }
+  }
   const origin = appOrigin(env)
   const words = account || used ? trialKnownEmail(Boolean(account), origin) : trialLinkEmail(`${origin}/try#${token}`)
   try {
     await deps.email.send({ to: address, ...words })
   } catch (error) {
     console.error('[trial] email failed:', error)
-    await db.delete(trialLink).where(eq(trialLink.tokenHash, tokenHash))
+    await drop()
     throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'The email didn’t send. Try again.' })
   }
   return { result: 'sent' }
@@ -258,16 +269,18 @@ export async function decideTrial(deps: Deps, ownerId: string, projectId: string
   }
 
   if (!its.clientId) throw refuse('Their account is gone, so there is nobody to invite.')
-  await deps.db
+  const promoted = await deps.db
     .update(user)
     .set({ role: 'client' })
     .where(and(eq(user.id, its.clientId), eq(user.role, 'visitor')))
+    .returning({ id: user.id })
   const token = await issueInvitation(deps.db, projectId, its.clientId)
   const origin = appOrigin(deps.env)
   try {
     await send(trialInviteEmail(owner.name, `${origin}/invite#${token}`, origin))
   } catch (error) {
     await withdraw(deps.db, token)
+    if (promoted.length) await deps.db.update(user).set({ role: 'visitor' }).where(eq(user.id, its.clientId))
     throw error
   }
   await carryOn(deps, projectId)

@@ -176,6 +176,25 @@ describe.skipIf(!url)('the public trial', () => {
     expect(to('many@example.com')).toHaveLength(3)
   })
 
+  it('holds the day’s limit when several links are pressed at once', async () => {
+    await turnOn()
+    const tokens = [await tokenFor('a@example.com'), await tokenFor('b@example.com'), await tokenFor('c@example.com')]
+    const tight = createAuth({ db, env: { ...env, TRIAL_DAILY: 1 }, email })
+    await Promise.all(
+      tokens.map((token) =>
+        tight.handler(
+          new Request(`${ORIGIN}/api/auth/trial/accept`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin: ORIGIN },
+            body: JSON.stringify({ token }),
+          }),
+        ),
+      ),
+    )
+    expect((await db.select().from(schema.trial)).length).toBeLessThanOrEqual(1)
+    expect((await db.select().from(schema.project)).length).toBeLessThanOrEqual(1)
+  })
+
   it('asks at most eight questions, keeps the last answer without a call, and writes one page', async () => {
     const { id, sam } = await trying()
     const view = await answerAll(id, sam)
@@ -259,6 +278,8 @@ describe.skipIf(!url)('the public trial', () => {
     failEmail = true
     await expect(owner.owner.decideTrial({ id, approve: true })).rejects.toThrow('nothing changed')
     expect((await owner.owner.trials()).requests).toHaveLength(1)
+    const account = async () => (await db.select().from(schema.user).where(eq(schema.user.email, SAM)))[0]
+    expect(await account()).toMatchObject({ role: 'visitor' })
     failEmail = false
     expect(await owner.owner.decideTrial({ id, approve: true })).toMatchObject({ approved: true })
   })
@@ -282,6 +303,14 @@ describe.skipIf(!url)('the public trial', () => {
     expect(await db.select().from(schema.trial)).toMatchObject([{ projectId: null, summary: null }])
     expect(await stranger().trial.signUp({ email: SAM })).toEqual({ result: 'sent' })
     expect(sent.at(-1)!.subject).toContain('had your try')
+  })
+
+  it('deletes the account of a trial whose invitation stopped halfway', async () => {
+    await asked()
+    await db.update(schema.user).set({ role: 'client' }).where(eq(schema.user.email, SAM))
+    await dailyRun(deps(), Date.now() + 31 * DAY)
+    expect(await db.select().from(schema.user).where(eq(schema.user.email, SAM))).toEqual([])
+    expect(await db.select().from(schema.user).where(eq(schema.user.email, OWNER))).toHaveLength(1)
   })
 
   it('keeps an invited person’s project', async () => {
