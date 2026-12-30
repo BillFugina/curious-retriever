@@ -307,6 +307,7 @@ export function buildServer({ deps, owner, clientId }: AgentSession): McpServer 
               topic: e.topic,
               question: e.question,
               answer: e.answer,
+              ...(e.setAside && { set_aside_by_client: true }),
               files: e.files.map((f) => f.name),
             })),
           })),

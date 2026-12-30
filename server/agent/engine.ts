@@ -46,7 +46,8 @@ export interface Turn {
 
 export class TurnFailed extends Error {
   constructor(
-    readonly reason: 'refused' | 'broken',
+    /** `unreadable` when the request itself was turned down, as for a locked PDF: trying again won't help. */
+    readonly reason: 'refused' | 'unreadable' | 'broken',
     readonly costUsd: number,
     detail: string,
   ) {
@@ -201,7 +202,9 @@ export async function runTurn(
       const signal = until === undefined ? undefined : AbortSignal.timeout(Math.max(0, until - Date.now()))
       response = await model.respond({ system, tools: TOOLS, messages: [...history, ...added], signal })
     } catch (error) {
-      throw new TurnFailed('broken', costUsd, error instanceof Error ? error.message : String(error))
+      const { status } = error as { status?: unknown }
+      const reason = status === 400 || status === 413 ? 'unreadable' : 'broken'
+      throw new TurnFailed(reason, costUsd, error instanceof Error ? error.message : String(error))
     }
     costUsd += costOf(response)
     const stop = response.stop_reason
@@ -241,7 +244,9 @@ export async function runTurn(
           const waiting = waitingFollowUps(state).map((i) => i.ref)
           if (waiting.length && !stopped) {
             const list = waiting.join(', ')
-            throw new Refusal(`Not yet: ${list} are follow-ups still to ask. Ask them, or close any already answered.`)
+            throw new Refusal(
+              `Not yet: ${list} are follow-ups still to ask. Ask them, or close any already answered or set aside.`,
+            )
           }
           closing = { id: call.id, text, stopped }
         } else {

@@ -15,6 +15,7 @@ import {
   questionInput,
   settleInput,
   topicInput,
+  typedInput,
 } from './inputs.js'
 import * as alerts from './alerts.js'
 import { agentEvents, connectedApps, disconnectApp } from './connections.js'
@@ -186,13 +187,19 @@ const clientRouter = router({
     .mutation(({ ctx, input }) =>
       thenAlert(ctx.deps, input.id, interviews.answer(ctx.deps, ctx.user.id, input.id, input.answer)),
     ),
-  pause: protectedProcedure
-    .input(byId.extend({ question: z.number().int().positive(), draft: z.string().max(LIMITS.answer) }))
-    .mutation(async ({ ctx, input }) => {
-      const view = await interviews.pause(ctx.deps, ctx.user.id, input.id, input.question, input.draft)
-      await alerts.clientStopped(ctx.deps, input.id)
-      return view
-    }),
+  pause: protectedProcedure.input(byId.extend(typedInput.shape)).mutation(async ({ ctx, input: { id, ...typed } }) => {
+    const view = await interviews.pause(ctx.deps, ctx.user.id, id, typed)
+    await alerts.clientStopped(ctx.deps, id)
+    return view
+  }),
+  keep: protectedProcedure
+    .input(byId.extend(typedInput.shape))
+    .mutation(({ ctx, input: { id, ...typed } }) => interviews.keep(ctx.deps, ctx.user.id, id, typed)),
+  leaveOpen: protectedProcedure
+    .input(byId.extend({ question: z.number().int().positive() }))
+    .mutation(({ ctx, input }) =>
+      thenAlert(ctx.deps, input.id, interviews.leaveOpen(ctx.deps, ctx.user.id, input.id, input.question)),
+    ),
   finish: protectedProcedure
     .input(byId)
     .mutation(({ ctx, input }) => thenAlert(ctx.deps, input.id, interviews.finish(ctx.deps, ctx.user.id, input.id))),

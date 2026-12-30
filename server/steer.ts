@@ -23,6 +23,7 @@ function exchanges(deps: Deps, projectId: string) {
       topicRef: exchange.topicRef,
       question: exchange.question,
       answer: exchange.answer,
+      setAsideAt: exchange.setAsideAt,
       askedAt: exchange.askedAt,
       answeredAt: exchange.answeredAt,
     })
@@ -57,7 +58,7 @@ export async function ownerInterview(deps: Deps, ownerId: string, projectId: str
   const answered = asked.filter((e) => e.answer !== null)
   const stage = !row || !asked.length ? ('none' as const) : row.status
   const last = asked.at(-1)
-  const current = stage === 'open' && last?.answer === null ? last.topicRef : ''
+  const current = stage === 'open' && last?.answer === null && !last.setAsideAt ? last.topicRef : ''
   const { done, total } = progress(topics, current)
 
   const open = items.filter((i) => !i.closed)
@@ -210,9 +211,9 @@ export async function ownerTranscript(deps: Deps, ownerId: string, projectId: st
     .where(eq(interviewSession.projectId, projectId))
     .orderBy(desc(interviewSession.number))
   const titles = new Map(topics.map((t) => [t.ref, t.title]))
-  // Older questions left unanswered were replaced by another, so only the one on screen shows.
+  // Of the unanswered ones, only what is on screen or set aside shows. The rest were replaced by another.
   const onScreen = row?.status === 'open' ? asked.at(-1)?.number : undefined
-  const shown = asked.filter((e) => e.answer !== null || e.number === onScreen).reverse()
+  const shown = asked.filter((e) => e.answer !== null || e.setAsideAt || e.number === onScreen).reverse()
   const groups = sessions
     .map((s) => ({
       startedAt: s.startedAt,
@@ -223,6 +224,8 @@ export async function ownerTranscript(deps: Deps, ownerId: string, projectId: st
           topic: titles.get(e.topicRef) ?? '',
           question: e.question,
           answer: e.answer,
+          /** Waiting for the client to come back to it. What they have typed so far is theirs alone. */
+          setAside: e.answer === null && Boolean(e.setAsideAt),
           // Files on a question still unanswered haven't been sent.
           files:
             e.answer === null ? [] : files.filter((f) => f.number === e.number).map(({ id, name }) => ({ id, name })),

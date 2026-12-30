@@ -460,8 +460,16 @@ export const interview = pgTable('interview', {
   status: text('status', { enum: ['open', 'finished'] })
     .notNull()
     .default('open'),
-  /** The interviewer's last words, once finished. */
+  /** The interviewer's last words. Kept for later while `ending` is set, and shown once finished. */
   closing: text('closing').notNull().default(''),
+  /**
+   * Set when only questions the client set aside are left, so the interview
+   * waits for those: `covered` when the interviewer is done, `stopped` when the
+   * client asked to stop.
+   */
+  ending: text('ending', { enum: ['', 'covered', 'stopped'] })
+    .notNull()
+    .default(''),
   /** How many times the reviewer has read the interview. It stops after a few. */
   reviewPasses: integer('review_passes').notNull().default(0),
   /** How many answers there were when it last did. */
@@ -543,7 +551,11 @@ export const interviewItem = pgTable(
   (t) => [primaryKey({ columns: [t.projectId, t.ref] })],
 )
 
-/** The transcript as people read it. The newest one without an answer is the question on screen. */
+/**
+ * The transcript as people read it. The newest one is the question on screen,
+ * unless it has an answer or was set aside. An older one with neither was
+ * replaced by the next.
+ */
 export const exchange = pgTable(
   'exchange',
   {
@@ -559,6 +571,18 @@ export const exchange = pgTable(
     choices: jsonb('choices').$type<string[]>().notNull(),
     /** What the client typed but the interviewer hasn't taken in yet, so a failure loses nothing. */
     draft: text('draft').notNull().default(''),
+    /** The option picked along with it. */
+    choice: text('choice').notNull().default(''),
+    /** When the client set it aside to come back to. It waits for as long as `answer` is empty. */
+    setAsideAt: timestamp('set_aside_at', { withTimezone: true }),
+    /**
+     * For an answer to a question that was set aside: `unread` until a turn has
+     * given it to the interviewer, or `returned` when it couldn't be read and
+     * the question is waiting again.
+     */
+    late: text('late', { enum: ['', 'unread', 'returned'] })
+      .notNull()
+      .default(''),
     answer: text('answer'),
     askedAt: createdAt(),
     answeredAt: timestamp('answered_at', { withTimezone: true }),

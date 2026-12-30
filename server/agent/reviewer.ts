@@ -56,6 +56,7 @@ How to choose
 - At most ${FOLLOW_UP_LIMIT}, the most important first: answers that disagree, then the problem still having no real number (words like "sometimes" or "a lot" are not one), then a part of the document with nothing in it, then finer details and edge cases.
 - Each one is a single question about one thing, short, in everyday words and the client's own words for their work.
 - Never repeat a question that was asked or an earlier follow-up. If the client skipped it or did not know, it stays an open question.
+- A question in set_aside is one the client asked to come back to. They will see it again before the interview ends, so it is not a gap: don't ask it, even in other words.
 - A file named in attached_files has already been sent, so don't ask for it again.
 - Leave a skipped topic alone unless something the client said shows that it applies after all.
 - Never ask for passwords, ID numbers, bank or card details or anyone's private records.
@@ -120,6 +121,8 @@ export interface ReviewInput {
   app?: ShownLine[]
   /** The names of the files the client has already sent. */
   files?: string[]
+  /** Questions the client set aside, which the app will bring back. */
+  setAside?: string[]
   /** How long this reading may take. */
   timeMs?: number
 }
@@ -134,7 +137,16 @@ export interface Review {
 /** Reads the interview as it is about to end. `null` when no reading is due. */
 export type Reviewer = (state: State) => Promise<Review | null>
 
-export function reviewRequest({ stage, about, notes, state, app, transcript, files = [] }: ReviewInput): string {
+export function reviewRequest({
+  stage,
+  about,
+  notes,
+  state,
+  app,
+  transcript,
+  files = [],
+  setAside = [],
+}: ReviewInput): string {
   const data = {
     stage,
     client_name: state.clientName,
@@ -148,6 +160,7 @@ export function reviewRequest({ stage, about, notes, state, app, transcript, fil
       .map(({ closed: _closed, ...item }) => item),
     earlier_follow_ups: state.items.filter((i) => i.kind === 'follow_up').map((i) => i.text),
     transcript,
+    set_aside: setAside.length ? setAside : undefined,
     attached_files: files,
   }
   return `${JSON.stringify(data, null, 1)}\n\nRead it and call queue_follow_ups.`
