@@ -1,11 +1,11 @@
 import { useForm } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { TextAreaField } from '@/components/form-fields'
 import { LoadProblem } from '@/components/load-problem'
 import { ErrorNote, Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
+import { useStartAtTop } from '@/lib/start-at-top'
 import { submitting } from '@/lib/submitting'
 import { trpc } from '@/lib/trpc'
 import { settleInput } from '../../../server/inputs'
@@ -22,8 +22,7 @@ export function Answer() {
       onSuccess: (next) => queries.setQueryData(trpc.owner.interview.queryKey({ id }), next),
     }),
   )
-  // It opens from far down a list, so start at its top.
-  useEffect(() => window.scrollTo(0, 0), [])
+  useStartAtTop()
 
   const back = `/projects/${id}?tab=interview`
   const form = useForm({
