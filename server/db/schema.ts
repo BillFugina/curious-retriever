@@ -15,7 +15,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 import { ALERT_KINDS } from '../alert-kinds.js'
-import { ALL_KEYS, type Line } from '../parts.js'
+import { ALL_KEYS, type Line, type PartKey } from '../parts.js'
 import { PROJECT_KINDS, type AppSummary, type ShownLine } from '../app-summary.js'
 import { TRIAL_STATUSES, type TrialSummary } from '../trial-limits.js'
 
@@ -566,6 +566,12 @@ export const exchange = pgTable(
   (t) => [primaryKey({ columns: [t.projectId, t.number] })],
 )
 
+/**
+ * `id` is made up by the page and stays the same when it is sent again, while
+ * `run` is each attempt's own. `until` is in milliseconds since 1970.
+ */
+export type Fixing = { id: string; run: string; key: PartKey; words: string; until: number }
+
 /** The requirements document. One version per round of the interview. */
 export const prd = pgTable(
   'prd',
@@ -578,6 +584,16 @@ export const prd = pgTable(
     app: jsonb('app').$type<ShownLine[]>(),
     /** What the client said was wrong, oldest first. */
     corrections: jsonb('corrections').$type<string[]>().notNull().default([]),
+    /**
+     * Corrections the client has typed that aren't in the lines yet, by part.
+     * Only the client ever sees them. They are here, not on the part, so that
+     * keeping one and signing off can't both happen.
+     */
+    drafts: jsonb('drafts').$type<Partial<Record<PartKey, string>>>().notNull().default({}),
+    /** The correction being made now. It runs out by itself if that is cut short. */
+    fixing: jsonb('fixing').$type<Fixing>(),
+    /** The ids of the corrections made, so one sent twice is made once. */
+    made: jsonb('made').$type<string[]>().notNull().default([]),
     signedOffAt: timestamp('signed_off_at', { withTimezone: true }),
     createdAt: createdAt(),
   },

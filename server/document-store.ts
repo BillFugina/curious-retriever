@@ -1,5 +1,6 @@
 import { and, desc, eq } from 'drizzle-orm'
 import { schema, type Db } from './db/client.js'
+import type { Fixing } from './db/schema.js'
 import type { ShownLine } from './app-summary.js'
 import { ALL_KEYS, type Line, type PartKey } from './parts.js'
 
@@ -12,7 +13,12 @@ export interface StoredPart {
   lines: Line[]
   revision: number
   checkedAt: Date | null
+  /** The client's unfinished correction. Never for the owner, the writer or the download. */
+  draft: string
 }
+
+/** Said to be right, with no correction waiting. */
+export const settled = (part: StoredPart) => Boolean(part.checkedAt && !part.draft)
 
 export interface StoredDocument {
   version: number
@@ -20,6 +26,9 @@ export interface StoredDocument {
   /** For a list of changes: what the app did when it was written. Null for a requirements document. */
   app: ShownLine[] | null
   corrections: string[]
+  /** The correction being made now. For the client alone, like the drafts. */
+  fixing: Fixing | null
+  made: string[]
   signedOffAt: Date | null
   createdAt: Date
   list: StoredPart[]
@@ -39,10 +48,17 @@ export async function documentVersion(db: Db, projectId: string, version: number
     .where(and(eq(prd.projectId, projectId), eq(prd.version, version)))
   if (!found) return undefined
   const rows = await db
-    .select({ key: prdPart.key, lines: prdPart.lines, revision: prdPart.revision, checkedAt: prdPart.checkedAt })
+    .select({
+      key: prdPart.key,
+      lines: prdPart.lines,
+      revision: prdPart.revision,
+      checkedAt: prdPart.checkedAt,
+    })
     .from(prdPart)
     .where(and(eq(prdPart.projectId, projectId), eq(prdPart.version, version)))
-  const list = ALL_KEYS.flatMap((key) => rows.filter((r) => r.key === key))
+  const list = ALL_KEYS.flatMap((key) =>
+    rows.filter((r) => r.key === key).map((r) => ({ ...r, draft: found.drafts[key] ?? '' })),
+  )
   const parts = Object.fromEntries(list.map((p) => [p.key, p.lines]))
   return { ...found, list, parts }
 }

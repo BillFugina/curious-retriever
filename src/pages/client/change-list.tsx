@@ -17,22 +17,24 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { inferRouterOutputs } from '@trpc/server'
-import { useState, type FormEvent } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 import { PartLines } from '@/components/part-lines'
 import { ErrorNote, Screen } from '@/components/screen'
 import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
 import { trpc } from '@/lib/trpc'
+import {
+  CorrectionForm,
+  CorrectionStatus,
+  KeptCorrection,
+  useCorrection,
+  useStep,
+  type Hold,
+  type Written,
+} from '@/pages/client/correction'
 import { Working } from '@/pages/client/working'
-import { LIMITS } from '../../../server/inputs'
 import { partTitle, type Line } from '../../../server/parts'
-import type { AppRouter } from '../../../server/router'
-
-type ClientDocument = inferRouterOutputs<AppRouter>['client']['document']
-type Written = Extract<ClientDocument, { stage: 'written' }>
 
 /** Lines have no ids, so each is known by its words, with a number where two read the same. */
 function keyed(lines: Line[]) {
@@ -191,9 +193,13 @@ function Ranked({ lines, move }: { lines: Line[]; move: (from: number, to: numbe
   )
 }
 
-function Fixed({ lines }: { lines: Line[] }) {
+function Fixed({ lines, focus }: { lines: Line[]; focus: boolean }) {
+  const list = useRef<HTMLOListElement>(null)
+  useEffect(() => {
+    if (focus) list.current?.focus()
+  }, [focus])
   return (
-    <ol className="flex flex-col">
+    <ol ref={list} tabIndex={-1} className="flex flex-col outline-none">
       {keyed(lines).map((item, i) => (
         <li key={item.id} className="flex items-center gap-3 border-b border-track py-2">
           <span aria-hidden="true" className={rank}>
@@ -207,72 +213,61 @@ function Fixed({ lines }: { lines: Line[] }) {
 }
 
 /** After an interview about changes: the client orders the list and says it's theirs. */
-export function ChangeList({ id, view, leave }: { id: string; view: Written; leave: () => void }) {
-  const queries = useQueryClient()
-  const onSuccess = (next: ClientDocument) => queries.setQueryData(trpc.client.document.queryKey({ id }), next)
-  const onError = () => queries.invalidateQueries(trpc.client.document.queryFilter({ id }))
-  // One at a time, in the order they were made, so a later move can't be overtaken.
-  const order = useMutation(
-    trpc.client.orderChanges.mutationOptions({ onSuccess, onError, scope: { id: `order-${id}` } }),
-  )
-  const check = useMutation(trpc.client.checkList.mutationOptions({ onSuccess, onError }))
-  const fix = useMutation(trpc.client.fixPart.mutationOptions({ onSuccess, onError }))
-  const [fixing, setFixing] = useState(false)
-  const [text, setText] = useState('')
-  const [missing, setMissing] = useState(false)
+export function ChangeList({ id, view, hold, leave }: { id: string; view: Written; hold: Hold; leave: () => void }) {
+  const step = useStep(id)
+  const order = useMutation(trpc.client.orderChanges.mutationOptions(step))
+  const check = useMutation(trpc.client.checkList.mutationOptions(step))
   const [said, setSaid] = useState('')
 
   const changes = view.parts.find((p) => p.key === 'changes')!
+  const correction = useCorrection(id, view, changes, hold)
   // While a move is being saved, the screen shows where they put it.
   const lines = order.isPending ? (order.variables.lines as Line[]) : changes.lines
   const others = view.parts.filter((p) => p.key !== 'changes' && (p.key === 'keep' || p.lines.length))
   const checked = view.parts.every((p) => p.checked)
   const { ownerName, signedOff } = view
 
+  // What went wrong before it is over, and would hide what goes wrong with this.
+  const start = () => {
+    if (order.isError) order.reset()
+    if (check.isError) check.reset()
+    correction.start()
+  }
   const move = (from: number, to: number) => {
     setSaid(`Moved to number ${to + 1}.`)
     check.reset()
-    order.mutate({ id, version: view.version, lines: arrayMove(lines, from, to) })
-  }
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    if (!text.trim()) return setMissing(true)
-    setMissing(false)
-    fix.mutate(
-      { id, version: view.version, key: 'changes', correction: text },
-      {
-        onSuccess: () => {
-          setFixing(false)
-          setText('')
-          order.reset()
-        },
-      },
-    )
+    const next = arrayMove(lines, from, to)
+    correction.reordered(next)
+    order.mutate({ id, version: view.version, lines: next })
   }
 
-  if (fix.isPending) return <Working title="Updating your list…" note="This can take a minute." saved={text} />
+  if (correction.underWay) {
+    return <Working title="Updating your list…" note="This can take a minute." saved={correction.underWay.words} />
+  }
 
   return (
     <Screen
       title={
         signedOff
           ? `${ownerName} has signed it off`
-          : checked
+          : checked && !correction.draft
             ? 'You’ve confirmed your list'
             : 'Your changes, most important first'
       }
       hint={
         signedOff
           ? 'There’s nothing else to do here. You can still read your list.'
-          : checked
-            ? `${ownerName} reads it next. Until ${ownerName} signs it off, you can still move things or change them.`
-            : 'Drag an item by its dots to move it.'
+          : correction.draft
+            ? `Finish your correction or delete it. ${ownerName} can’t sign this off until then.`
+            : checked
+              ? `${ownerName} reads it next. Until ${ownerName} signs it off, you can still move things or change them.`
+              : 'Drag an item by its dots to move it.'
       }
       action={
-        signedOff || checked ? (
+        signedOff || (checked && !correction.open) ? (
           <SignOut />
         ) : (
-          <Button variant="link" onClick={leave}>
+          <Button variant="link" disabled={correction.save.isPending} onClick={() => correction.putAway(leave)}>
             Save and exit
           </Button>
         )
@@ -281,44 +276,33 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
       {!lines.length ? (
         <p className="leading-6 text-muted-foreground">No changes were noted.</p>
       ) : signedOff ? (
-        <Fixed lines={lines} />
+        // The button they closed the form with is gone, so the keyboard goes on from here.
+        <Fixed lines={lines} focus={correction.said !== null} />
       ) : (
         <Ranked lines={lines} move={move} />
       )}
       <p role="status" className="sr-only">
         {said}
       </p>
+      <CorrectionStatus correction={correction} />
       {others.map((part) => (
         <section key={part.key} className="flex flex-col gap-2">
           <h2 className="font-bold">{partTitle(part.key)}</h2>
           <PartLines lines={part.lines} />
         </section>
       ))}
-      <ErrorNote message={order.error?.message ?? check.error?.message ?? fix.error?.message} />
-      {signedOff ? null : fixing ? (
-        <form noValidate className="flex flex-col gap-3" onSubmit={submit}>
-          <label className="flex flex-col gap-2">
-            <span className="text-base font-bold">What’s wrong or missing?</span>
-            <Textarea
-              value={text}
-              autoFocus
-              maxLength={LIMITS.answer}
-              aria-invalid={missing || undefined}
-              onChange={(event) => setText(event.target.value)}
-            />
-          </label>
-          {missing && (
-            <p role="alert" className="text-sm leading-5 text-destructive">
-              Say what should change.
-            </p>
-          )}
-          <Button type="submit" disabled={order.isPending}>
-            {fix.isError ? 'Try again' : 'Update my list'}
-          </Button>
-          <Button type="button" variant="link" onClick={() => setFixing(false)}>
-            Cancel
-          </Button>
-        </form>
+      <ErrorNote message={correction.error ?? order.error?.message ?? check.error?.message} />
+      {/* Signed off while they were typing: it can't be sent, but it isn't taken from them. */}
+      {correction.open ? (
+        <CorrectionForm
+          correction={correction}
+          ownerName={ownerName}
+          action="Update my list"
+          disabled={order.isPending}
+          send={() => correction.send(order.reset)}
+        />
+      ) : signedOff ? null : correction.draft ? (
+        <KeptCorrection correction={correction} start={start} />
       ) : (
         <div className="flex flex-col gap-2">
           {!checked && (
@@ -335,7 +319,7 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
               {check.isPending ? 'Saving…' : 'Yes, that’s my list'}
             </Button>
           )}
-          <Button variant="link" onClick={() => setFixing(true)}>
+          <Button variant="link" autoFocus={correction.said !== null} onClick={start}>
             Something’s wrong or missing
           </Button>
         </div>

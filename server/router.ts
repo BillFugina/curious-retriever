@@ -31,6 +31,8 @@ import { ownerProcedure, protectedProcedure, publicProcedure, router } from './t
 const byId = z.object({ id: z.uuid() })
 const version = byId.extend({ version: z.number().int().positive() })
 const part = version.extend({ key: z.enum(ALL_KEYS) })
+/** The correction that was kept when they started this one. */
+const seen = z.string().max(LIMITS.answer)
 const shownLine = z.object({ label: z.string().max(120), text: z.string().max(2000) })
 
 /**
@@ -223,8 +225,23 @@ const clientRouter = router({
       await alerts.partChecked(ctx.deps, id)
       return document
     }),
+  saveCorrection: protectedProcedure
+    .input(part.extend({ seen, sent: z.uuid().optional(), draft: z.string().max(LIMITS.answer) }))
+    .mutation(async ({ ctx, input: { id, ...which } }) => {
+      const document = await documents.saveCorrection(ctx.deps, ctx.user.id, id, which)
+      // Deleting the last one can be what makes it ready to sign off.
+      if (!which.draft.trim()) await alerts.partChecked(ctx.deps, id)
+      return document
+    }),
   fixPart: protectedProcedure
-    .input(part.extend({ correction: z.string().trim().min(1, 'Say what should change.').max(LIMITS.answer) }))
+    .input(
+      part.extend({
+        seen: seen.optional(),
+        sent: z.uuid().optional(),
+        revision: z.number().int().positive().optional(),
+        correction: z.string().trim().min(1, 'Say what should change.').max(LIMITS.answer),
+      }),
+    )
     .mutation(({ ctx, input: { id, ...which } }) => documents.fixPart(ctx.deps, ctx.user.id, id, which)),
 })
 

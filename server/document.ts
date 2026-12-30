@@ -1,10 +1,12 @@
 import { TRPCError } from '@trpc/server'
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
+import { and, asc, eq, exists, inArray, isNull, or, sql } from 'drizzle-orm'
 import { reviseDocument, writeDocument, type Source } from './agent/writer.js'
 import type { Model } from './agent/model.js'
 import { schema } from './db/client.js'
-import { documentVersion, latestDocument, versionsOf, type StoredDocument } from './document-store.js'
-import { alone, budgetOf, interviewRow, loadState, spend, transcriptFor } from './interview.js'
+import type { Fixing } from './db/schema.js'
+import { documentVersion, latestDocument, settled, versionsOf, type StoredDocument } from './document-store.js'
+import { alone, BUSY_MS, budgetOf, interviewRow, loadState, spend, transcriptFor } from './interview.js'
 import { LIMITS } from './inputs.js'
 import { toMarkdown } from './markdown.js'
 import type { ProjectKind } from './app-summary.js'
@@ -23,13 +25,18 @@ type Row = Awaited<ReturnType<typeof interviewRow>> & object
 const overBudget = (deps: Deps, row: Row) => row.costMicros >= budgetOf(deps) * 1e6
 const busy = (row: Row) => Boolean(row.busyUntil && row.busyUntil > new Date())
 
-export type ClientDocument = { ownerName: string; kind: ProjectKind } & (
+/** `at` is when it was read, so a page can tell the newer of two. */
+export type ClientDocument = { ownerName: string; kind: ProjectKind; at: number } & (
   | { stage: 'none' | 'unwritten' | 'writing' | 'unavailable' | 'budget' }
   | {
       stage: 'written'
       version: number
       signedOff: boolean
-      parts: { key: PartKey; lines: Line[]; revision: number; checked: boolean }[]
+      /** The correction being made right now, perhaps from before a reload. */
+      updating: { key: PartKey; words: string } | null
+      /** The ids of the corrections made, so a page that lost the answer can tell its own went through. */
+      made: string[]
+      parts: { key: PartKey; lines: Line[]; revision: number; checked: boolean; draft: string }[]
     }
 )
 
@@ -37,17 +44,23 @@ const forClient = (document: StoredDocument) => ({
   stage: 'written' as const,
   version: document.version,
   signedOff: Boolean(document.signedOffAt),
-  parts: document.list.map(({ key, lines, revision, checkedAt }) => ({
+  updating:
+    document.fixing && document.fixing.until > Date.now()
+      ? { key: document.fixing.key, words: document.fixing.words }
+      : null,
+  made: document.made,
+  parts: document.list.map(({ key, lines, revision, checkedAt, draft }) => ({
     key,
     lines,
     revision,
     checked: Boolean(checkedAt),
+    draft,
   })),
 })
 
 export async function clientDocument(deps: Deps, clientId: string, projectId: string): Promise<ClientDocument> {
   const { ownerName, kind } = await clientProject(deps.db, clientId, projectId)
-  const who = { ownerName, kind }
+  const who = { ownerName, kind, at: Date.now() }
   const row = await interviewRow(deps, projectId)
   // A trial ends in a one-page summary, never in the document.
   if (row?.status !== 'finished' || (await trialOf(deps.db, projectId))) return { ...who, stage: 'none' }
@@ -95,7 +108,8 @@ async function writeVersion(deps: Deps, projectId: string) {
   await alone(deps, projectId, async (row) => {
     if (row.status !== 'finished' || overBudget(deps, row)) return
     if (await documentVersion(deps.db, projectId, row.round)) return
-    const { parts, records, app } = await draft({ ...deps, model }, projectId, await latestDocument(deps.db, projectId))
+    const before = await latestDocument(deps.db, projectId)
+    const { parts, records, app } = await draft({ ...deps, model }, projectId, before)
     const version = row.round
     const keys = keysFor(app ? 'changes' : 'new')
     // Parts first: the version exists once its own row does.
@@ -103,7 +117,24 @@ async function writeVersion(deps: Deps, projectId: string) {
       .insert(prdPart)
       .values(keys.map((key) => ({ projectId, version, key, lines: parts[key] ?? [] })))
       .onConflictDoNothing()
-    await deps.db.insert(prd).values({ projectId, version, records, app })
+    // What the client hadn't finished when the interview was opened again is still theirs to finish. The
+    // database moves it, so their words can't turn up in an error the owner reads, and no copy is left
+    // behind that they couldn't delete.
+    const kept = deps.db
+      .select({ drafts: prd.drafts })
+      .from(prd)
+      .where(thisVersion(projectId, before?.version ?? 0))
+    const moved = deps.db.$with('moved').as(
+      deps.db
+        .update(prd)
+        .set({ drafts: {}, fixing: null })
+        .where(thisVersion(projectId, before?.version ?? 0))
+        .returning({ version: prd.version }),
+    )
+    await deps.db
+      .with(moved)
+      .insert(prd)
+      .values({ projectId, version, records, app, drafts: sql`coalesce((${kept}), '{}'::jsonb)` })
   })
 }
 
@@ -126,7 +157,126 @@ async function openVersion(deps: Deps, projectId: string, row: Row, version: num
 const thisPart = (projectId: string, version: number, key: PartKey) =>
   and(eq(prdPart.projectId, projectId), eq(prdPart.version, version), eq(prdPart.key, key))
 
+/** What the client says about a part, and what was kept there when they said it. */
+type Said = { version: number; key: PartKey; seen: string }
+
+const thisVersion = (projectId: string, version: number) => and(eq(prd.projectId, projectId), eq(prd.version, version))
+
+/** A list of changes is corrected as a whole. */
+function correctable(kind: ProjectKind, key: PartKey) {
+  if (kind === 'changes' && key !== 'changes') throw refuse('The document has moved on.')
+}
+
+/**
+ * Keeps what the client has typed about a part, so they can finish it later. Blank deletes it.
+ *
+ * It doesn't wait its turn, so it works while a correction is being made. One
+ * statement checks and writes, on the row that signing off writes too, so it
+ * can't land on a signed version or over words typed in another tab.
+ */
+async function keepDraft(
+  deps: Deps,
+  projectId: string,
+  { version, key, seen }: Said,
+  words: string,
+  { sent, fixing }: { sent?: string; fixing?: Fixing } = {},
+) {
+  const one = { one: sql`1` }
+  // Or just opened again: until the next version is written, what they typed can still go into it.
+  const open = deps.db
+    .select(one)
+    .from(interview)
+    .where(
+      and(
+        eq(interview.projectId, projectId),
+        or(
+          and(eq(interview.status, 'finished'), eq(interview.round, version)),
+          and(eq(interview.status, 'open'), eq(interview.round, version + 1)),
+        ),
+      ),
+    )
+  const part = deps.db
+    .select(one)
+    .from(prdPart)
+    .where(thisPart(projectId, version, key))
+  const kept = await deps.db
+    .update(prd)
+    .set({
+      drafts: words
+        ? sql`${prd.drafts} || ${JSON.stringify({ [key]: words })}::jsonb`
+        : sql`${prd.drafts} - ${key}::text`,
+      // One still being made keeps its place. One that was cut short goes, and its copy of their words with it.
+      fixing: sql`case when (${prd.fixing}->>'until')::bigint > ${Date.now()}::bigint
+        then ${prd.fixing} else ${fixing ? sql`${JSON.stringify(fixing)}::jsonb` : sql`null`} end`,
+    })
+    .where(
+      and(
+        thisVersion(projectId, version),
+        isNull(prd.signedOffAt),
+        inArray(sql`coalesce(${prd.drafts}->>${key}::text, '')`, [seen, words]),
+        // One already made has nothing left to keep.
+        sent ? sql`not ${prd.made} @> ${JSON.stringify([sent])}::jsonb` : undefined,
+        exists(part),
+        exists(open),
+      ),
+    )
+    .returning({ version: prd.version })
+  if (kept.length) return
+  const row = await interviewRow(deps, projectId)
+  const document = row && (await openVersion(deps, projectId, row, version))
+  if (!document?.list.some((p) => p.key === key)) throw refuse('The document has moved on.')
+  if (sent && document.made.includes(sent)) return
+  throw new TRPCError({
+    code: 'CONFLICT',
+    message: 'This correction has changed since, maybe in another tab. Have a look, then try again.',
+  })
+}
+
+export async function saveCorrection(
+  deps: Deps,
+  clientId: string,
+  projectId: string,
+  { draft, sent, ...said }: Said & { draft: string; sent?: string },
+) {
+  const { kind } = await clientProject(deps.db, clientId, projectId)
+  correctable(kind, said.key)
+  await keepDraft(deps, projectId, said, draft.trim(), { sent })
+  return clientDocument(deps, clientId, projectId)
+}
+
 const unmarked = (lines: Line[]) => lines.map(({ label, text }) => ({ label, text }))
+
+/**
+ * Marks parts as right, unless one has a correction waiting. The version's row
+ * is held while it does, so a correction saved from another tab comes before or after.
+ */
+async function confirm(deps: Deps, projectId: string, version: number, keys: PartKey[]) {
+  const ready = deps.db.$with('ready').as(
+    deps.db
+      .select({ version: prd.version })
+      .from(prd)
+      .where(and(thisVersion(projectId, version), ...keys.map((key) => sql`${prd.drafts}->>${key}::text is null`)))
+      .for('update'),
+  )
+  const confirmed = await deps.db
+    .with(ready)
+    .update(prdPart)
+    .set({
+      checkedAt: new Date(),
+      lines: sql`(select coalesce(jsonb_agg(line - 'changed' order by n), '[]'::jsonb)
+        from jsonb_array_elements(${prdPart.lines}) with ordinality as l(line, n))`,
+    })
+    .where(
+      and(
+        eq(prdPart.projectId, projectId),
+        eq(prdPart.version, version),
+        inArray(prdPart.key, keys),
+        exists(deps.db.select().from(ready)),
+      ),
+    )
+    .returning({ key: prdPart.key })
+  if (!confirmed.length) throw refuse('You started a correction here. Finish it or delete it first.')
+}
 
 export async function checkPart(
   deps: Deps,
@@ -140,10 +290,7 @@ export async function checkPart(
     const part = document.list.find((p) => p.key === key)
     // Rewritten since it was on their screen: show it again instead.
     if (!part || part.revision !== revision) return
-    await deps.db
-      .update(prdPart)
-      .set({ checkedAt: new Date(), lines: unmarked(part.lines) })
-      .where(thisPart(projectId, version, key))
+    await confirm(deps, projectId, version, [key])
   })
   return clientDocument(deps, clientId, projectId)
 }
@@ -194,12 +341,12 @@ export async function checkList(
     if (document.list.some((p) => seen.get(p.key) !== p.revision)) {
       throw refuse('The list has changed. Have another look.')
     }
-    for (const part of document.list) {
-      await deps.db
-        .update(prdPart)
-        .set({ checkedAt: new Date(), lines: unmarked(part.lines) })
-        .where(thisPart(projectId, version, part.key))
-    }
+    await confirm(
+      deps,
+      projectId,
+      version,
+      document.list.map((p) => p.key),
+    )
   })
   return clientDocument(deps, clientId, projectId)
 }
@@ -208,52 +355,109 @@ export async function fixPart(
   deps: Deps,
   clientId: string,
   projectId: string,
-  { version, key, correction }: { version: number; key: PartKey; correction: string },
+  {
+    version,
+    key,
+    correction,
+    seen,
+    sent = randomUUID(),
+    revision,
+  }: {
+    version: number
+    key: PartKey
+    correction: string
+    /** Missing from a page opened before corrections were kept. It has no way to show one, so it gets none. */
+    seen?: string
+    /** The page's own id for this correction, the same when it is sent again. */
+    sent?: string
+    /** What the part was at on their screen. Missing from an older page too. */
+    revision?: number
+  },
 ) {
-  await clientProject(deps.db, clientId, projectId)
-  const { model } = deps
-  if (!model) throw refuse('The document can’t be changed yet.')
-  await alone(deps, projectId, async (row) => {
-    const document = await openVersion(deps, projectId, row, version)
-    if (!document.list.some((p) => p.key === key)) throw refuse('The document has moved on.')
-    if (overBudget(deps, row)) throw refuse('Changes are paused. Please tell the person who invited you.')
-    if (document.corrections.length >= LIMITS.corrections) {
-      throw refuse('That’s as many changes as this document takes. Please tell the person who invited you.')
-    }
-    const revised = await reviseDocument(model, {
-      ...(await sourceFor(deps, projectId)),
-      // The app as it was when this list was written, whatever has been confirmed since.
-      ...(document.app && { app: document.app }),
-      parts: document.parts,
-      reading: key,
-      correction,
-      earlier: document.corrections,
-    })
-    await spend(deps, projectId, revised.costUsd)
-    if (!revised.ok) throw failed()
-
-    const changed = document.list.flatMap((part) => {
-      const lines = revised.value[part.key]
-      if (!lines || JSON.stringify(lines) === JSON.stringify(unmarked(part.lines))) return []
-      const had = new Set(part.lines.map((l) => `${l.label}\n${l.text}`))
-      const marked = lines.map((l) => (had.has(`${l.label}\n${l.text}`) ? l : { ...l, changed: true }))
-      return [{ projectId, version, key: part.key, lines: marked, revision: part.revision + 1, checkedAt: null }]
-    })
-    if (!changed.length) throw refuse('That didn’t change what we wrote. Say what should be different.')
-    // One statement, so a correction that touches several parts is all there or none of it.
+  const { kind } = await clientProject(deps.db, clientId, projectId)
+  correctable(kind, key)
+  const fixing = { id: sent, run: randomUUID(), key, words: correction, until: Date.now() + BUSY_MS }
+  // Before anything that can fail or be cut short, so their words are never lost.
+  if (seen !== undefined) await keepDraft(deps, projectId, { version, key, seen }, correction, { sent, fixing })
+  try {
+    const { model } = deps
+    if (!model) throw refuse('The document can’t be changed yet.')
+    await alone(deps, projectId, (row) => correct({ ...deps, model }, projectId, row, version, fixing, revision))
+  } finally {
     await deps.db
+      .update(prd)
+      .set({ fixing: null })
+      .where(and(thisVersion(projectId, version), sql`${prd.fixing}->>'run' = ${fixing.run}`))
+  }
+  return clientDocument(deps, clientId, projectId)
+}
+
+async function correct(
+  deps: Deps & { model: Model },
+  projectId: string,
+  row: Row,
+  version: number,
+  fixing: Fixing,
+  revision?: number,
+) {
+  const { id, key, words: correction } = fixing
+  const document = await openVersion(deps, projectId, row, version)
+  const part = document.list.find((p) => p.key === key)
+  if (!part) throw refuse('The document has moved on.')
+  // Sent again because the answer never arrived, though it was made.
+  if (document.made.includes(id)) return
+  // "Remove the second one" may mean another line by now. Their words are kept, and they say when.
+  if (revision !== undefined && part.revision !== revision) {
+    throw new TRPCError({ code: 'CONFLICT', message: 'This part has changed since. Have a look, then try again.' })
+  }
+  if (overBudget(deps, row)) throw refuse('Changes are paused. Please tell the person who invited you.')
+  if (document.corrections.length >= LIMITS.corrections) {
+    throw refuse('That’s as many changes as this document takes. Please tell the person who invited you.')
+  }
+  // Its turn now, whichever was sent first.
+  await deps.db.update(prd).set({ fixing }).where(thisVersion(projectId, version))
+  const revised = await reviseDocument(deps.model, {
+    ...(await sourceFor(deps, projectId)),
+    // The app as it was when this list was written, whatever has been confirmed since.
+    ...(document.app && { app: document.app }),
+    parts: document.parts,
+    reading: key,
+    correction,
+    earlier: document.corrections,
+  })
+  await spend(deps, projectId, revised.costUsd)
+  if (!revised.ok) throw failed()
+
+  const changed = document.list.flatMap((part) => {
+    const lines = revised.value[part.key]
+    if (!lines || JSON.stringify(lines) === JSON.stringify(unmarked(part.lines))) return []
+    const had = new Set(part.lines.map((l) => `${l.label}\n${l.text}`))
+    const marked = lines.map((l) => (had.has(`${l.label}\n${l.text}`) ? l : { ...l, changed: true }))
+    return [{ projectId, version, key: part.key, lines: marked, revision: part.revision + 1, checkedAt: null }]
+  })
+  if (!changed.length) throw refuse('That didn’t change what we wrote. Say what should be different.')
+  // One statement, so a correction is made, noted and no longer waiting, or none of it.
+  const rewritten = deps.db.$with('rewritten').as(
+    deps.db
       .insert(prdPart)
       .values(changed)
       .onConflictDoUpdate({
         target: [prdPart.projectId, prdPart.version, prdPart.key],
         set: { lines: sql`excluded.lines`, revision: sql`excluded.revision`, checkedAt: null },
       })
-    await deps.db
-      .update(prd)
-      .set({ corrections: [...document.corrections, correction] })
-      .where(and(eq(prd.projectId, projectId), eq(prd.version, version)))
-  })
-  return clientDocument(deps, clientId, projectId)
+      .returning({ key: prdPart.key }),
+  )
+  await deps.db
+    .with(rewritten)
+    .update(prd)
+    .set({
+      corrections: [...document.corrections, correction],
+      made: [...document.made, id],
+      // Only the words that were used: something typed since is still unfinished.
+      drafts: sql`case when ${prd.drafts}->>${key}::text = ${correction}
+        then ${prd.drafts} - ${key}::text else ${prd.drafts} end`,
+    })
+    .where(thisVersion(projectId, version))
 }
 
 /** What the owner sees of the document, and what they can do with it. */
@@ -274,7 +478,7 @@ export async function ownerDocument(deps: Deps, ownerId: string, projectId: stri
       ? {
           version: found.version,
           signedOffAt: found.signedOffAt,
-          checked: found.list.filter((p) => p.checkedAt).length,
+          checked: found.list.filter(settled).length,
           total: found.list.length,
           parts: found.list.map(({ key, lines }) => ({ key, lines })),
         }
@@ -294,7 +498,7 @@ const day = (date: Date) =>
 function statusOf(document: StoredDocument) {
   const version = `Version ${document.version}`
   if (document.signedOffAt) return `${version}, signed off ${day(document.signedOffAt)}`
-  const checked = document.list.filter((p) => p.checkedAt).length
+  const checked = document.list.filter(settled).length
   if (checked === document.list.length) return `${version}, checked by the client, not signed off`
   if (document.list.some((p) => p.key === 'changes')) return `${version}, not confirmed by the client yet`
   return `${version}, not checked yet: the client has confirmed ${checked} of ${document.list.length} parts`
@@ -344,11 +548,15 @@ export async function signOff(deps: Deps, ownerId: string, projectId: string, ve
   await ownProject(deps.db, ownerId, projectId)
   await alone(deps, projectId, async (row) => {
     const document = await openVersion(deps, projectId, row, version)
-    if (document.list.some((p) => !p.checkedAt)) throw refuse('Your client hasn’t checked every part yet.')
-    await deps.db
+    const unchecked = refuse('Your client hasn’t checked every part yet.')
+    if (!document.list.every(settled)) throw unchecked
+    // Asked again as it is signed, since a client can start a correction at any time.
+    const signed = await deps.db
       .update(prd)
       .set({ signedOffAt: new Date() })
-      .where(and(eq(prd.projectId, projectId), eq(prd.version, version), isNull(prd.signedOffAt)))
+      .where(and(thisVersion(projectId, version), isNull(prd.signedOffAt), eq(prd.drafts, {})))
+      .returning({ version: prd.version })
+    if (!signed.length) throw unchecked
   })
   return ownerDocument(deps, ownerId, projectId)
 }
