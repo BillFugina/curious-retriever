@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { trpc } from '@/lib/trpc'
@@ -12,24 +12,30 @@ export type Written = Extract<ClientDocument, { stage: 'written' }>
 
 /**
  * Every step returns the document as it now stands, so the page just shows it.
- * They go one at a time, and an older answer still on its way is dropped, so
- * nothing newer can be put back to how it was.
+ * They go one at a time, and an older answer never replaces a newer one: a read
+ * still on its way is dropped, and one that arrived during the step is read again.
  */
 export function useStep(id: string) {
   const queries = useQueryClient()
-  const onSuccess = async (next: ClientDocument) => {
+  const onMutate = () => Date.now()
+  const onSuccess = async (next: ClientDocument, _: unknown, started: number) => {
+    const read = queries.getQueryState(trpc.client.document.queryKey({ id }))?.dataUpdatedAt ?? 0
+    if (read > started) return onError()
     await queries.cancelQueries(trpc.client.document.queryFilter({ id }))
     queries.setQueryData(trpc.client.document.queryKey({ id }), next)
   }
   const onError = () => queries.invalidateQueries(trpc.client.document.queryFilter({ id }))
-  return { onSuccess, onError, scope: { id: `document-${id}` } }
+  return { onMutate, onSuccess, onError, scope: { id: `document-${id}` } }
 }
+
+/** Keeps this document on the page while a form is open in it, or lets go of it. */
+export type Hold = (view: Written | null) => void
 
 /**
  * What the client says is wrong with one part. The server keeps their words
  * until the correction is made or they delete it.
  */
-export function useCorrection(id: string, view: Written, part: Written['parts'][number]) {
+export function useCorrection(id: string, view: Written, part: Written['parts'][number], hold: Hold) {
   const step = useStep(id)
   const save = useMutation(trpc.client.saveCorrection.mutationOptions(step))
   const fix = useMutation(trpc.client.fixPart.mutationOptions(step))
@@ -38,16 +44,21 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   const [missing, setMissing] = useState(false)
   /** The kept words the form started from, or last sent. */
   const [known, setKnown] = useState('')
-  const [sent, setSent] = useState<{ words: string; after: number } | null>(null)
+  const [sent, setSent] = useState<{ id: string; words: string } | null>(null)
   /** What just happened, for a screen reader. Null until they put the form away. */
   const [said, setSaid] = useState<string | null>(null)
   const which = { id, version: view.version, key: part.key, seen: part.draft }
 
   // The answer can be lost on the way back, on a phone that slept, though the correction was made.
-  if (sent && view.made.count > sent.after && view.made.last === sent.words && text.trim() === sent.words) {
+  if (sent && view.made.includes(sent.id) && text.trim() === sent.words) {
     setSent(null)
     setOpen(false)
   }
+  useEffect(() => {
+    if (!open) return
+    hold(view)
+    return () => hold(null)
+  }, [open, view, hold])
 
   const store = (draft: string, then: () => void) => {
     fix.reset()
@@ -99,9 +110,10 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
       setMissing(false)
       save.reset()
       setKnown(words)
-      setSent({ words, after: view.made.count })
+      const again = sent?.words === words ? sent : { id: crypto.randomUUID(), words }
+      setSent(again)
       fix.mutate(
-        { ...which, correction: words, after: view.made.count },
+        { ...which, correction: words, sent: again.id },
         {
           onSuccess: () => {
             setOpen(false)

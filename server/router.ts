@@ -237,7 +237,7 @@ const clientRouter = router({
     .input(
       part.extend({
         seen: seen.optional(),
-        after: z.number().int().min(0).optional(),
+        sent: z.uuid().optional(),
         correction: z.string().trim().min(1, 'Say what should change.').max(LIMITS.answer),
       }),
     )

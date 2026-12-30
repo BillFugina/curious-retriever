@@ -13,6 +13,7 @@ import {
   KeptCorrection,
   useCorrection,
   useStep,
+  type Hold,
   type Written,
 } from '@/pages/client/correction'
 import { Working } from '@/pages/client/working'
@@ -32,12 +33,14 @@ export function Review({ id, closing }: { id: string; closing: string }) {
   const write = useMutation(trpc.client.writeDocument.mutationOptions(step))
   const [opened, setOpened] = useState<PartKey | null>(null)
   const [left, setLeft] = useState(false)
+  const [held, setHeld] = useState<Written | null>(null)
 
   if (!found.data) {
     if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
     return <Screen title="One moment…" />
   }
-  const view = found.data
+  // What they are typing stays on the page, even if the owner has just opened the interview again.
+  const view = found.data.stage === 'written' ? found.data : (held ?? found.data)
   const { ownerName } = view
   const changes = view.kind === 'changes'
 
@@ -76,7 +79,7 @@ export function Review({ id, closing }: { id: string; closing: string }) {
     )
   }
 
-  if (changes) return <ChangeList id={id} view={view} leave={() => setLeft(true)} />
+  if (changes) return <ChangeList id={id} view={view} hold={setHeld} leave={() => setLeft(true)} />
 
   // The part they opened, or the one being corrected, or else the next one still to check.
   const current =
@@ -84,7 +87,17 @@ export function Review({ id, closing }: { id: string; closing: string }) {
     (view.signedOff ? undefined : view.parts.find((p) => !p.checked))
   if (!current) return <AllChecked view={view} open={setOpened} />
 
-  return <Checking key={current.key} id={id} view={view} part={current} open={setOpened} leave={() => setLeft(true)} />
+  return (
+    <Checking
+      key={current.key}
+      id={id}
+      view={view}
+      part={current}
+      hold={setHeld}
+      open={setOpened}
+      leave={() => setLeft(true)}
+    />
+  )
 }
 
 function Progress({ parts, at }: { parts: Part[]; at: PartKey }) {
@@ -114,18 +127,20 @@ function Checking({
   id,
   view,
   part,
+  hold,
   open,
   leave,
 }: {
   id: string
   view: Written
   part: Part
+  hold: Hold
   open: (key: PartKey | null) => void
   leave: () => void
 }) {
   const step = useStep(id)
   const check = useMutation(trpc.client.checkPart.mutationOptions(step))
-  const correction = useCorrection(id, view, part)
+  const correction = useCorrection(id, view, part, hold)
 
   const which = { id, version: view.version, key: part.key }
   const changed = part.lines.some((l) => l.changed)
@@ -134,6 +149,7 @@ function Checking({
   // Stay on this part, whatever the correction or another tab changes.
   const start = () => {
     open(part.key)
+    check.reset()
     correction.start()
   }
   const toOthers = (

@@ -23,12 +23,12 @@ const requirements = () => ({
   version: 1,
   signedOff: false,
   updating: null as { key: string; words: string } | null,
-  made: { count: 0, last: '' },
+  made: [] as string[],
   parts: [part('problem', 'Orders get lost.'), part('goals', 'Fewer mistakes.')],
 })
 const changes = () => ({ ...requirements(), kind: 'changes', parts: [part('changes', 'Text me.', true)] })
 
-type Sent = { draft: string; correction: string; key: string; seen: string }
+type Sent = { draft: string; correction: string; key: string; seen: string; sent: string }
 
 describe('a correction the client is typing', () => {
   let box: HTMLElement
@@ -54,17 +54,19 @@ describe('a correction the client is typing', () => {
     if (step !== 'client.document') {
       const input = superjson.deserialize<Sent>(JSON.parse(String(init!.body))[0])
       sent.push({ step, input })
-      const mine = document_.parts.find((p) => p.key === input.key)!
+      const mine = document_.parts.find((p) => p.key === input.key) ?? document_.parts[0]!
       const no = (message: string) => {
         const error = superjson.serialize({ message, code: -32603, data: {} })
         return new Response(JSON.stringify([{ error }]), { status: 500 })
       }
-      if (![input.seen, input.draft ?? input.correction].includes(mine.draft)) return no('This has changed since.')
+      if (input.seen !== undefined && ![input.seen, input.draft ?? input.correction].includes(mine.draft)) {
+        return no('This has changed since.')
+      }
       if (step === 'client.fixPart') mine.draft = input.correction
       if (refused.includes(step)) return no('That didn’t work. Try again.')
       if (step === 'client.saveCorrection') mine.draft = input.draft.trim()
       if (step === 'client.fixPart') {
-        document_.made = { count: document_.made.count + 1, last: input.correction }
+        document_.made = [...document_.made, input.sent]
         fixed(mine)
       }
     }
@@ -264,7 +266,7 @@ describe('a correction the client is typing', () => {
     await press('Update this part')
     await shows('That didn’t work')
     await type('Cakes and pies')
-    document_.made = { count: 1, last: 'Cakes too' }
+    document_.made = [sent.at(-1)!.input.sent]
     document_.parts[1]!.checked = true
     fixed(document_.parts[0]!)
     await refetch(1)
@@ -280,6 +282,52 @@ describe('a correction the client is typing', () => {
     await act(async () => queryClient.invalidateQueries())
     await shows('Bill has signed it off')
     expect(field().value).toBe('Call me')
+  })
+
+  it('stays with them when it can’t be saved and the interview was opened again', async () => {
+    refused = ['client.saveCorrection']
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    document_.stage = 'none'
+    await press('Finish this later')
+    await shows('That didn’t work')
+    expect(field().value).toBe('Cakes too')
+    // Once they let go of it, the page moves on.
+    await type('')
+    await press('Cancel')
+    await shows('That’s everything')
+  })
+
+  it('isn’t undone by the late answer to something done before it', async () => {
+    await visit()
+    let arrive = () => {}
+    onTheWay = () => new Promise((resolve) => (arrive = resolve))
+    await press('Yes, that’s right')
+    // Another tab keeps one, and this page has read it by the time the answer comes.
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5)))
+    document_ = { ...requirements(), parts: requirements().parts.map((p) => ({ ...p, draft: 'Cakes too' })) }
+    await act(async () => queryClient.invalidateQueries())
+    await shows('Finish my correction')
+    await act(async () => arrive())
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(box.textContent).toContain('Cakes too')
+  })
+
+  it('says why it can’t be saved, not what went wrong before', async () => {
+    document_ = changes()
+    document_.parts[0]!.lines.push({ label: '', text: 'Call me.' })
+    refused = ['client.orderChanges']
+    await visit()
+    await act(async () => box.querySelector<HTMLElement>('[aria-label^="Move number 1"]')!.click())
+    await press('Move down')
+    await shows('That didn’t work')
+    await press('Something’s wrong or missing')
+    expect(box.textContent).not.toContain('That didn’t work')
+    await type('Text me')
+    document_.parts[0]!.draft = 'From another tab'
+    await press('Finish this later')
+    await shows('This has changed since.')
   })
 
   it('isn’t undone by an older answer that arrives late', async () => {

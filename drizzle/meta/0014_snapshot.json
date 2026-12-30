@@ -1,5 +1,5 @@
 {
-  "id": "8b3acd71-0d9c-49d4-8ed5-c18bc524d99c",
+  "id": "7138ba14-e635-4644-880e-168f5195af82",
   "prevId": "a432ebf2-e226-4217-bc37-5685f3835138",
   "version": "7",
   "dialect": "postgresql",
@@ -2629,6 +2629,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "made": {
+          "name": "made",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         },
         "signed_off_at": {
           "name": "signed_off_at",

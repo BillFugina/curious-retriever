@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
+import { randomUUID } from 'node:crypto'
 import pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ensureAccounts } from '../server/accounts.js'
@@ -227,7 +228,7 @@ describe.skipIf(!url)('the requirements document', () => {
     script.say(new Error('overloaded'))
     await expect(bob.client.fixPart({ ...which, seen: '', correction: 'Dani is missing' })).rejects.toThrow('Try again')
     expect(await part(bob, id, 'users')).toMatchObject({ draft: 'Dani is missing' })
-    expect(await documentFor(bob, id)).toMatchObject({ updating: null, made: { count: 0, last: '' } })
+    expect(await documentFor(bob, id)).toMatchObject({ updating: null, made: [] })
 
     // Something else that takes its turn isn't their correction being made.
     await db.update(schema.interview).set({ busyUntil: new Date(Date.now() + 60_000) })
@@ -242,7 +243,7 @@ describe.skipIf(!url)('the requirements document', () => {
     // The words are gone once used, even when only another part had to change.
     script.say(rewrite([{ key: 'goals', lines: [{ label: '', text: 'Help Dani and Lee' }] }]))
     await bob.client.fixPart(more)
-    expect(await documentFor(bob, id)).toMatchObject({ updating: null, made: { count: 1, last: 'Dani and Lee' } })
+    expect(await documentFor(bob, id)).toMatchObject({ updating: null, made: [expect.any(String)] })
     expect(await part(bob, id, 'users')).toMatchObject({ draft: '', revision: 1 })
     expect(await part(bob, id, 'goals')).toMatchObject({ revision: 2 })
   })
@@ -343,13 +344,62 @@ describe.skipIf(!url)('the requirements document', () => {
     const { id, bob } = await interviewed()
     script.say(written())
     await bob.client.writeDocument({ id })
-    const sent = { id, version: 1, key: 'users' as const, seen: '', after: 0, correction: 'Dani is missing' }
+    const which = { id, version: 1, seen: '', correction: 'Leave out the last line' }
+    const users = { ...which, key: 'users' as const, sent: randomUUID() }
+    // Another tab says the same of another part, and its turn comes second.
+    const goals = { ...which, key: 'goals' as const, sent: randomUUID() }
+    const { respond } = script.model
+    script.model.respond = async (request) => {
+      await expect(bob.client.fixPart(users)).rejects.toThrow('Still working')
+      return respond(request)
+    }
     script.say(rewrite([{ key: 'users', lines: [{ label: 'Dani', text: 'Takes phone orders' }] }]))
-    await bob.client.fixPart(sent)
+    await bob.client.fixPart(users)
+    script.model.respond = respond
     const calls = script.requests.length
-    expect(await bob.client.fixPart(sent)).toMatchObject({ made: { count: 1 }, updating: null })
+    expect(await bob.client.fixPart(users)).toMatchObject({ made: [users.sent], updating: null })
     expect(script.requests).toHaveLength(calls)
     expect(await part(bob, id, 'users')).toMatchObject({ draft: '', revision: 2 })
+
+    script.say(rewrite([{ key: 'goals', lines: [{ label: '', text: 'Fewer mistakes' }] }]))
+    expect(await bob.client.fixPart(goals)).toMatchObject({ made: [users.sent, goals.sent] })
+    expect(await part(bob, id, 'goals')).toMatchObject({ draft: '', revision: 2 })
+  })
+
+  it('says which correction is being made when two were sent together', async () => {
+    const { id, bob } = await interviewed()
+    script.say(written())
+    await bob.client.writeDocument({ id })
+    // The other was sent first, but this one got its turn.
+    const fixing = { id: randomUUID(), key: 'goals' as const, words: 'The other', until: Date.now() + 60_000 }
+    await db.update(schema.prd).set({ fixing })
+    const { respond } = script.model
+    script.model.respond = async (request) => {
+      expect(await documentFor(bob, id)).toMatchObject({ updating: { key: 'users', words: 'This one' } })
+      return respond(request)
+    }
+    script.say(rewrite([{ key: 'users', lines: [{ label: 'Dani', text: 'Takes phone orders' }] }]))
+    await bob.client.fixPart({ id, version: 1, key: 'users', seen: '', correction: 'This one' })
+    expect(await documentFor(bob, id)).toMatchObject({ updating: null, made: [expect.any(String)] })
+  })
+
+  it('can’t be called right just as a correction is saved in another tab', async () => {
+    const { id, bob } = await interviewed()
+    script.say(written())
+    await bob.client.writeDocument({ id })
+    const other = await pool.connect()
+    try {
+      await other.query('begin')
+      await other.query(`update prd set drafts = '{"users": "Dani is missing"}'`)
+      const checked = bob.client.checkPart({ id, version: 1, key: 'users', revision: 1 })
+      const refused = expect(checked).rejects.toThrow('Finish it or delete it')
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      await other.query('commit')
+      await refused
+    } finally {
+      other.release()
+    }
+    expect(await part(bob, id, 'users')).toMatchObject({ checked: false, draft: 'Dani is missing' })
   })
 
   it('works as before for a page opened before corrections were kept', async () => {

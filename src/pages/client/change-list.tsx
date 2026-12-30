@@ -30,6 +30,7 @@ import {
   KeptCorrection,
   useCorrection,
   useStep,
+  type Hold,
   type Written,
 } from '@/pages/client/correction'
 import { Working } from '@/pages/client/working'
@@ -208,20 +209,26 @@ function Fixed({ lines }: { lines: Line[] }) {
 }
 
 /** After an interview about changes: the client orders the list and says it's theirs. */
-export function ChangeList({ id, view, leave }: { id: string; view: Written; leave: () => void }) {
+export function ChangeList({ id, view, hold, leave }: { id: string; view: Written; hold: Hold; leave: () => void }) {
   const step = useStep(id)
   const order = useMutation(trpc.client.orderChanges.mutationOptions(step))
   const check = useMutation(trpc.client.checkList.mutationOptions(step))
   const [said, setSaid] = useState('')
 
   const changes = view.parts.find((p) => p.key === 'changes')!
-  const correction = useCorrection(id, view, changes)
+  const correction = useCorrection(id, view, changes, hold)
   // While a move is being saved, the screen shows where they put it.
   const lines = order.isPending ? (order.variables.lines as Line[]) : changes.lines
   const others = view.parts.filter((p) => p.key !== 'changes' && (p.key === 'keep' || p.lines.length))
   const checked = view.parts.every((p) => p.checked)
   const { ownerName, signedOff } = view
 
+  // What went wrong before it is over, and would hide what goes wrong with this.
+  const start = () => {
+    if (order.isError) order.reset()
+    if (check.isError) check.reset()
+    correction.start()
+  }
   const move = (from: number, to: number) => {
     setSaid(`Moved to number ${to + 1}.`)
     check.reset()
@@ -283,7 +290,7 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
           <PartLines lines={part.lines} />
         </section>
       ))}
-      <ErrorNote message={order.error?.message ?? check.error?.message ?? correction.error} />
+      <ErrorNote message={correction.error ?? order.error?.message ?? check.error?.message} />
       {/* Signed off while they were typing: it can't be sent, but it isn't taken from them. */}
       {correction.open ? (
         <CorrectionForm
@@ -293,7 +300,7 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
           send={() => correction.send(order.reset)}
         />
       ) : signedOff ? null : correction.draft ? (
-        <KeptCorrection correction={correction} start={correction.start} />
+        <KeptCorrection correction={correction} start={start} />
       ) : (
         <div className="flex flex-col gap-2">
           {!checked && (
@@ -310,7 +317,7 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
               {check.isPending ? 'Saving…' : 'Yes, that’s my list'}
             </Button>
           )}
-          <Button variant="link" autoFocus={correction.said !== null} onClick={correction.start}>
+          <Button variant="link" autoFocus={correction.said !== null} onClick={start}>
             Something’s wrong or missing
           </Button>
         </div>

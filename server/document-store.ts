@@ -28,6 +28,7 @@ export interface StoredDocument {
   corrections: string[]
   /** The correction being made now. For the client alone, like the drafts. */
   fixing: Fixing | null
+  made: string[]
   signedOffAt: Date | null
   createdAt: Date
   list: StoredPart[]

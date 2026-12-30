@@ -348,6 +348,9 @@ describe.skipIf(!url)('changes to an app that exists', () => {
       'moved on',
     )
     // Only the list has somewhere on the page to finish one.
+    const calls = script.requests.length
+    await expect(client.fixPart({ id, version: 1, key: 'keep', correction: 'x' })).rejects.toThrow('moved on')
+    expect(script.requests).toHaveLength(calls)
     await expect(client.saveCorrection({ id, version: 1, key: 'keep', seen: '', draft: 'x' })).rejects.toThrow(
       'moved on',
     )

@@ -566,8 +566,8 @@ export const exchange = pgTable(
   (t) => [primaryKey({ columns: [t.projectId, t.number] })],
 )
 
-/** `until` is in milliseconds since 1970. */
-export type Fixing = { key: PartKey; words: string; until: number }
+/** `id` is made up by the page that sent it. `until` is in milliseconds since 1970. */
+export type Fixing = { id: string; key: PartKey; words: string; until: number }
 
 /** The requirements document. One version per round of the interview. */
 export const prd = pgTable(
@@ -589,6 +589,8 @@ export const prd = pgTable(
     drafts: jsonb('drafts').$type<Partial<Record<PartKey, string>>>().notNull().default({}),
     /** The correction being made now. It runs out by itself if that is cut short. */
     fixing: jsonb('fixing').$type<Fixing>(),
+    /** The ids of the corrections made, so one sent twice is made once. */
+    made: jsonb('made').$type<string[]>().notNull().default([]),
     signedOffAt: timestamp('signed_off_at', { withTimezone: true }),
     createdAt: createdAt(),
   },

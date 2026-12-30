@@ -37,7 +37,7 @@ function page({ checked = false, signedOff = false } = {}) {
   return renderToStaticMarkup(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <ChangeList id="00000000-0000-4000-8000-000000000000" view={view as never} leave={() => {}} />
+        <ChangeList id="00000000-0000-4000-8000-000000000000" view={view as never} hold={() => {}} leave={() => {}} />
       </MemoryRouter>
     </QueryClientProvider>,
   )
