@@ -223,6 +223,9 @@ const clientRouter = router({
       await alerts.partChecked(ctx.deps, id)
       return document
     }),
+  saveCorrection: protectedProcedure
+    .input(part.extend({ draft: z.string().max(LIMITS.answer) }))
+    .mutation(({ ctx, input: { id, ...which } }) => documents.saveCorrection(ctx.deps, ctx.user.id, id, which)),
   fixPart: protectedProcedure
     .input(part.extend({ correction: z.string().trim().min(1, 'Say what should change.').max(LIMITS.answer) }))
     .mutation(({ ctx, input: { id, ...which } }) => documents.fixPart(ctx.deps, ctx.user.id, id, which)),

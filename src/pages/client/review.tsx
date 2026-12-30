@@ -1,16 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { LoadProblem } from '@/components/load-problem'
 import { PartLines } from '@/components/part-lines'
 import { ErrorNote, Screen } from '@/components/screen'
 import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
 import { trpc } from '@/lib/trpc'
 import { ChangeList } from '@/pages/client/change-list'
+import { CorrectionForm, KeptCorrection, useCorrection } from '@/pages/client/correction'
 import { Working } from '@/pages/client/working'
-import { LIMITS } from '../../../server/inputs'
 import { partTitle, type PartKey } from '../../../server/parts'
 import type { AppRouter } from '../../../server/router'
 
@@ -31,8 +30,9 @@ export function Review({ id, closing }: { id: string; closing: string }) {
   const step = useStep(id)
   const found = useQuery({
     ...trpc.client.document.queryOptions({ id }),
-    // Someone who reloads while it is being written sees it arrive.
-    refetchInterval: (query) => (query.state.data?.stage === 'writing' ? 5000 : false),
+    // Someone who reloads while it is being written or corrected sees it arrive.
+    refetchInterval: ({ state: { data } }) =>
+      data?.stage === 'writing' || (data?.stage === 'written' && data.updating) ? 5000 : false,
   })
   const write = useMutation(trpc.client.writeDocument.mutationOptions(step))
   const [opened, setOpened] = useState<PartKey | null>(null)
@@ -88,16 +88,7 @@ export function Review({ id, closing }: { id: string; closing: string }) {
     view.parts.find((p) => p.key === opened) ?? (view.signedOff ? undefined : view.parts.find((p) => !p.checked))
   if (!current) return <AllChecked view={view} open={setOpened} />
 
-  return (
-    <Checking
-      key={`${current.key}-${current.revision}`}
-      id={id}
-      view={view}
-      part={current}
-      open={setOpened}
-      leave={() => setLeft(true)}
-    />
-  )
+  return <Checking key={current.key} id={id} view={view} part={current} open={setOpened} leave={() => setLeft(true)} />
 }
 
 function Progress({ parts, at }: { parts: Part[]; at: PartKey }) {
@@ -138,40 +129,34 @@ function Checking({
 }) {
   const step = useStep(id)
   const check = useMutation(trpc.client.checkPart.mutationOptions(step))
-  const fix = useMutation(trpc.client.fixPart.mutationOptions(step))
-  const [fixing, setFixing] = useState(false)
-  const [text, setText] = useState('')
-  const [missing, setMissing] = useState(false)
+  const correction = useCorrection(id, view.version, part)
 
   const which = { id, version: view.version, key: part.key }
   const changed = part.lines.some((l) => l.changed)
   const also = view.parts.filter((p) => p.key !== part.key && !p.checked && p.lines.some((l) => l.changed))
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    if (!text.trim()) return setMissing(true)
-    setMissing(false)
-    // Stay on this part, whichever parts the correction changes.
+  // Stay on this part, whichever parts the correction changes.
+  const send = () => {
     open(part.key)
-    fix.mutate(
-      { ...which, correction: text },
-      {
-        onSuccess: () => {
-          setFixing(false)
-          setText('')
-        },
-      },
-    )
+    correction.send()
   }
+  const toOthers = (
+    <Button variant="link" onClick={() => open(null)}>
+      {view.signedOff || view.parts.every((p) => p.checked) ? 'Back to all parts' : 'Go to the next part'}
+    </Button>
+  )
 
-  if (fix.isPending) return <Working title="Updating it…" note="This can take a minute." saved={text} />
+  if (correction.fix.isPending || view.updating) {
+    const saved = correction.fix.isPending ? correction.text : part.draft
+    return <Working title="Updating it…" note="This can take a minute." saved={saved} />
+  }
 
   return (
     <Screen
       title={partTitle(part.key)}
       hint={
-        fixing
-          ? null
+        correction.open
+          ? changed && 'We changed what’s marked below.'
           : view.signedOff
             ? `${view.ownerName} has signed it off.`
             : changed
@@ -179,7 +164,7 @@ function Checking({
               : 'This is what we wrote down from your answers. Is it right, and is anything missing?'
       }
       action={
-        <Button variant="link" onClick={leave}>
+        <Button variant="link" disabled={correction.save.isPending} onClick={() => correction.putAway(leave)}>
           Save and exit
         </Button>
       }
@@ -191,32 +176,19 @@ function Checking({
           We also changed {also.map((p) => `“${partTitle(p.key)}”`).join(', ')}. Please check again.
         </p>
       )}
-      <ErrorNote message={fix.error?.message ?? check.error?.message} />
-      {fixing ? (
-        <form noValidate className="flex flex-col gap-3" onSubmit={submit}>
-          <label className="flex flex-col gap-2">
-            <span className="text-base font-bold">What’s wrong or missing?</span>
-            <Textarea
-              value={text}
-              autoFocus
-              maxLength={LIMITS.answer}
-              aria-invalid={missing || undefined}
-              onChange={(event) => setText(event.target.value)}
-            />
-          </label>
-          {missing && (
-            <p role="alert" className="text-sm leading-5 text-destructive">
-              Say what should change.
-            </p>
-          )}
-          <Button type="submit">{fix.isError ? 'Try again' : 'Update this part'}</Button>
-          <Button type="button" variant="link" onClick={() => setFixing(false)}>
-            Cancel
-          </Button>
-        </form>
+      <ErrorNote message={correction.error ?? check.error?.message} />
+      {correction.open ? (
+        <CorrectionForm correction={correction} action="Update this part" send={send} />
+      ) : view.signedOff ? (
+        toOthers
+      ) : part.draft ? (
+        <div className="flex flex-col gap-2">
+          <KeptCorrection correction={correction} />
+          {part.checked && toOthers}
+        </div>
       ) : (
         <div className="flex flex-col gap-2">
-          {!view.signedOff && !part.checked && (
+          {!part.checked && (
             <Button
               disabled={check.isPending}
               onClick={() => check.mutate({ ...which, revision: part.revision }, { onSuccess: () => open(null) })}
@@ -224,16 +196,10 @@ function Checking({
               {check.isPending ? 'Saving…' : 'Yes, that’s right'}
             </Button>
           )}
-          {!view.signedOff && (
-            <Button variant="link" onClick={() => setFixing(true)}>
-              Something’s wrong or missing
-            </Button>
-          )}
-          {(part.checked || view.signedOff) && (
-            <Button variant="link" onClick={() => open(null)}>
-              {view.signedOff || view.parts.every((p) => p.checked) ? 'Back to all parts' : 'Go to the next part'}
-            </Button>
-          )}
+          <Button variant="link" onClick={correction.start}>
+            Something’s wrong or missing
+          </Button>
+          {part.checked && toOthers}
         </div>
       )}
     </Screen>
@@ -261,7 +227,9 @@ function AllChecked({ view, open }: { view: Written; open: (key: PartKey) => voi
               className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-sm text-left font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring"
             >
               <span>{partTitle(p.key)}</span>
-              <span className="text-[13px] font-bold text-link">✓ Checked</span>
+              <span className="text-[13px] font-bold text-link">
+                {p.draft && !signedOff ? 'Unfinished correction' : '✓ Checked'}
+              </span>
             </button>
           </li>
         ))}

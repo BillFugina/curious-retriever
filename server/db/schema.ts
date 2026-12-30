@@ -595,6 +595,8 @@ export const prdPart = pgTable(
     revision: integer('revision').notNull().default(1),
     /** When the client said it was right. */
     checkedAt: timestamp('checked_at', { withTimezone: true }),
+    /** A correction the client has typed that isn't in the lines yet. Only the client ever sees it. */
+    draft: text('draft').notNull().default(''),
   },
   (t) => [primaryKey({ columns: [t.projectId, t.version, t.key] })],
 )

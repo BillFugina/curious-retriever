@@ -19,15 +19,14 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { PartLines } from '@/components/part-lines'
 import { ErrorNote, Screen } from '@/components/screen'
 import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
-import { Textarea } from '@/components/ui/textarea'
 import { trpc } from '@/lib/trpc'
+import { CorrectionForm, KeptCorrection, useCorrection } from '@/pages/client/correction'
 import { Working } from '@/pages/client/working'
-import { LIMITS } from '../../../server/inputs'
 import { partTitle, type Line } from '../../../server/parts'
 import type { AppRouter } from '../../../server/router'
 
@@ -216,13 +215,10 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
     trpc.client.orderChanges.mutationOptions({ onSuccess, onError, scope: { id: `order-${id}` } }),
   )
   const check = useMutation(trpc.client.checkList.mutationOptions({ onSuccess, onError }))
-  const fix = useMutation(trpc.client.fixPart.mutationOptions({ onSuccess, onError }))
-  const [fixing, setFixing] = useState(false)
-  const [text, setText] = useState('')
-  const [missing, setMissing] = useState(false)
   const [said, setSaid] = useState('')
 
   const changes = view.parts.find((p) => p.key === 'changes')!
+  const correction = useCorrection(id, view.version, changes)
   // While a move is being saved, the screen shows where they put it.
   const lines = order.isPending ? (order.variables.lines as Line[]) : changes.lines
   const others = view.parts.filter((p) => p.key !== 'changes' && (p.key === 'keep' || p.lines.length))
@@ -234,23 +230,11 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
     check.reset()
     order.mutate({ id, version: view.version, lines: arrayMove(lines, from, to) })
   }
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    if (!text.trim()) return setMissing(true)
-    setMissing(false)
-    fix.mutate(
-      { id, version: view.version, key: 'changes', correction: text },
-      {
-        onSuccess: () => {
-          setFixing(false)
-          setText('')
-          order.reset()
-        },
-      },
-    )
-  }
 
-  if (fix.isPending) return <Working title="Updating your list…" note="This can take a minute." saved={text} />
+  if (correction.fix.isPending || view.updating) {
+    const saved = correction.fix.isPending ? correction.text : correction.draft
+    return <Working title="Updating your list…" note="This can take a minute." saved={saved} />
+  }
 
   return (
     <Screen
@@ -269,10 +253,10 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
             : 'Drag an item by its dots to move it.'
       }
       action={
-        signedOff || checked ? (
+        signedOff || (checked && !correction.open) ? (
           <SignOut />
         ) : (
-          <Button variant="link" onClick={leave}>
+          <Button variant="link" disabled={correction.save.isPending} onClick={() => correction.putAway(leave)}>
             Save and exit
           </Button>
         )
@@ -294,31 +278,16 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
           <PartLines lines={part.lines} />
         </section>
       ))}
-      <ErrorNote message={order.error?.message ?? check.error?.message ?? fix.error?.message} />
-      {signedOff ? null : fixing ? (
-        <form noValidate className="flex flex-col gap-3" onSubmit={submit}>
-          <label className="flex flex-col gap-2">
-            <span className="text-base font-bold">What’s wrong or missing?</span>
-            <Textarea
-              value={text}
-              autoFocus
-              maxLength={LIMITS.answer}
-              aria-invalid={missing || undefined}
-              onChange={(event) => setText(event.target.value)}
-            />
-          </label>
-          {missing && (
-            <p role="alert" className="text-sm leading-5 text-destructive">
-              Say what should change.
-            </p>
-          )}
-          <Button type="submit" disabled={order.isPending}>
-            {fix.isError ? 'Try again' : 'Update my list'}
-          </Button>
-          <Button type="button" variant="link" onClick={() => setFixing(false)}>
-            Cancel
-          </Button>
-        </form>
+      <ErrorNote message={order.error?.message ?? check.error?.message ?? correction.error} />
+      {signedOff ? null : correction.open ? (
+        <CorrectionForm
+          correction={correction}
+          action="Update my list"
+          disabled={order.isPending}
+          send={() => correction.send(order.reset)}
+        />
+      ) : correction.draft ? (
+        <KeptCorrection correction={correction} />
       ) : (
         <div className="flex flex-col gap-2">
           {!checked && (
@@ -335,7 +304,7 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
               {check.isPending ? 'Saving…' : 'Yes, that’s my list'}
             </Button>
           )}
-          <Button variant="link" onClick={() => setFixing(true)}>
+          <Button variant="link" onClick={correction.start}>
             Something’s wrong or missing
           </Button>
         </div>

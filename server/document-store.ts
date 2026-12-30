@@ -12,6 +12,8 @@ export interface StoredPart {
   lines: Line[]
   revision: number
   checkedAt: Date | null
+  /** The client's unfinished correction. Never for the owner, the writer or the download. */
+  draft: string
 }
 
 export interface StoredDocument {
@@ -39,7 +41,13 @@ export async function documentVersion(db: Db, projectId: string, version: number
     .where(and(eq(prd.projectId, projectId), eq(prd.version, version)))
   if (!found) return undefined
   const rows = await db
-    .select({ key: prdPart.key, lines: prdPart.lines, revision: prdPart.revision, checkedAt: prdPart.checkedAt })
+    .select({
+      key: prdPart.key,
+      lines: prdPart.lines,
+      revision: prdPart.revision,
+      checkedAt: prdPart.checkedAt,
+      draft: prdPart.draft,
+    })
     .from(prdPart)
     .where(and(eq(prdPart.projectId, projectId), eq(prdPart.version, version)))
   const list = ALL_KEYS.flatMap((key) => rows.filter((r) => r.key === key))
