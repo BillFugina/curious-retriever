@@ -1,1 +1,0 @@
-ALTER TABLE "prd_part" ADD COLUMN "fixing_until" timestamp with time zone;

@@ -15,7 +15,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 import { ALERT_KINDS } from '../alert-kinds.js'
-import { ALL_KEYS, type Line } from '../parts.js'
+import { ALL_KEYS, type Line, type PartKey } from '../parts.js'
 import { PROJECT_KINDS, type AppSummary, type ShownLine } from '../app-summary.js'
 import { TRIAL_STATUSES, type TrialSummary } from '../trial-limits.js'
 
@@ -566,6 +566,9 @@ export const exchange = pgTable(
   (t) => [primaryKey({ columns: [t.projectId, t.number] })],
 )
 
+/** `until` is in milliseconds since 1970. */
+export type Fixing = { key: PartKey; words: string; until: number }
+
 /** The requirements document. One version per round of the interview. */
 export const prd = pgTable(
   'prd',
@@ -578,6 +581,14 @@ export const prd = pgTable(
     app: jsonb('app').$type<ShownLine[]>(),
     /** What the client said was wrong, oldest first. */
     corrections: jsonb('corrections').$type<string[]>().notNull().default([]),
+    /**
+     * Corrections the client has typed that aren't in the lines yet, by part.
+     * Only the client ever sees them. They are here, not on the part, so that
+     * keeping one and signing off can't both happen.
+     */
+    drafts: jsonb('drafts').$type<Partial<Record<PartKey, string>>>().notNull().default({}),
+    /** The correction being made now. It runs out by itself if that is cut short. */
+    fixing: jsonb('fixing').$type<Fixing>(),
     signedOffAt: timestamp('signed_off_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
@@ -595,10 +606,6 @@ export const prdPart = pgTable(
     revision: integer('revision').notNull().default(1),
     /** When the client said it was right. */
     checkedAt: timestamp('checked_at', { withTimezone: true }),
-    /** A correction the client has typed that isn't in the lines yet. Only the client ever sees it. */
-    draft: text('draft').notNull().default(''),
-    /** While a correction to this part is being made. It runs out by itself if that is cut short. */
-    fixingUntil: timestamp('fixing_until', { withTimezone: true }),
   },
   (t) => [primaryKey({ columns: [t.projectId, t.version, t.key] })],
 )

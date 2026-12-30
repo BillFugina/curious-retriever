@@ -1,5 +1,5 @@
 {
-  "id": "c3be20d7-45d0-42f4-935f-3d40a9579ed0",
+  "id": "8b3acd71-0d9c-49d4-8ed5-c18bc524d99c",
   "prevId": "a432ebf2-e226-4217-bc37-5685f3835138",
   "version": "7",
   "dialect": "postgresql",
@@ -2617,6 +2617,19 @@
           "notNull": true,
           "default": "'[]'::jsonb"
         },
+        "drafts": {
+          "name": "drafts",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "fixing": {
+          "name": "fixing",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "signed_off_at": {
           "name": "signed_off_at",
           "type": "timestamp with time zone",
@@ -2701,13 +2714,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "draft": {
-          "name": "draft",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
         }
       },
       "indexes": {},

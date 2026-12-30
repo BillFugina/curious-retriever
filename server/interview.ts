@@ -42,7 +42,7 @@ export const IDLE_MS = 4 * 60 * 60 * 1000
 /** A session's history is started afresh after this many answers. */
 export const SESSION_ANSWERS = 40
 /** Just longer than the function may run (vercel.json), so a killed turn frees the project. */
-const BUSY_MS = 310 * 1000
+export const BUSY_MS = 310 * 1000
 export const DEFAULT_BUDGET_USD = 10
 const RECENT = 6
 /** Model calls must be over this soon into a request, leaving time to store the turn (vercel.json). */

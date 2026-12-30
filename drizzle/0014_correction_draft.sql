@@ -1,1 +1,0 @@
-ALTER TABLE "prd_part" ADD COLUMN "draft" text DEFAULT '' NOT NULL;

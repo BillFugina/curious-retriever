@@ -44,7 +44,7 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   const which = { id, version: view.version, key: part.key, seen: part.draft }
 
   // The answer can be lost on the way back, on a phone that slept, though the correction was made.
-  if (sent && view.made.count > sent.after && view.made.last === sent.words) {
+  if (sent && view.made.count > sent.after && view.made.last === sent.words && text.trim() === sent.words) {
     setSent(null)
     setOpen(false)
   }
@@ -101,7 +101,7 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
       setKnown(words)
       setSent({ words, after: view.made.count })
       fix.mutate(
-        { ...which, correction: words },
+        { ...which, correction: words, after: view.made.count },
         {
           onSuccess: () => {
             setOpen(false)

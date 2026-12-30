@@ -229,8 +229,13 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
   }
 
   if (correction.fix.isPending || view.updating) {
-    const saved = correction.fix.isPending ? correction.text : correction.draft
-    return <Working title="Updating your list…" note="This can take a minute." saved={saved} />
+    return (
+      <Working
+        title="Updating your list…"
+        note="This can take a minute."
+        saved={view.updating?.words ?? correction.text}
+      />
+    )
   }
 
   return (
@@ -279,14 +284,15 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
         </section>
       ))}
       <ErrorNote message={order.error?.message ?? check.error?.message ?? correction.error} />
-      {signedOff ? null : correction.open ? (
+      {/* Signed off while they were typing: it can't be sent, but it isn't taken from them. */}
+      {correction.open ? (
         <CorrectionForm
           correction={correction}
           action="Update my list"
           disabled={order.isPending}
           send={() => correction.send(order.reset)}
         />
-      ) : correction.draft ? (
+      ) : signedOff ? null : correction.draft ? (
         <KeptCorrection correction={correction} start={correction.start} />
       ) : (
         <div className="flex flex-col gap-2">

@@ -22,7 +22,7 @@ const requirements = () => ({
   stage: 'written',
   version: 1,
   signedOff: false,
-  updating: null as string | null,
+  updating: null as { key: string; words: string } | null,
   made: { count: 0, last: '' },
   parts: [part('problem', 'Orders get lost.'), part('goals', 'Fewer mistakes.')],
 })
@@ -207,16 +207,16 @@ describe('a correction the client is typing', () => {
     document_.parts.forEach((p) => (p.checked = true))
     document_.parts[0]!.draft = 'Not this one'
     document_.parts[1]!.draft = 'Cakes too'
-    document_.updating = 'goals'
+    document_.updating = { key: 'goals', words: 'Cakes too' }
     await visit()
-    expect(box.textContent).toContain('Updating it…')
+    expect(box.textContent).toContain('Updating “Goals, and what is left out”…')
     expect(box.textContent).toContain('Cakes too')
 
     fixed(document_.parts[1]!)
     document_.updating = null
     await act(() => vi.advanceTimersByTimeAsync(5000))
     await shows('Now right.')
-    expect(box.textContent).not.toContain('Updating it…')
+    expect(box.textContent).not.toContain('Updating “')
   })
 
   it('stays in the form when its part is confirmed in another tab', async () => {
@@ -256,6 +256,32 @@ describe('a correction the client is typing', () => {
     expect(button('Yes, that’s right')).toBeDefined()
   })
 
+  it('keeps what was typed after a failed update, though another tab finished that one', async () => {
+    refused = ['client.fixPart']
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    await press('Update this part')
+    await shows('That didn’t work')
+    await type('Cakes and pies')
+    document_.made = { count: 1, last: 'Cakes too' }
+    document_.parts[1]!.checked = true
+    fixed(document_.parts[0]!)
+    await refetch(1)
+    expect(field().value).toBe('Cakes and pies')
+  })
+
+  it('stays with them when a list is signed off as they type', async () => {
+    document_ = changes()
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Call me')
+    document_.signedOff = true
+    await act(async () => queryClient.invalidateQueries())
+    await shows('Bill has signed it off')
+    expect(field().value).toBe('Call me')
+  })
+
   it('isn’t undone by an older answer that arrives late', async () => {
     await visit()
     await press('Something’s wrong or missing')
@@ -277,6 +303,8 @@ describe('a correction the client is typing', () => {
     await visit()
     expect(box.textContent).toContain('Unfinished correction')
     expect(box.textContent).toContain('You have a correction to finish')
+    await press('Goals, and what is left outUnfinished correction')
+    expect(box.querySelector('[role=progressbar]')!.getAttribute('aria-valuenow')).toBe('1')
   })
 
   it('is kept for a list of changes that was already confirmed', async () => {

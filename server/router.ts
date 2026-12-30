@@ -31,8 +31,8 @@ import { ownerProcedure, protectedProcedure, publicProcedure, router } from './t
 const byId = z.object({ id: z.uuid() })
 const version = byId.extend({ version: z.number().int().positive() })
 const part = version.extend({ key: z.enum(ALL_KEYS) })
-/** The correction kept when they started this one. A page from before there were any never had one. */
-const seen = z.string().max(LIMITS.answer).default('')
+/** The correction that was kept when they started this one. */
+const seen = z.string().max(LIMITS.answer)
 const shownLine = z.object({ label: z.string().max(120), text: z.string().max(2000) })
 
 /**
@@ -234,7 +234,13 @@ const clientRouter = router({
       return document
     }),
   fixPart: protectedProcedure
-    .input(part.extend({ seen, correction: z.string().trim().min(1, 'Say what should change.').max(LIMITS.answer) }))
+    .input(
+      part.extend({
+        seen: seen.optional(),
+        after: z.number().int().min(0).optional(),
+        correction: z.string().trim().min(1, 'Say what should change.').max(LIMITS.answer),
+      }),
+    )
     .mutation(({ ctx, input: { id, ...which } }) => documents.fixPart(ctx.deps, ctx.user.id, id, which)),
 })
 

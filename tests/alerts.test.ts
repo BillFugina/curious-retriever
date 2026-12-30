@@ -207,7 +207,7 @@ describe.skipIf(!url)('alerts', () => {
     if (view.stage !== 'written') throw new Error(view.stage)
     const [first, ...others] = view.parts.map(({ key, revision }) => ({ id, version: 1, key, revision }))
     await bob.client.checkPart(first!)
-    await bob.client.saveCorrection({ id, version: 1, key: first!.key, draft: 'Not quite' })
+    await bob.client.saveCorrection({ id, version: 1, key: first!.key, seen: '', draft: 'Not quite' })
     for (const which of others) await bob.client.checkPart(which)
     // Not while a correction is waiting, even to a part they had confirmed.
     expect(sent).toHaveLength(0)

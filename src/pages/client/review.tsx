@@ -80,7 +80,7 @@ export function Review({ id, closing }: { id: string; closing: string }) {
 
   // The part they opened, or the one being corrected, or else the next one still to check.
   const current =
-    view.parts.find((p) => p.key === (opened ?? view.updating)) ??
+    view.parts.find((p) => p.key === (opened ?? view.updating?.key)) ??
     (view.signedOff ? undefined : view.parts.find((p) => !p.checked))
   if (!current) return <AllChecked view={view} open={setOpened} />
 
@@ -88,7 +88,7 @@ export function Review({ id, closing }: { id: string; closing: string }) {
 }
 
 function Progress({ parts, at }: { parts: Part[]; at: PartKey }) {
-  const checked = parts.filter((p) => p.checked).length
+  const done = (p: Part) => p.checked && !p.draft
   return (
     <div className="flex flex-col gap-2">
       <div
@@ -96,11 +96,11 @@ function Progress({ parts, at }: { parts: Part[]; at: PartKey }) {
         aria-label="Parts checked"
         aria-valuemin={0}
         aria-valuemax={parts.length}
-        aria-valuenow={checked}
+        aria-valuenow={parts.filter(done).length}
         className="flex gap-1"
       >
         {parts.map((p) => (
-          <div key={p.key} className={`h-1.5 flex-1 rounded-full ${p.checked ? 'bg-ring' : 'bg-track'}`} />
+          <div key={p.key} className={`h-1.5 flex-1 rounded-full ${done(p) ? 'bg-ring' : 'bg-track'}`} />
         ))}
       </div>
       <p className="text-sm text-muted-foreground">
@@ -143,8 +143,8 @@ function Checking({
   )
 
   if (correction.fix.isPending || view.updating) {
-    const saved = correction.fix.isPending ? correction.text : view.parts.find((p) => p.key === view.updating)?.draft
-    return <Working title="Updating it…" note="This can take a minute." saved={saved} />
+    const { key, words } = view.updating ?? { key: part.key, words: correction.text }
+    return <Working title={`Updating “${partTitle(key)}”…`} note="This can take a minute." saved={words} />
   }
 
   return (
