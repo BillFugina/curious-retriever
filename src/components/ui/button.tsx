@@ -4,7 +4,7 @@ import type { ComponentProps } from 'react'
 import { cn } from '@/lib/utils'
 
 const buttonVariants = cva(
-  'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-control text-center outline-none focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60',
+  'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-control text-center outline-none focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-default disabled:opacity-60',
   {
     variants: {
       variant: {
