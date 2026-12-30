@@ -2,10 +2,11 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import superjson from 'superjson'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryClient } from '@/lib/trpc'
+import { Interview } from '@/pages/client/interview'
 import { Review } from '@/pages/client/review'
 
 const id = '00000000-0000-4000-8000-000000000000'
@@ -36,6 +37,8 @@ describe('a correction the client is typing', () => {
   /** The document as the server has it, and what the server says no to. */
   let document_: ReturnType<typeof requirements>
   let refused: string[]
+  /** Where the interview stands, for the page around the document. */
+  let interview: { stage: string; round: number }
   let sent: { step: string; input: Sent }[]
   /** Holds back the next answer, or loses it. */
   let onTheWay: (() => Promise<void>) | undefined
@@ -50,8 +53,23 @@ describe('a correction the client is typing', () => {
 
   /** Answers the way the server does, without one. */
   const server = async (url: string, init?: RequestInit) => {
-    const step = new URL(url, 'http://localhost').pathname.split('/').pop()!
-    if (step !== 'client.document') {
+    const steps = new URL(url, 'http://localhost').pathname.split('/').pop()!.split(',')
+    const step = steps[0]!
+    if (!init?.body) {
+      const reads: Record<string, unknown> = {
+        me: { email: 'bob@example.com', role: 'client' },
+        'client.interview': { ...interview, trial: false, kind: 'new', ownerName: 'Bill', closing: '' },
+        'client.document': document_,
+      }
+      if (step !== 'client.document' || refused.includes(step)) {
+        const answers = steps.map((name) =>
+          refused.includes(name)
+            ? { error: superjson.serialize({ message: 'No.', code: -32603, data: { code: 'FORBIDDEN' } }) }
+            : { result: { data: superjson.serialize(reads[name]) } },
+        )
+        return new Response(JSON.stringify(answers), { status: 207 })
+      }
+    } else {
       const input = superjson.deserialize<Sent>(JSON.parse(String(init!.body))[0])
       sent.push({ step, input })
       const mine = document_.parts.find((p) => p.key === input.key) ?? document_.parts[0]!
@@ -80,6 +98,7 @@ describe('a correction the client is typing', () => {
   beforeEach(() => {
     document_ = requirements()
     refused = []
+    interview = { stage: 'finished', round: 1 }
     sent = []
     onTheWay = undefined
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -95,15 +114,17 @@ describe('a correction the client is typing', () => {
   })
 
   /** Opens the page as if for the first time, like a reload or another day. */
-  const visit = async () => {
+  const visit = async (page = <Review id={id} closing="" typing={() => {}} />) => {
     if (box.childNodes.length) await act(async () => root.unmount())
     queryClient.clear()
     root = createRoot(box)
     await act(async () =>
       root.render(
         <QueryClientProvider client={queryClient}>
-          <MemoryRouter>
-            <Review id={id} closing="" />
+          <MemoryRouter initialEntries={[`/${id}`]}>
+            <Routes>
+              <Route path="/:id" element={page} />
+            </Routes>
           </MemoryRouter>
         </QueryClientProvider>,
       ),
@@ -114,7 +135,11 @@ describe('a correction the client is typing', () => {
   const press = async (name: string) => {
     const found = button(name)
     if (!found) throw new Error(`No “${name}” in: ${box.textContent}`)
-    await act(async () => found.click())
+    await act(async () => {
+      found.click()
+      // The answer has to come within the same act: React can lose an update that falls between two.
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
   }
   const shows = (words: string) => vi.waitFor(() => act(async () => expect(box.textContent).toContain(words)))
   /** What coming back to the tab does. */
@@ -297,6 +322,60 @@ describe('a correction the client is typing', () => {
     await type('')
     await press('Cancel')
     await shows('That’s everything')
+  })
+
+  it('stays with them whatever the page around it hears', async () => {
+    await visit(<Interview />)
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    interview = { stage: 'unavailable', round: 2 }
+    document_.stage = 'none'
+    refused = ['me']
+    await act(async () => queryClient.invalidateQueries())
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(field().value).toBe('Cakes too')
+    await press('Finish this later')
+    await shows('This is your space')
+    expect(document_.parts[0]!.draft).toBe('Cakes too')
+  })
+
+  it('is checked with the server even when nothing in it was changed', async () => {
+    document_.parts[0]!.draft = 'Cakes too'
+    await visit()
+    await press('Finish my correction')
+    document_.parts[0]!.draft = ''
+    await press('Save and exit')
+    await shows('This has changed since.')
+    expect(field().value).toBe('Cakes too')
+  })
+
+  it('says it was sent when it is put away after a failed update', async () => {
+    refused = ['client.fixPart']
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    await press('Update this part')
+    await shows('That didn’t work')
+    await press('Finish this later')
+    await shows('Finish my correction')
+    expect(sent.map((s) => s.step)).toEqual(['client.fixPart', 'client.saveCorrection'])
+    expect(sent[1]!.input.sent).toBe(sent[0]!.input.sent)
+  })
+
+  it('is shown from the answer when the page can’t be read again', async () => {
+    await visit()
+    const old = structuredClone(document_)
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    let arrive = () => {}
+    onTheWay = () => new Promise((resolve) => (arrive = resolve))
+    await press('Finish this later')
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5)))
+    await act(async () => void queryClient.setQueriesData({ queryKey: [['client', 'document']] }, old))
+    refused = ['client.document']
+    await act(async () => arrive())
+    await shows('Finish my correction')
+    expect(button('Yes, that’s right')).toBeUndefined()
   })
 
   it('isn’t undone by the late answer to something done before it', async () => {

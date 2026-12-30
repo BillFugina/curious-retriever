@@ -226,7 +226,7 @@ const clientRouter = router({
       return document
     }),
   saveCorrection: protectedProcedure
-    .input(part.extend({ seen, draft: z.string().max(LIMITS.answer) }))
+    .input(part.extend({ seen, sent: z.uuid().optional(), draft: z.string().max(LIMITS.answer) }))
     .mutation(async ({ ctx, input: { id, ...which } }) => {
       const document = await documents.saveCorrection(ctx.deps, ctx.user.id, id, which)
       // Deleting the last one can be what makes it ready to sign off.

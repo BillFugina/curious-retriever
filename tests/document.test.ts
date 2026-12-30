@@ -154,11 +154,12 @@ describe.skipIf(!url)('the requirements document', () => {
     expect(await part(bob, id, 'users')).toMatchObject({ checked: false })
 
     script.say(rewrite([]))
-    await expect(bob.client.fixPart({ id, version: 1, key: 'users', correction: 'Hello' })).rejects.toThrow(
+    await expect(bob.client.fixPart({ id, version: 1, key: 'users', seen: '', correction: 'Hello' })).rejects.toThrow(
       'didn’t change',
     )
 
     // It's still theirs to finish or delete.
+    expect(await part(bob, id, 'users')).toMatchObject({ draft: 'Hello' })
     await bob.client.saveCorrection({ id, version: 1, key: 'users', seen: 'Hello', draft: '' })
     await checkAll(bob, id)
     expect((await part(bob, id, 'users')).lines.at(-1)).toEqual({ label: 'Dani', text: 'Takes phone orders' })
@@ -319,6 +320,9 @@ describe.skipIf(!url)('the requirements document', () => {
     expect(await part(bob, id, 'users')).toMatchObject({ draft: 'Dani is missing', checked: false })
     expect(await part(bob, id, 'goals')).toMatchObject({ draft: 'Fewer calls' })
     expect(await part(bob, id, 'today')).toMatchObject({ draft: '' })
+    // Moved, not copied: deleting it here deletes it.
+    const [first] = await db.select().from(schema.prd).where(eq(schema.prd.version, 1))
+    expect(first!.drafts).toEqual({})
     expect(JSON.stringify(script.requests)).not.toMatch(/Dani is missing|Fewer calls/)
   })
 
@@ -351,6 +355,8 @@ describe.skipIf(!url)('the requirements document', () => {
     const { respond } = script.model
     script.model.respond = async (request) => {
       await expect(bob.client.fixPart(users)).rejects.toThrow('Still working')
+      // Turning the second one away doesn't hide the first.
+      expect(await documentFor(bob, id)).toMatchObject({ updating: { key: 'users' } })
       return respond(request)
     }
     script.say(rewrite([{ key: 'users', lines: [{ label: 'Dani', text: 'Takes phone orders' }] }]))
@@ -360,6 +366,17 @@ describe.skipIf(!url)('the requirements document', () => {
     expect(await bob.client.fixPart(users)).toMatchObject({ made: [users.sent], updating: null })
     expect(script.requests).toHaveLength(calls)
     expect(await part(bob, id, 'users')).toMatchObject({ draft: '', revision: 2 })
+
+    // Nor is it kept for later by a page that never heard it was made.
+    await bob.client.saveCorrection({
+      id,
+      version: 1,
+      key: 'users',
+      seen: '',
+      sent: users.sent,
+      draft: which.correction,
+    })
+    expect(await part(bob, id, 'users')).toMatchObject({ draft: '' })
 
     script.say(rewrite([{ key: 'goals', lines: [{ label: '', text: 'Fewer mistakes' }] }]))
     expect(await bob.client.fixPart(goals)).toMatchObject({ made: [users.sent, goals.sent] })
@@ -371,7 +388,13 @@ describe.skipIf(!url)('the requirements document', () => {
     script.say(written())
     await bob.client.writeDocument({ id })
     // The other was sent first, but this one got its turn.
-    const fixing = { id: randomUUID(), key: 'goals' as const, words: 'The other', until: Date.now() + 60_000 }
+    const fixing = {
+      id: randomUUID(),
+      run: randomUUID(),
+      key: 'goals' as const,
+      words: 'The other',
+      until: Date.now() + 60_000,
+    }
     await db.update(schema.prd).set({ fixing })
     const { respond } = script.model
     script.model.respond = async (request) => {

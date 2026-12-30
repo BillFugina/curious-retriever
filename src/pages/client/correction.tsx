@@ -19,8 +19,13 @@ export function useStep(id: string) {
   const queries = useQueryClient()
   const onMutate = () => Date.now()
   const onSuccess = async (next: ClientDocument, _: unknown, started: number) => {
-    const read = queries.getQueryState(trpc.client.document.queryKey({ id }))?.dataUpdatedAt ?? 0
-    if (read > started) return onError()
+    const read = () => queries.getQueryState(trpc.client.document.queryKey({ id }))?.dataUpdatedAt ?? 0
+    const before = read()
+    if (before > started) {
+      await onError()
+      // If it can't be read again, this answer is still the best there is.
+      if (read() > before) return
+    }
     await queries.cancelQueries(trpc.client.document.queryFilter({ id }))
     queries.setQueryData(trpc.client.document.queryKey({ id }), next)
   }
@@ -63,10 +68,9 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   const store = (draft: string, then: () => void) => {
     fix.reset()
     save.reset()
-    setSent(null)
-    if (draft === part.draft) return then()
     setKnown(draft)
-    save.mutate({ ...which, draft }, { onSuccess: then })
+    // Already sent as a correction, it may have been made, and then there is nothing to keep.
+    save.mutate({ ...which, draft, sent: sent?.words === draft ? sent.id : undefined }, { onSuccess: then })
   }
   const close = (words: string) => {
     setOpen(false)
@@ -98,10 +102,12 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     putAway: (then?: () => void) => {
       if (!open) return then?.()
       const words = text.trim()
-      store(words || part.draft, () => {
-        close(words ? 'Your correction is kept for later.' : '')
+      const done = () => {
+        close(words && 'Your correction is kept for later.')
         then?.()
-      })
+      }
+      if (words) store(words, done)
+      else done()
     },
     remove: () => store('', () => close('Your correction is deleted.')),
     send: (then?: () => void) => {

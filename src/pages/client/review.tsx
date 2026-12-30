@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { LoadProblem } from '@/components/load-problem'
 import { PartLines } from '@/components/part-lines'
 import { ErrorNote, Screen } from '@/components/screen'
@@ -22,7 +22,16 @@ import { partTitle, type PartKey } from '../../../server/parts'
 type Part = Written['parts'][number]
 
 /** After the interview: the client checks what was written, one part at a time. */
-export function Review({ id, closing }: { id: string; closing: string }) {
+export function Review({
+  id,
+  closing,
+  typing,
+}: {
+  id: string
+  closing: string
+  /** Told while a form is open, so the page around it stays too. */
+  typing: (open: boolean) => void
+}) {
   const step = useStep(id)
   const found = useQuery({
     ...trpc.client.document.queryOptions({ id }),
@@ -34,6 +43,12 @@ export function Review({ id, closing }: { id: string; closing: string }) {
   const [opened, setOpened] = useState<PartKey | null>(null)
   const [left, setLeft] = useState(false)
   const [held, setHeld] = useState<Written | null>(null)
+  const open = Boolean(held)
+  useEffect(() => {
+    if (!open) return
+    typing(true)
+    return () => typing(false)
+  }, [open, typing])
 
   if (!found.data) {
     if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />

@@ -35,7 +35,8 @@ export function Interview() {
   const found = useQuery({ ...trpc.client.interview.queryOptions({ id }), enabled: Boolean(me.data) })
 
   if (me.data === null) return <Navigate to="/" replace />
-  if (me.isError) return <LoadProblem error={me.error} retry={() => me.refetch()} />
+  // Only before the first answer: a later check that fails mustn't take away what they are typing.
+  if (me.isError && !me.data) return <LoadProblem error={me.error} retry={() => me.refetch()} />
   if (!found.data) {
     if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
     return <Screen title="One moment…" />
@@ -43,7 +44,12 @@ export function Interview() {
   return <Stage id={id} view={found.data} />
 }
 
-function Stage({ id, view }: { id: string; view: View }) {
+function Stage({ id, view: now }: { id: string; view: View }) {
+  // While they type a correction, the page stays as it was, even if the interview has been opened again.
+  const [typing, setTyping] = useState(false)
+  const [settled, setSettled] = useState(now)
+  if (!typing && settled !== now) setSettled(now)
+  const view = typing ? settled : now
   const step = useStep(id)
   const start = useMutation(trpc.client.start.mutationOptions(step))
   const finish = useMutation(trpc.client.finish.mutationOptions(step))
@@ -57,7 +63,11 @@ function Stage({ id, view }: { id: string; view: View }) {
   if (view.stage === 'question') return <Asking key={view.number} id={id} view={view} />
 
   if (view.stage === 'finished') {
-    return view.trial ? <TrialSummary id={id} /> : <Review key={view.round} id={id} closing={view.closing} />
+    return view.trial ? (
+      <TrialSummary id={id} />
+    ) : (
+      <Review key={view.round} id={id} closing={view.closing} typing={setTyping} />
+    )
   }
   if (view.stage === 'unavailable') {
     return (

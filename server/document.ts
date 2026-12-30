@@ -117,12 +117,21 @@ async function writeVersion(deps: Deps, projectId: string) {
       .values(keys.map((key) => ({ projectId, version, key, lines: parts[key] ?? [] })))
       .onConflictDoNothing()
     // What the client hadn't finished when the interview was opened again is still theirs to finish. The
-    // database copies it, so their words can't turn up in an error the owner reads.
+    // database moves it, so their words can't turn up in an error the owner reads, and no copy is left
+    // behind that they couldn't delete.
     const kept = deps.db
       .select({ drafts: prd.drafts })
       .from(prd)
-      .where(and(eq(prd.projectId, projectId), eq(prd.version, before?.version ?? 0)))
+      .where(thisVersion(projectId, before?.version ?? 0))
+    const moved = deps.db.$with('moved').as(
+      deps.db
+        .update(prd)
+        .set({ drafts: {} })
+        .where(thisVersion(projectId, before?.version ?? 0))
+        .returning({ version: prd.version }),
+    )
     await deps.db
+      .with(moved)
       .insert(prd)
       .values({ projectId, version, records, app, drafts: sql`coalesce((${kept}), '{}'::jsonb)` })
   })
@@ -164,7 +173,13 @@ function correctable(kind: ProjectKind, key: PartKey) {
  * statement checks and writes, on the row that signing off writes too, so it
  * can't land on a signed version or over words typed in another tab.
  */
-async function keepDraft(deps: Deps, projectId: string, { version, key, seen }: Said, words: string, fixing?: Fixing) {
+async function keepDraft(
+  deps: Deps,
+  projectId: string,
+  { version, key, seen }: Said,
+  words: string,
+  { sent, fixing }: { sent?: string; fixing?: Fixing } = {},
+) {
   const one = { one: sql`1` }
   // Or just opened again: until the next version is written, what they typed can still go into it.
   const open = deps.db
@@ -201,7 +216,7 @@ async function keepDraft(deps: Deps, projectId: string, { version, key, seen }: 
         isNull(prd.signedOffAt),
         inArray(sql`coalesce(${prd.drafts}->>${key}::text, '')`, [seen, words]),
         // One already made has nothing left to keep.
-        fixing && sql`not ${prd.made} @> ${JSON.stringify([fixing.id])}::jsonb`,
+        sent ? sql`not ${prd.made} @> ${JSON.stringify([sent])}::jsonb` : undefined,
         exists(part),
         exists(open),
       ),
@@ -211,7 +226,7 @@ async function keepDraft(deps: Deps, projectId: string, { version, key, seen }: 
   const row = await interviewRow(deps, projectId)
   const document = row && (await openVersion(deps, projectId, row, version))
   if (!document?.list.some((p) => p.key === key)) throw refuse('The document has moved on.')
-  if (fixing && document.made.includes(fixing.id)) return
+  if (sent && document.made.includes(sent)) return
   throw new TRPCError({
     code: 'CONFLICT',
     message: 'This correction has changed since, maybe in another tab. Have a look, then try again.',
@@ -222,11 +237,11 @@ export async function saveCorrection(
   deps: Deps,
   clientId: string,
   projectId: string,
-  { draft, ...said }: Said & { draft: string },
+  { draft, sent, ...said }: Said & { draft: string; sent?: string },
 ) {
   const { kind } = await clientProject(deps.db, clientId, projectId)
   correctable(kind, said.key)
-  await keepDraft(deps, projectId, said, draft.trim())
+  await keepDraft(deps, projectId, said, draft.trim(), { sent })
   return clientDocument(deps, clientId, projectId)
 }
 
@@ -359,9 +374,9 @@ export async function fixPart(
 ) {
   const { kind } = await clientProject(deps.db, clientId, projectId)
   correctable(kind, key)
-  const fixing = { id: sent, key, words: correction, until: Date.now() + BUSY_MS }
+  const fixing = { id: sent, run: randomUUID(), key, words: correction, until: Date.now() + BUSY_MS }
   // Before anything that can fail or be cut short, so their words are never lost.
-  if (seen !== undefined) await keepDraft(deps, projectId, { version, key, seen }, correction, fixing)
+  if (seen !== undefined) await keepDraft(deps, projectId, { version, key, seen }, correction, { sent, fixing })
   try {
     const { model } = deps
     if (!model) throw refuse('The document can’t be changed yet.')
@@ -370,7 +385,7 @@ export async function fixPart(
     await deps.db
       .update(prd)
       .set({ fixing: null })
-      .where(and(thisVersion(projectId, version), sql`${prd.fixing}->>'id' = ${sent}`))
+      .where(and(thisVersion(projectId, version), sql`${prd.fixing}->>'run' = ${fixing.run}`))
   }
   return clientDocument(deps, clientId, projectId)
 }

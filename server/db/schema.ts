@@ -566,8 +566,11 @@ export const exchange = pgTable(
   (t) => [primaryKey({ columns: [t.projectId, t.number] })],
 )
 
-/** `id` is made up by the page that sent it. `until` is in milliseconds since 1970. */
-export type Fixing = { id: string; key: PartKey; words: string; until: number }
+/**
+ * `id` is made up by the page and stays the same when it is sent again, while
+ * `run` is each attempt's own. `until` is in milliseconds since 1970.
+ */
+export type Fixing = { id: string; run: string; key: PartKey; words: string; until: number }
 
 /** The requirements document. One version per round of the interview. */
 export const prd = pgTable(
