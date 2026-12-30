@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
 import { Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { ago } from '@/lib/ago'
 import { invitationStatus, projectLabels } from '@/lib/project-status'
+import { useStartAtTop } from '@/lib/start-at-top'
 import { trpc } from '@/lib/trpc'
 import { useWide } from '@/lib/use-wide'
 import { ExistingApp } from '@/pages/owner/existing-app'
@@ -64,8 +65,7 @@ function TopicScreen({
   project: string
   action: ReactNode
 }) {
-  // It opens from far down a list, so start at its top.
-  useEffect(() => window.scrollTo(0, 0), [topic.ref])
+  useStartAtTop(topic.ref)
   return (
     <Screen
       title={topic.title}

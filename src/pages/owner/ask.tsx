@@ -1,12 +1,13 @@
 import { useForm } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router'
 import { TextAreaField } from '@/components/form-fields'
 import { LoadProblem } from '@/components/load-problem'
 import { Remove } from '@/components/remove'
 import { ErrorNote, Screen, Section } from '@/components/screen'
 import { Button } from '@/components/ui/button'
+import { useStartAtTop } from '@/lib/start-at-top'
 import { submitting } from '@/lib/submitting'
 import { trpc } from '@/lib/trpc'
 import type { AskAbout, Interview } from '@/pages/owner/overview'
@@ -29,8 +30,7 @@ export function Ask() {
   const add = useMutation(trpc.owner.addQuestion.mutationOptions({ onSuccess }))
   const remove = useMutation(trpc.owner.removeQuestion.mutationOptions({ onSuccess }))
   const [added, setAdded] = useState(false)
-  // It opens from far down a list, so start at its top.
-  useEffect(() => window.scrollTo(0, 0), [])
+  useStartAtTop()
 
   const form = useForm({
     defaultValues: { text: about.text ?? '', topic: about.topic ?? '' },
