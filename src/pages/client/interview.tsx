@@ -189,7 +189,9 @@ function Waiting({ saved, last }: { saved?: string; last?: boolean }) {
         </div>
       )}
       <div role="status" className="flex flex-col gap-3">
-        <p className="text-muted-foreground">{last ? 'Writing up what we heard…' : 'Your next question is on its way.'}</p>
+        <p className="text-muted-foreground">
+          {last ? 'Writing up what we heard…' : 'Your next question is on its way.'}
+        </p>
         {['w-full', 'w-11/12', 'w-3/5'].map((width) => (
           <div key={width} className={`h-4.5 animate-pulse rounded-sm bg-track motion-reduce:animate-none ${width}`} />
         ))}
