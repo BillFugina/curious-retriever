@@ -1,4 +1,5 @@
 import { useId, type ComponentProps, type FormEvent, type ReactNode } from 'react'
+import retriever from '@/assets/retriever.svg'
 import { Input } from '@/components/ui/input'
 
 /** One centered column, phone first: a title, a plain explanation, then what to do. */
@@ -8,10 +9,13 @@ export function Screen({
   action,
   above,
   wide,
+  dog,
   children,
 }: {
   /** On a laptop, room for two columns. */
   wide?: boolean
+  /** The retriever beside the title: large to welcome, small to wait or finish. Never beside a question. */
+  dog?: 'large' | 'small'
   title: string
   hint?: ReactNode
   /** A quiet link in the header, like "Sign out". */
@@ -25,11 +29,23 @@ export function Screen({
       className={`mx-auto flex min-h-dvh w-full max-w-[640px] flex-col gap-4.5 px-5 pt-4 pb-6 ${wide ? 'lg:max-w-[1040px]' : ''}`}
     >
       <header className="flex min-h-11 items-center justify-between gap-4 text-base font-bold">
-        <span>Curious Retriever</span>
+        <span className="flex items-center gap-2">
+          <img src={retriever} alt="" width={36} height={36} className="size-9" />
+          Curious Retriever
+        </span>
         {action}
       </header>
       {above}
       <div className={above ? 'flex flex-col gap-3' : 'mt-8 flex flex-col gap-3'}>
+        {dog && (
+          <img
+            src={retriever}
+            alt=""
+            width={224}
+            height={228}
+            className={dog === 'large' ? 'mb-2 h-auto w-44 md:w-56' : 'mb-1 h-auto w-28'}
+          />
+        )}
         <h1 className="text-[28px] leading-[34px] font-bold break-words md:text-4xl md:leading-[44px]">{title}</h1>
         {hint && <p className="leading-6 break-words text-muted-foreground">{hint}</p>}
       </div>

@@ -15,6 +15,7 @@ export function ClientProjects() {
 
   return (
     <Screen
+      dog={list.data.length ? undefined : 'small'}
       title={list.data.length ? 'Your interviews' : 'You’re signed in'}
       hint={list.data.length ? null : 'There’s no interview for you to open right now.'}
       action={<SignOut />}
