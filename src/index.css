@@ -1,24 +1,26 @@
 @import 'tailwindcss';
 @import '@fontsource-variable/nunito';
 
-/* The "Retriever" style from the Curious Retriever design system, under shadcn/ui's names. Light only. */
+/* The logo's colors, under shadcn/ui's names: navy ink, cream paper and the green of the collar. Light only. */
 @theme {
   --font-sans: 'Nunito Variable', system-ui, sans-serif;
 
-  --color-background: #ffffff;
-  --color-foreground: #1c1917;
-  --color-muted-foreground: #57534e;
-  --color-primary: #fbbf24;
-  --color-primary-foreground: #1c1917;
-  --color-link: #92400e;
-  --color-ring: #b45309;
-  --color-input: #78716c;
-  --color-track: #fde9b8;
+  --color-background: #fbf6ec;
+  /* Sheets on the page: what they write on. */
+  --color-paper: #ffffff;
+  --color-foreground: #1c243a;
+  --color-muted-foreground: #5a5c68;
+  --color-primary: #1c243a;
+  --color-primary-foreground: #ffffff;
+  --color-link: #3f6b5c;
+  --color-ring: #3f6b5c;
+  --color-input: #7a7468;
+  --color-track: #f0d2a8;
   --color-destructive: #b42318;
   --color-destructive-surface: #fef3f2;
 
   --radius-control: 16px;
-  --shadow-button-edge: 0 4px 0 #b45309;
+  --shadow-button-edge: 0 4px 0 #3f6b5c;
 }
 
 body {
