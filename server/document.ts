@@ -361,6 +361,7 @@ export async function fixPart(
     correction,
     seen,
     sent = randomUUID(),
+    revision,
   }: {
     version: number
     key: PartKey
@@ -369,6 +370,8 @@ export async function fixPart(
     seen?: string
     /** The page's own id for this correction, the same when it is sent again. */
     sent?: string
+    /** What the part was at on their screen. Missing from an older page too. */
+    revision?: number
   },
 ) {
   const { kind } = await clientProject(deps.db, clientId, projectId)
@@ -379,7 +382,7 @@ export async function fixPart(
   try {
     const { model } = deps
     if (!model) throw refuse('The document can’t be changed yet.')
-    await alone(deps, projectId, (row) => correct({ ...deps, model }, projectId, row, version, fixing))
+    await alone(deps, projectId, (row) => correct({ ...deps, model }, projectId, row, version, fixing, revision))
   } finally {
     await deps.db
       .update(prd)
@@ -389,12 +392,24 @@ export async function fixPart(
   return clientDocument(deps, clientId, projectId)
 }
 
-async function correct(deps: Deps & { model: Model }, projectId: string, row: Row, version: number, fixing: Fixing) {
+async function correct(
+  deps: Deps & { model: Model },
+  projectId: string,
+  row: Row,
+  version: number,
+  fixing: Fixing,
+  revision?: number,
+) {
   const { id, key, words: correction } = fixing
   const document = await openVersion(deps, projectId, row, version)
-  if (!document.list.some((p) => p.key === key)) throw refuse('The document has moved on.')
+  const part = document.list.find((p) => p.key === key)
+  if (!part) throw refuse('The document has moved on.')
   // Sent again because the answer never arrived, though it was made.
   if (document.made.includes(id)) return
+  // "Remove the second one" may mean another line by now. Their words are kept, and they say when.
+  if (revision !== undefined && part.revision !== revision) {
+    throw new TRPCError({ code: 'CONFLICT', message: 'This part has changed since. Have a look, then try again.' })
+  }
   if (overBudget(deps, row)) throw refuse('Changes are paused. Please tell the person who invited you.')
   if (document.corrections.length >= LIMITS.corrections) {
     throw refuse('That’s as many changes as this document takes. Please tell the person who invited you.')

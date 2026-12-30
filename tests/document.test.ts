@@ -438,6 +438,30 @@ describe.skipIf(!url)('the requirements document', () => {
     expect(await documentFor(bob, id)).toMatchObject({ updating: null, made: [expect.any(String)] })
   })
 
+  it('isn’t made to a part that was rewritten since it was on their screen', async () => {
+    const { id, bob } = await interviewed()
+    script.say(written())
+    await bob.client.writeDocument({ id })
+    const which = { id, version: 1, key: 'users' as const, seen: '', revision: 1 }
+    const lines = [{ label: 'Dani', text: 'Takes phone orders' }]
+    script.say(rewrite([{ key: 'users', lines }]))
+    const first = { ...which, correction: 'Only Dani', sent: randomUUID() }
+    await bob.client.fixPart(first)
+
+    const calls = script.requests.length
+    const second = { ...which, correction: 'Remove the second one' }
+    await expect(bob.client.fixPart(second)).rejects.toThrow('This part has changed since')
+    expect(script.requests).toHaveLength(calls)
+    expect(await part(bob, id, 'users')).toMatchObject({ revision: 2, draft: 'Remove the second one' })
+    expect(await documentFor(bob, id)).toMatchObject({ updating: null })
+    // One already made is no mistake, though its part has changed: it changed it.
+    expect(await bob.client.fixPart(first)).toMatchObject({ made: [first.sent] })
+
+    script.say(rewrite([{ key: 'users', lines: [{ label: 'Lee', text: 'Takes phone orders' }] }]))
+    await bob.client.fixPart({ ...second, seen: second.correction, revision: 2 })
+    expect(await part(bob, id, 'users')).toMatchObject({ revision: 3, draft: '' })
+  })
+
   it('can’t be called right just as a correction is saved in another tab', async () => {
     const { id, bob } = await interviewed()
     script.say(written())

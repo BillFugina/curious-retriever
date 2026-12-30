@@ -11,6 +11,7 @@ import {
   CorrectionForm,
   CorrectionStatus,
   KeptCorrection,
+  newer,
   useCorrection,
   useStep,
   type Hold,
@@ -35,6 +36,7 @@ export function Review({
   const step = useStep(id)
   const found = useQuery({
     ...trpc.client.document.queryOptions({ id }),
+    structuralSharing: newer,
     // Someone who reloads while it is being written or corrected sees it arrive.
     refetchInterval: ({ state: { data } }) =>
       data?.stage === 'writing' || (data?.stage === 'written' && data.updating) ? 5000 : false,
@@ -58,6 +60,8 @@ export function Review({
   const view = found.data.stage === 'written' ? found.data : (held ?? found.data)
   const { ownerName } = view
   const changes = view.kind === 'changes'
+  // After a reload in the middle of an update, stay to see what became of it.
+  if (!opened && view.stage === 'written' && view.updating) setOpened(view.updating.key)
 
   if (write.isPending || view.stage === 'writing') {
     return <Working title="Writing it up…" note="This can take a few minutes. Your answers are saved." />
@@ -96,10 +100,9 @@ export function Review({
 
   if (changes) return <ChangeList id={id} view={view} hold={setHeld} leave={() => setLeft(true)} />
 
-  // The part they opened, or the one being corrected, or else the next one still to check.
+  // The part they opened, or else the next one still to check.
   const current =
-    view.parts.find((p) => p.key === (opened ?? view.updating?.key)) ??
-    (view.signedOff ? undefined : view.parts.find((p) => !p.checked))
+    view.parts.find((p) => p.key === opened) ?? (view.signedOff ? undefined : view.parts.find((p) => !p.checked))
   if (!current) return <AllChecked view={view} open={setOpened} />
 
   return (

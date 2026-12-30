@@ -18,7 +18,7 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PartLines } from '@/components/part-lines'
 import { ErrorNote, Screen } from '@/components/screen'
 import { SignOut } from '@/components/sign-out'
@@ -193,9 +193,13 @@ function Ranked({ lines, move }: { lines: Line[]; move: (from: number, to: numbe
   )
 }
 
-function Fixed({ lines }: { lines: Line[] }) {
+function Fixed({ lines, focus }: { lines: Line[]; focus: boolean }) {
+  const list = useRef<HTMLOListElement>(null)
+  useEffect(() => {
+    if (focus) list.current?.focus()
+  }, [focus])
   return (
-    <ol className="flex flex-col">
+    <ol ref={list} tabIndex={-1} className="flex flex-col outline-none">
       {keyed(lines).map((item, i) => (
         <li key={item.id} className="flex items-center gap-3 border-b border-track py-2">
           <span aria-hidden="true" className={rank}>
@@ -232,7 +236,9 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
   const move = (from: number, to: number) => {
     setSaid(`Moved to number ${to + 1}.`)
     check.reset()
-    order.mutate({ id, version: view.version, lines: arrayMove(lines, from, to) })
+    const next = arrayMove(lines, from, to)
+    correction.reordered(next)
+    order.mutate({ id, version: view.version, lines: next })
   }
 
   if (correction.underWay) {
@@ -270,7 +276,8 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
       {!lines.length ? (
         <p className="leading-6 text-muted-foreground">No changes were noted.</p>
       ) : signedOff ? (
-        <Fixed lines={lines} />
+        // The button they closed the form with is gone, so the keyboard goes on from here.
+        <Fixed lines={lines} focus={correction.said !== null} />
       ) : (
         <Ranked lines={lines} move={move} />
       )}

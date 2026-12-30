@@ -1,4 +1,4 @@
-import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query'
+import { replaceEqualDeep, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
@@ -11,30 +11,32 @@ import type { AppRouter } from '../../../server/router'
 type ClientDocument = inferRouterOutputs<AppRouter>['client']['document']
 export type Written = Extract<ClientDocument, { stage: 'written' }>
 
+/** Whichever answer arrives last, the page keeps the one read last. For the query's `structuralSharing`. */
+export function newer(shown: unknown, next: unknown) {
+  const [a, b] = [shown, next] as [ClientDocument | undefined, ClientDocument]
+  return a && a.at > b.at ? a : replaceEqualDeep(a, b)
+}
+
 /**
- * Every step returns the document as it now stands, so the page just shows it,
- * unless it has read a newer one since. They go one at a time. Without a
- * connection they fail at once, rather than seem to be under way.
+ * Every step returns the document as it now stands, so the page just shows it.
+ * They go one at a time. Without a connection they fail at once, rather than
+ * seem to be under way.
  */
 export function useStep(id: string) {
   const queries = useQueryClient()
-  const onSuccess = async (next: ClientDocument) => {
-    await queries.cancelQueries(trpc.client.document.queryFilter({ id }))
-    queries.setQueryData(trpc.client.document.queryKey({ id }), (shown) => (shown && shown.at > next.at ? shown : next))
+  const onSuccess = (next: ClientDocument) => {
+    queries.setQueryData(trpc.client.document.queryKey({ id }), next)
   }
-  const onError = () => {
-    const read = queries.invalidateQueries(trpc.client.document.queryFilter({ id }))
-    // Without one, this would wait for it to come back.
-    if (onlineManager.isOnline()) return read
-  }
+  // Not waited for: on a bad connection it can take until that is back, and they couldn't type meanwhile.
+  const onError = () => void queries.invalidateQueries(trpc.client.document.queryFilter({ id }))
   return { onSuccess, onError, scope: { id: `document-${id}` }, networkMode: 'always' as const }
 }
 
 const why = (error: { message: string } | null) =>
   error && !errorCode(error) ? 'That didn’t reach us. Check your connection, then try again.' : error?.message
 
-/** What a part says, in whatever order: a client moves the lines of a list themselves. */
-const wording = (lines: Line[]) => JSON.stringify(lines.map((l) => JSON.stringify([l.label, l.text])).sort())
+/** What a part says, in order: "remove the second one" depends on it. */
+const wording = (lines: Line[]) => JSON.stringify(lines.map((l) => [l.label, l.text]))
 
 /** Keeps this document on the page while a form is open in it, or lets go of it. */
 export type Hold = (view: Written | null) => void
@@ -53,8 +55,8 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   /** The kept words the form started from, or last sent. */
   const [known, setKnown] = useState('')
   const [sent, setSent] = useState<{ id: string; words: string } | null>(null)
-  /** What the part said when they started. */
-  const [about, setAbout] = useState('')
+  /** What the part said when they started, then after any moves of theirs that are still being saved. */
+  const [about, setAbout] = useState<string[]>([])
   /** What just happened, for a screen reader. Null until they put the form away. */
   const [said, setSaid] = useState<string | null>(null)
   const which = { id, version: view.version, key: part.key, seen: part.draft }
@@ -73,7 +75,11 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   }, [open, view, hold])
 
   const { updating } = view
-  const mine = updating && updating.key === part.key && updating.words === sent?.words
+  // Not once they have typed on: another tab may be making what this one sent before.
+  const mine = updating && updating.key === part.key && updating.words === sent?.words && text.trim() === sent.words
+  const says = wording(part.lines)
+  const moved = open && !about.includes(says)
+  if (about.length > 1 && says === about.at(-1)) setAbout([says])
 
   const store = (draft: string, then: () => void) => {
     fix.reset()
@@ -95,7 +101,11 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     /** The correction being made, to show instead of the page. Another tab's doesn't take away an open form. */
     underWay: fix.isPending ? { key: part.key, words: text } : !open || mine ? updating : null,
     /** The part was rewritten while they typed. */
-    moved: open && wording(part.lines) !== about,
+    moved,
+    /** They moved the lines themselves, which is no surprise to them. */
+    reordered: (lines: Line[]) => {
+      if (open && !moved) setAbout([...about, wording(lines)])
+    },
     text,
     setText,
     missing,
@@ -113,7 +123,7 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
       setSent(null)
       setText(part.draft)
       setKnown(part.draft)
-      setAbout(wording(part.lines))
+      setAbout([wording(part.lines)])
       setMissing(false)
       setSaid(null)
       setOpen(true)
@@ -126,8 +136,9 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
         close(words && 'Your correction is kept for later.')
         then?.()
       }
-      if (words) store(words, done)
-      else done()
+      if (words) return store(words, done)
+      save.reset()
+      done()
     },
     /** Puts the form away without its words. What was kept before stays kept. */
     abandon: () => {
@@ -145,7 +156,7 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
       const again = sent?.words === words ? sent : { id: crypto.randomUUID(), words }
       setSent(again)
       fix.mutate(
-        { ...which, correction: words, sent: again.id },
+        { ...which, correction: words, sent: again.id, revision: part.revision },
         {
           onSuccess: () => {
             setOpen(false)

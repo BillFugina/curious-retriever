@@ -29,7 +29,15 @@ const requirements = () => ({
 })
 const changes = () => ({ ...requirements(), kind: 'changes', parts: [part('changes', 'Text me.', true)] })
 
-type Sent = { draft: string; correction: string; key: string; seen: string; sent: string }
+type Sent = {
+  draft: string
+  correction: string
+  key: string
+  seen: string
+  sent: string
+  revision: number
+  lines: { label: string; text: string }[]
+}
 
 describe('a correction the client is typing', () => {
   let box: HTMLElement
@@ -85,6 +93,7 @@ describe('a correction the client is typing', () => {
       if (step === 'client.fixPart') mine.draft = input.correction
       if (refused.includes(step)) return no('That didn’t work. Try again.')
       if (step === 'client.saveCorrection') mine.draft = input.draft.trim()
+      if (step === 'client.orderChanges') mine.lines = input.lines
       if (step === 'client.fixPart') {
         document_.made = [...document_.made, input.sent]
         fixed(mine)
@@ -243,10 +252,13 @@ describe('a correction the client is typing', () => {
     expect(box.textContent).toContain('Updating “Goals, and what is left out”…')
     expect(box.textContent).toContain('Cakes too')
 
+    // It changed an earlier part too, but they come back to the one they were correcting.
+    fixed(document_.parts[0]!)
     fixed(document_.parts[1]!)
     document_.updating = null
     await act(() => vi.advanceTimersByTimeAsync(5000))
     await shows('Now right.')
+    expect(box.querySelector('h1')!.textContent).toBe('Goals, and what is left out')
     expect(box.textContent).not.toContain('Updating “')
   })
 
@@ -313,6 +325,7 @@ describe('a correction the client is typing', () => {
     expect(field().value).toBe('Call me')
     await press('Close without saving')
     expect(box.querySelector('textarea')).toBeNull()
+    expect(document.activeElement?.tagName).toBe('OL')
   })
 
   it('can be put away once its part is signed off, though it can’t be saved', async () => {
@@ -437,6 +450,75 @@ describe('a correction the client is typing', () => {
     expect(field().readOnly).toBe(false)
   })
 
+  it('can be typed on after it failed to send, though the page can’t be read again yet', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    vi.stubGlobal('fetch', (_: string, init?: RequestInit) =>
+      init?.body ? Promise.reject(new TypeError('Failed to fetch')) : new Promise(() => {}),
+    )
+    await press('Finish this later')
+    await shows('Check your connection')
+    expect(field().readOnly).toBe(false)
+    await press('Update this part')
+    await shows('Try again')
+    expect(field().value).toBe('Cakes too')
+  })
+
+  it('leaves no error behind when it is emptied after it couldn’t be saved', async () => {
+    refused = ['client.saveCorrection']
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    await press('Finish this later')
+    await shows('That didn’t work')
+    await type('')
+    await press('Cancel')
+    expect(button('Yes, that’s right')).toBeDefined()
+    expect(box.textContent).not.toContain('That didn’t work')
+  })
+
+  it('stays with them when they typed on and another tab is making what they sent before', async () => {
+    refused = ['client.fixPart']
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes')
+    await press('Update this part')
+    await shows('That didn’t work')
+    await type('Cakes and pies')
+    document_.updating = { key: 'problem', words: 'Cakes' }
+    document_.parts[1]!.checked = true
+    await refetch(1)
+    expect(field().value).toBe('Cakes and pies')
+  })
+
+  it('says so when another tab moved the lines, but not when they did', async () => {
+    document_ = changes()
+    document_.parts[0]!.lines.push({ label: '', text: 'Call me.' })
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Remove number two')
+    await act(async () => box.querySelector<HTMLElement>('[aria-label^="Move number 1"]')!.click())
+    await press('Move down')
+    await vi.waitFor(() => expect(document_.parts[0]!.lines[0]!.text).toBe('Call me.'))
+    await act(async () => queryClient.invalidateQueries())
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(box.textContent).not.toContain('has changed since you started typing')
+    document_.parts[0]!.lines = [...document_.parts[0]!.lines].reverse()
+    await act(async () => queryClient.invalidateQueries())
+    await shows('has changed since you started typing')
+  })
+
+  it('is sent with the version of the part it is about', async () => {
+    document_.parts[0]!.revision = 3
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    await press('Update this part')
+    await shows('Now right.')
+    expect(sent.at(-1)!.input.revision).toBe(3)
+  })
+
   it('is checked with the server even when nothing in it was changed', async () => {
     document_.parts[0]!.draft = 'Cakes too'
     await visit()
@@ -522,6 +604,26 @@ describe('a correction the client is typing', () => {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(box.textContent).toContain('Cakes too')
     expect(button('Finish my correction')).toBeDefined()
+  })
+
+  it('isn’t missed when an older answer arrives before it', async () => {
+    await visit()
+    const arrive: (() => void)[] = []
+    const later = () => new Promise<void>((resolve) => arrive.push(resolve))
+    onTheWay = later
+    await press('Yes, that’s right')
+    // Another tab keeps one, and this page is already reading it when the first answer comes.
+    document_ = { ...requirements(), parts: requirements().parts.map((p) => ({ ...p, draft: 'Cakes too' })) }
+    onTheWay = later
+    await act(async () => void queryClient.invalidateQueries())
+    await vi.waitFor(() => expect(arrive).toHaveLength(2))
+    for (const answer of arrive) {
+      await act(async () => {
+        answer()
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+    }
+    await shows('Cakes too')
   })
 
   it('is pointed out in the list of parts', async () => {
