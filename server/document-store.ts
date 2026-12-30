@@ -14,7 +14,11 @@ export interface StoredPart {
   checkedAt: Date | null
   /** The client's unfinished correction. Never for the owner, the writer or the download. */
   draft: string
+  fixingUntil: Date | null
 }
+
+/** Said to be right, with no correction waiting. */
+export const settled = (part: StoredPart) => Boolean(part.checkedAt && !part.draft)
 
 export interface StoredDocument {
   version: number
@@ -47,6 +51,7 @@ export async function documentVersion(db: Db, projectId: string, version: number
       revision: prdPart.revision,
       checkedAt: prdPart.checkedAt,
       draft: prdPart.draft,
+      fixingUntil: prdPart.fixingUntil,
     })
     .from(prdPart)
     .where(and(eq(prdPart.projectId, projectId), eq(prdPart.version, version)))

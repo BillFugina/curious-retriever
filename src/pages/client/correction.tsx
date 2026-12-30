@@ -5,31 +5,61 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { trpc } from '@/lib/trpc'
 import { LIMITS } from '../../../server/inputs'
-import type { PartKey } from '../../../server/parts'
 import type { AppRouter } from '../../../server/router'
 
 type ClientDocument = inferRouterOutputs<AppRouter>['client']['document']
+export type Written = Extract<ClientDocument, { stage: 'written' }>
+
+/**
+ * Every step returns the document as it now stands, so the page just shows it.
+ * They go one at a time, and an older answer still on its way is dropped, so
+ * nothing newer can be put back to how it was.
+ */
+export function useStep(id: string) {
+  const queries = useQueryClient()
+  const onSuccess = async (next: ClientDocument) => {
+    await queries.cancelQueries(trpc.client.document.queryFilter({ id }))
+    queries.setQueryData(trpc.client.document.queryKey({ id }), next)
+  }
+  const onError = () => queries.invalidateQueries(trpc.client.document.queryFilter({ id }))
+  return { onSuccess, onError, scope: { id: `document-${id}` } }
+}
 
 /**
  * What the client says is wrong with one part. The server keeps their words
  * until the correction is made or they delete it.
  */
-export function useCorrection(id: string, version: number, part: { key: PartKey; draft: string }) {
-  const queries = useQueryClient()
-  const onSuccess = (next: ClientDocument) => queries.setQueryData(trpc.client.document.queryKey({ id }), next)
-  const onError = () => queries.invalidateQueries(trpc.client.document.queryFilter({ id }))
-  const save = useMutation(trpc.client.saveCorrection.mutationOptions({ onSuccess, onError }))
-  const fix = useMutation(trpc.client.fixPart.mutationOptions({ onSuccess, onError }))
+export function useCorrection(id: string, view: Written, part: Written['parts'][number]) {
+  const step = useStep(id)
+  const save = useMutation(trpc.client.saveCorrection.mutationOptions(step))
+  const fix = useMutation(trpc.client.fixPart.mutationOptions(step))
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [missing, setMissing] = useState(false)
-  const which = { id, version, key: part.key }
+  /** The kept words the form started from, or last sent. */
+  const [known, setKnown] = useState('')
+  const [sent, setSent] = useState<{ words: string; after: number } | null>(null)
+  /** What just happened, for a screen reader. Null until they put the form away. */
+  const [said, setSaid] = useState<string | null>(null)
+  const which = { id, version: view.version, key: part.key, seen: part.draft }
+
+  // The answer can be lost on the way back, on a phone that slept, though the correction was made.
+  if (sent && view.made.count > sent.after && view.made.last === sent.words) {
+    setSent(null)
+    setOpen(false)
+  }
 
   const store = (draft: string, then: () => void) => {
     fix.reset()
     save.reset()
-    if (draft.trim() === part.draft) return then()
+    setSent(null)
+    if (draft === part.draft) return then()
+    setKnown(draft)
     save.mutate({ ...which, draft }, { onSuccess: then })
+  }
+  const close = (words: string) => {
+    setOpen(false)
+    setSaid(words)
   }
   return {
     fix,
@@ -38,28 +68,40 @@ export function useCorrection(id: string, version: number, part: { key: PartKey;
     text,
     setText,
     missing,
+    said,
     draft: part.draft,
-    error: fix.error?.message ?? save.error?.message,
+    /** Words kept from another tab, which sending these would replace. */
+    other: part.draft !== known && part.draft !== text.trim() ? part.draft : '',
+    error: (open ? fix.error?.message : undefined) ?? save.error?.message,
     start: () => {
+      fix.reset()
+      save.reset()
+      setSent(null)
       setText(part.draft)
+      setKnown(part.draft)
       setMissing(false)
+      setSaid(null)
       setOpen(true)
     },
-    /** Puts the form away, or leaves the page, once the words are safe. */
+    /** Puts the form away, or leaves the page, once the words are safe. An empty form changes nothing. */
     putAway: (then?: () => void) => {
       if (!open) return then?.()
-      store(text, () => {
-        setOpen(false)
+      const words = text.trim()
+      store(words || part.draft, () => {
+        close(words ? 'Your correction is kept for later.' : '')
         then?.()
       })
     },
-    remove: () => store('', () => setOpen(false)),
+    remove: () => store('', () => close('Your correction is deleted.')),
     send: (then?: () => void) => {
-      if (!text.trim()) return setMissing(true)
+      const words = text.trim()
+      if (!words) return setMissing(true)
       setMissing(false)
       save.reset()
+      setKnown(words)
+      setSent({ words, after: view.made.count })
       fix.mutate(
-        { ...which, correction: text },
+        { ...which, correction: words },
         {
           onSuccess: () => {
             setOpen(false)
@@ -85,7 +127,7 @@ export function CorrectionForm({
   disabled?: boolean
   send: () => void
 }) {
-  const { text, setText, missing, fix, save, putAway } = correction
+  const { text, setText, missing, other, fix, save, putAway } = correction
   const submit = (event: FormEvent) => {
     event.preventDefault()
     send()
@@ -108,6 +150,7 @@ export function CorrectionForm({
           Say what should change.
         </p>
       )}
+      {other && <Kept title="Also kept, maybe from another tab" words={other} />}
       <Button type="submit" disabled={disabled || save.isPending}>
         {fix.isError ? 'Try again' : action}
       </Button>
@@ -118,21 +161,37 @@ export function CorrectionForm({
   )
 }
 
+function Kept({ title, words }: { title: string; words: string }) {
+  return (
+    <div className="rounded-control bg-track/40 px-4.5 py-3.5">
+      <h2 className="text-sm font-bold text-muted-foreground">{title}</h2>
+      <p className="mt-1 max-h-40 overflow-y-auto leading-6 break-words whitespace-pre-wrap">{words}</p>
+    </div>
+  )
+}
+
 /** Their words from before, until they finish or delete them. */
-export function KeptCorrection({ correction }: { correction: Correction }) {
-  const { draft, start, remove, save } = correction
+export function KeptCorrection({ correction, start }: { correction: Correction; start: () => void }) {
+  const { draft, said, remove, save } = correction
   return (
     <section className="flex flex-col gap-3">
-      <div className="rounded-control bg-track/40 px-4.5 py-3.5">
-        <h2 className="text-sm font-bold text-muted-foreground">Your correction, not made yet</h2>
-        <p className="mt-1 max-h-40 overflow-y-auto leading-6 break-words whitespace-pre-wrap">{draft}</p>
-      </div>
-      <Button disabled={save.isPending} onClick={start}>
+      <Kept title="Your correction, not made yet" words={draft} />
+      {/* The button they pressed is gone, so the keyboard goes on from here. */}
+      <Button autoFocus={said !== null} disabled={save.isPending} onClick={start}>
         Finish my correction
       </Button>
       <Button variant="link" disabled={save.isPending} onClick={remove}>
         {save.isPending ? 'Deleting…' : 'Delete it'}
       </Button>
     </section>
+  )
+}
+
+/** Tells a screen reader what became of the correction. Always there, so a change in it is heard. */
+export function CorrectionStatus({ correction }: { correction: Correction }) {
+  return (
+    <p role="status" className="sr-only">
+      {correction.said}
+    </p>
   )
 }

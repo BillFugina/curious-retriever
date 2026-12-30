@@ -597,6 +597,8 @@ export const prdPart = pgTable(
     checkedAt: timestamp('checked_at', { withTimezone: true }),
     /** A correction the client has typed that isn't in the lines yet. Only the client ever sees it. */
     draft: text('draft').notNull().default(''),
+    /** While a correction to this part is being made. It runs out by itself if that is cut short. */
+    fixingUntil: timestamp('fixing_until', { withTimezone: true }),
   },
   (t) => [primaryKey({ columns: [t.projectId, t.version, t.key] })],
 )

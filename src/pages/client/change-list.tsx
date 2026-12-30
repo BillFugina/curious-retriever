@@ -17,21 +17,23 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { inferRouterOutputs } from '@trpc/server'
+import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { PartLines } from '@/components/part-lines'
 import { ErrorNote, Screen } from '@/components/screen'
 import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
 import { trpc } from '@/lib/trpc'
-import { CorrectionForm, KeptCorrection, useCorrection } from '@/pages/client/correction'
+import {
+  CorrectionForm,
+  CorrectionStatus,
+  KeptCorrection,
+  useCorrection,
+  useStep,
+  type Written,
+} from '@/pages/client/correction'
 import { Working } from '@/pages/client/working'
 import { partTitle, type Line } from '../../../server/parts'
-import type { AppRouter } from '../../../server/router'
-
-type ClientDocument = inferRouterOutputs<AppRouter>['client']['document']
-type Written = Extract<ClientDocument, { stage: 'written' }>
 
 /** Lines have no ids, so each is known by its words, with a number where two read the same. */
 function keyed(lines: Line[]) {
@@ -207,18 +209,13 @@ function Fixed({ lines }: { lines: Line[] }) {
 
 /** After an interview about changes: the client orders the list and says it's theirs. */
 export function ChangeList({ id, view, leave }: { id: string; view: Written; leave: () => void }) {
-  const queries = useQueryClient()
-  const onSuccess = (next: ClientDocument) => queries.setQueryData(trpc.client.document.queryKey({ id }), next)
-  const onError = () => queries.invalidateQueries(trpc.client.document.queryFilter({ id }))
-  // One at a time, in the order they were made, so a later move can't be overtaken.
-  const order = useMutation(
-    trpc.client.orderChanges.mutationOptions({ onSuccess, onError, scope: { id: `order-${id}` } }),
-  )
-  const check = useMutation(trpc.client.checkList.mutationOptions({ onSuccess, onError }))
+  const step = useStep(id)
+  const order = useMutation(trpc.client.orderChanges.mutationOptions(step))
+  const check = useMutation(trpc.client.checkList.mutationOptions(step))
   const [said, setSaid] = useState('')
 
   const changes = view.parts.find((p) => p.key === 'changes')!
-  const correction = useCorrection(id, view.version, changes)
+  const correction = useCorrection(id, view, changes)
   // While a move is being saved, the screen shows where they put it.
   const lines = order.isPending ? (order.variables.lines as Line[]) : changes.lines
   const others = view.parts.filter((p) => p.key !== 'changes' && (p.key === 'keep' || p.lines.length))
@@ -241,16 +238,18 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
       title={
         signedOff
           ? `${ownerName} has signed it off`
-          : checked
+          : checked && !correction.draft
             ? 'You’ve confirmed your list'
             : 'Your changes, most important first'
       }
       hint={
         signedOff
           ? 'There’s nothing else to do here. You can still read your list.'
-          : checked
-            ? `${ownerName} reads it next. Until ${ownerName} signs it off, you can still move things or change them.`
-            : 'Drag an item by its dots to move it.'
+          : correction.draft
+            ? `Finish your correction or delete it. ${ownerName} can’t sign this off until then.`
+            : checked
+              ? `${ownerName} reads it next. Until ${ownerName} signs it off, you can still move things or change them.`
+              : 'Drag an item by its dots to move it.'
       }
       action={
         signedOff || (checked && !correction.open) ? (
@@ -272,6 +271,7 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
       <p role="status" className="sr-only">
         {said}
       </p>
+      <CorrectionStatus correction={correction} />
       {others.map((part) => (
         <section key={part.key} className="flex flex-col gap-2">
           <h2 className="font-bold">{partTitle(part.key)}</h2>
@@ -287,7 +287,7 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
           send={() => correction.send(order.reset)}
         />
       ) : correction.draft ? (
-        <KeptCorrection correction={correction} />
+        <KeptCorrection correction={correction} start={correction.start} />
       ) : (
         <div className="flex flex-col gap-2">
           {!checked && (
@@ -304,7 +304,7 @@ export function ChangeList({ id, view, leave }: { id: string; view: Written; lea
               {check.isPending ? 'Saving…' : 'Yes, that’s my list'}
             </Button>
           )}
-          <Button variant="link" onClick={correction.start}>
+          <Button variant="link" autoFocus={correction.said !== null} onClick={correction.start}>
             Something’s wrong or missing
           </Button>
         </div>

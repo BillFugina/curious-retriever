@@ -1,5 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { inferRouterOutputs } from '@trpc/server'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { LoadProblem } from '@/components/load-problem'
 import { PartLines } from '@/components/part-lines'
@@ -8,22 +7,18 @@ import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
 import { trpc } from '@/lib/trpc'
 import { ChangeList } from '@/pages/client/change-list'
-import { CorrectionForm, KeptCorrection, useCorrection } from '@/pages/client/correction'
+import {
+  CorrectionForm,
+  CorrectionStatus,
+  KeptCorrection,
+  useCorrection,
+  useStep,
+  type Written,
+} from '@/pages/client/correction'
 import { Working } from '@/pages/client/working'
 import { partTitle, type PartKey } from '../../../server/parts'
-import type { AppRouter } from '../../../server/router'
 
-type ClientDocument = inferRouterOutputs<AppRouter>['client']['document']
-type Written = Extract<ClientDocument, { stage: 'written' }>
 type Part = Written['parts'][number]
-
-/** Every step returns the document as it now stands, so the page just shows it. */
-function useStep(id: string) {
-  const queries = useQueryClient()
-  const onSuccess = (next: ClientDocument) => queries.setQueryData(trpc.client.document.queryKey({ id }), next)
-  const onError = () => queries.invalidateQueries(trpc.client.document.queryFilter({ id }))
-  return { onSuccess, onError }
-}
 
 /** After the interview: the client checks what was written, one part at a time. */
 export function Review({ id, closing }: { id: string; closing: string }) {
@@ -83,9 +78,10 @@ export function Review({ id, closing }: { id: string; closing: string }) {
 
   if (changes) return <ChangeList id={id} view={view} leave={() => setLeft(true)} />
 
-  // The part they opened, or else the next one still to check.
+  // The part they opened, or the one being corrected, or else the next one still to check.
   const current =
-    view.parts.find((p) => p.key === opened) ?? (view.signedOff ? undefined : view.parts.find((p) => !p.checked))
+    view.parts.find((p) => p.key === (opened ?? view.updating)) ??
+    (view.signedOff ? undefined : view.parts.find((p) => !p.checked))
   if (!current) return <AllChecked view={view} open={setOpened} />
 
   return <Checking key={current.key} id={id} view={view} part={current} open={setOpened} leave={() => setLeft(true)} />
@@ -129,16 +125,16 @@ function Checking({
 }) {
   const step = useStep(id)
   const check = useMutation(trpc.client.checkPart.mutationOptions(step))
-  const correction = useCorrection(id, view.version, part)
+  const correction = useCorrection(id, view, part)
 
   const which = { id, version: view.version, key: part.key }
   const changed = part.lines.some((l) => l.changed)
   const also = view.parts.filter((p) => p.key !== part.key && !p.checked && p.lines.some((l) => l.changed))
 
-  // Stay on this part, whichever parts the correction changes.
-  const send = () => {
+  // Stay on this part, whatever the correction or another tab changes.
+  const start = () => {
     open(part.key)
-    correction.send()
+    correction.start()
   }
   const toOthers = (
     <Button variant="link" onClick={() => open(null)}>
@@ -147,7 +143,7 @@ function Checking({
   )
 
   if (correction.fix.isPending || view.updating) {
-    const saved = correction.fix.isPending ? correction.text : part.draft
+    const saved = correction.fix.isPending ? correction.text : view.parts.find((p) => p.key === view.updating)?.draft
     return <Working title="Updating it…" note="This can take a minute." saved={saved} />
   }
 
@@ -177,13 +173,14 @@ function Checking({
         </p>
       )}
       <ErrorNote message={correction.error ?? check.error?.message} />
+      <CorrectionStatus correction={correction} />
       {correction.open ? (
-        <CorrectionForm correction={correction} action="Update this part" send={send} />
+        <CorrectionForm correction={correction} action="Update this part" send={() => correction.send()} />
       ) : view.signedOff ? (
         toOthers
       ) : part.draft ? (
         <div className="flex flex-col gap-2">
-          <KeptCorrection correction={correction} />
+          <KeptCorrection correction={correction} start={start} />
           {part.checked && toOthers}
         </div>
       ) : (
@@ -196,7 +193,7 @@ function Checking({
               {check.isPending ? 'Saving…' : 'Yes, that’s right'}
             </Button>
           )}
-          <Button variant="link" onClick={correction.start}>
+          <Button variant="link" autoFocus={correction.said !== null} disabled={check.isPending} onClick={start}>
             Something’s wrong or missing
           </Button>
           {part.checked && toOthers}
@@ -208,13 +205,22 @@ function Checking({
 
 function AllChecked({ view, open }: { view: Written; open: (key: PartKey) => void }) {
   const { ownerName, signedOff, parts } = view
+  const unfinished = !signedOff && parts.some((p) => p.draft)
   return (
     <Screen
-      title={signedOff ? `${ownerName} has signed it off` : `You’ve checked all ${parts.length} parts`}
+      title={
+        signedOff
+          ? `${ownerName} has signed it off`
+          : unfinished
+            ? 'You have a correction to finish'
+            : `You’ve checked all ${parts.length} parts`
+      }
       hint={
         signedOff
           ? 'There’s nothing else to do here. You can still read what was written.'
-          : `${ownerName} reads it next. Until ${ownerName} signs it off, you can open any part and change it.`
+          : unfinished
+            ? `Finish it or delete it. ${ownerName} can’t sign this off until then.`
+            : `${ownerName} reads it next. Until ${ownerName} signs it off, you can open any part and change it.`
       }
       action={<SignOut />}
     >

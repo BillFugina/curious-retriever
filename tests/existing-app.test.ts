@@ -345,13 +345,15 @@ describe.skipIf(!url)('changes to an app that exists', () => {
     expect(fixed.parts[0]!.lines).toEqual([{ label: 'Change', text: 'Text me.', changed: true }])
     await expect(client.fixPart({ id, version: 1, key: 'goals', correction: 'x' })).rejects.toThrow('moved on')
     await expect(client.saveCorrection({ id, version: 1, key: 'goals', draft: 'x' })).rejects.toThrow('moved on')
+    // Only the list has somewhere on the page to finish one.
+    await expect(client.saveCorrection({ id, version: 1, key: 'keep', draft: 'x' })).rejects.toThrow('moved on')
 
     // The one yes waits for a correction that isn't finished.
     const kept = await client.saveCorrection({ id, version: 1, key: 'changes', draft: 'And call' })
     if (kept.stage !== 'written') throw new Error(kept.stage)
     const seen = { id, version: 1, parts: kept.parts.map(({ key, revision }) => ({ key, revision })) }
     await expect(client.checkList(seen)).rejects.toThrow('Finish it or delete it')
-    await client.saveCorrection({ id, version: 1, key: 'changes', draft: '' })
+    await client.saveCorrection({ id, version: 1, key: 'changes', seen: 'And call', draft: '' })
     const agreed = await client.checkList(seen)
     if (agreed.stage !== 'written') throw new Error(agreed.stage)
     expect(agreed.parts.every((p) => p.checked)).toBe(true)

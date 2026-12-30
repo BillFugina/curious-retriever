@@ -22,12 +22,13 @@ const requirements = () => ({
   stage: 'written',
   version: 1,
   signedOff: false,
-  updating: false,
+  updating: null as string | null,
+  made: { count: 0, last: '' },
   parts: [part('problem', 'Orders get lost.'), part('goals', 'Fewer mistakes.')],
 })
 const changes = () => ({ ...requirements(), kind: 'changes', parts: [part('changes', 'Text me.', true)] })
 
-type Sent = { draft: string; correction: string; key: string }
+type Sent = { draft: string; correction: string; key: string; seen: string }
 
 describe('a correction the client is typing', () => {
   let box: HTMLElement
@@ -36,31 +37,49 @@ describe('a correction the client is typing', () => {
   let document_: ReturnType<typeof requirements>
   let refused: string[]
   let sent: { step: string; input: Sent }[]
+  /** Holds back the next answer, or loses it. */
+  let onTheWay: (() => Promise<void>) | undefined
+
+  const fixed = (mine: ReturnType<typeof part>) =>
+    Object.assign(mine, {
+      draft: '',
+      checked: false,
+      revision: mine.revision + 1,
+      lines: [{ label: '', text: 'Now right.' }],
+    })
 
   /** Answers the way the server does, without one. */
   const server = async (url: string, init?: RequestInit) => {
     const step = new URL(url, 'http://localhost').pathname.split('/').pop()!
     if (step !== 'client.document') {
-      const { input } = { input: superjson.deserialize<Sent>(JSON.parse(String(init!.body))[0]) }
+      const input = superjson.deserialize<Sent>(JSON.parse(String(init!.body))[0])
       sent.push({ step, input })
       const mine = document_.parts.find((p) => p.key === input.key)!
-      if (step === 'client.fixPart') mine.draft = input.correction
-      if (refused.includes(step)) {
-        const error = superjson.serialize({ message: 'That didn’t work. Try again.', code: -32603, data: {} })
+      const no = (message: string) => {
+        const error = superjson.serialize({ message, code: -32603, data: {} })
         return new Response(JSON.stringify([{ error }]), { status: 500 })
       }
+      if (![input.seen, input.draft ?? input.correction].includes(mine.draft)) return no('This has changed since.')
+      if (step === 'client.fixPart') mine.draft = input.correction
+      if (refused.includes(step)) return no('That didn’t work. Try again.')
       if (step === 'client.saveCorrection') mine.draft = input.draft.trim()
       if (step === 'client.fixPart') {
-        Object.assign(mine, { draft: '', revision: mine.revision + 1, lines: [{ label: '', text: 'Now right.' }] })
+        document_.made = { count: document_.made.count + 1, last: input.correction }
+        fixed(mine)
       }
     }
-    return new Response(JSON.stringify([{ result: { data: superjson.serialize(document_) } }]))
+    const answer = JSON.stringify([{ result: { data: superjson.serialize(document_) } }])
+    const wait = onTheWay
+    onTheWay = undefined
+    await wait?.()
+    return new Response(answer)
   }
 
   beforeEach(() => {
     document_ = requirements()
     refused = []
     sent = []
+    onTheWay = undefined
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.stubGlobal('fetch', server)
     box = document.body.appendChild(document.createElement('div'))
@@ -70,6 +89,7 @@ describe('a correction the client is typing', () => {
     box.remove()
     queryClient.clear()
     vi.unstubAllGlobals()
+    vi.useRealTimers()
   })
 
   /** Opens the page as if for the first time, like a reload or another day. */
@@ -95,6 +115,12 @@ describe('a correction the client is typing', () => {
     await act(async () => found.click())
   }
   const shows = (words: string) => vi.waitFor(() => act(async () => expect(box.textContent).toContain(words)))
+  /** What coming back to the tab does. */
+  const refetch = async (checked: number) => {
+    await act(async () => queryClient.invalidateQueries())
+    const count = () => box.querySelector('[role=progressbar]')?.getAttribute('aria-valuenow')
+    await vi.waitFor(() => act(async () => expect(count()).toBe(String(checked))))
+  }
   const field = () => box.querySelector('textarea')!
   const type = (words: string) =>
     act(async () => {
@@ -138,8 +164,12 @@ describe('a correction the client is typing', () => {
     await type('Cakes too')
     await press('Finish this later')
     await shows('Finish my correction')
+    expect(document.activeElement).toBe(button('Finish my correction'))
+    expect(box.textContent).toContain('Your correction is kept for later.')
     await press('Delete it')
     await shows('Yes, that’s right')
+    expect(document.activeElement).toBe(button('Something’s wrong or missing'))
+    expect(box.textContent).toContain('Your correction is deleted.')
     expect(sent.map((s) => s.input.draft)).toEqual(['Cakes too', ''])
     await press('Something’s wrong or missing')
     expect(field().value).toBe('')
@@ -160,13 +190,85 @@ describe('a correction the client is typing', () => {
     expect(box.textContent).toContain('Cakes too')
   })
 
-  it('is shown as under way after a reload in the middle of an update', async () => {
-    document_.updating = true
+  it('is left as it was by an emptied form', async () => {
     document_.parts[0]!.draft = 'Cakes too'
+    await visit()
+    await press('Finish my correction')
+    await type('')
+    await press('Cancel')
+    await shows('Finish my correction')
+    expect(box.textContent).toContain('Cakes too')
+    expect(sent).toHaveLength(0)
+  })
+
+  it('is shown as under way after a reload in the middle of an update, until it’s made', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    // Every part was confirmed, and it isn't the first one, or the only one with something kept.
+    document_.parts.forEach((p) => (p.checked = true))
+    document_.parts[0]!.draft = 'Not this one'
+    document_.parts[1]!.draft = 'Cakes too'
+    document_.updating = 'goals'
     await visit()
     expect(box.textContent).toContain('Updating it…')
     expect(box.textContent).toContain('Cakes too')
-    expect(button('Finish my correction')).toBeUndefined()
+
+    fixed(document_.parts[1]!)
+    document_.updating = null
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    await shows('Now right.')
+    expect(box.textContent).not.toContain('Updating it…')
+  })
+
+  it('stays in the form when its part is confirmed in another tab', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    document_.parts[0]!.checked = true
+    await refetch(1)
+    expect(field().value).toBe('Cakes too')
+    expect(box.textContent).toContain('Orders get lost.')
+  })
+
+  it('shows what another tab kept before it is replaced', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    document_.parts[0]!.draft = 'Pies too'
+    await press('Finish this later')
+    await shows('This has changed since.')
+    await shows('Pies too')
+    expect(field().value).toBe('Cakes too')
+    expect(document_.parts[0]!.draft).toBe('Pies too')
+    await press('Finish this later')
+    await shows('Finish my correction')
+    expect(document_.parts[0]!.draft).toBe('Cakes too')
+  })
+
+  it('isn’t offered again when it was made but the answer got lost', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    await press('Update this part')
+    await shows('Now right.')
+    expect(field()).toBeNull()
+    expect(box.textContent).not.toContain('Failed to fetch')
+    expect(button('Yes, that’s right')).toBeDefined()
+  })
+
+  it('isn’t undone by an older answer that arrives late', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    let arrive = () => {}
+    onTheWay = () => new Promise((resolve) => (arrive = resolve))
+    await act(async () => void queryClient.invalidateQueries())
+    await press('Finish this later')
+    await shows('Finish my correction')
+    await act(async () => arrive())
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(box.textContent).toContain('Cakes too')
+    expect(button('Finish my correction')).toBeDefined()
   })
 
   it('is pointed out in the list of parts', async () => {
@@ -174,6 +276,7 @@ describe('a correction the client is typing', () => {
     document_.parts[1]!.draft = 'Cakes too'
     await visit()
     expect(box.textContent).toContain('Unfinished correction')
+    expect(box.textContent).toContain('You have a correction to finish')
   })
 
   it('is kept for a list of changes that was already confirmed', async () => {

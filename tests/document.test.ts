@@ -158,7 +158,7 @@ describe.skipIf(!url)('the requirements document', () => {
     )
 
     // It's still theirs to finish or delete.
-    await bob.client.saveCorrection({ id, version: 1, key: 'users', draft: '' })
+    await bob.client.saveCorrection({ id, version: 1, key: 'users', seen: 'Hello', draft: '' })
     await checkAll(bob, id)
     expect((await part(bob, id, 'users')).lines.at(-1)).toEqual({ label: 'Dani', text: 'Takes phone orders' })
     expect(await owner.owner.signOff({ id, version: 1 })).toMatchObject({
@@ -197,7 +197,7 @@ describe.skipIf(!url)('the requirements document', () => {
     // It can't be called right with a correction waiting.
     await expect(bob.client.checkPart({ ...which, revision: 2 })).rejects.toThrow('Finish it or delete it')
     expect(await part(bob, id, 'users')).toMatchObject({ checked: false })
-    await bob.client.saveCorrection({ ...which, draft: ' ' })
+    await bob.client.saveCorrection({ ...which, seen: 'Dani is missi', draft: ' ' })
     await bob.client.checkPart({ ...which, revision: 2 })
     expect(await part(bob, id, 'users')).toMatchObject({ draft: '', checked: true })
 
@@ -207,6 +207,13 @@ describe.skipIf(!url)('the requirements document', () => {
     await expect(ann.client.saveCorrection({ ...which, draft: 'x' })).rejects.toThrow('isn’t here')
     await expect(bob.client.saveCorrection({ ...which, version: 2, draft: 'x' })).rejects.toThrow('moved on')
     await checkAll(bob, id)
+
+    // Nor signed off, though every part was called right before they started it.
+    await bob.client.saveCorrection({ ...which, draft: 'One more thing' })
+    expect(await owner.owner.document({ id })).toMatchObject({ current: { checked: 9, total: 10 } })
+    expect((await owner.owner.exportDocument({ id, version: 1 })).markdown).toContain('confirmed 9 of 10')
+    await expect(owner.owner.signOff({ id, version: 1 })).rejects.toThrow('hasn’t checked every part')
+    await bob.client.saveCorrection({ ...which, seen: 'One more thing', draft: '' })
     await owner.owner.signOff({ id, version: 1 })
     await expect(bob.client.saveCorrection({ ...which, draft: 'x' })).rejects.toThrow('signed off')
   })
@@ -220,19 +227,21 @@ describe.skipIf(!url)('the requirements document', () => {
     script.say(new Error('overloaded'))
     await expect(bob.client.fixPart({ ...which, correction: 'Dani is missing' })).rejects.toThrow('Try again')
     expect(await part(bob, id, 'users')).toMatchObject({ draft: 'Dani is missing' })
-    expect(await documentFor(bob, id)).toMatchObject({ updating: false })
+    expect(await documentFor(bob, id)).toMatchObject({ updating: null, made: { count: 0, last: '' } })
 
-    // Someone who reloads while it is being made finds their words, and that it's under way.
+    // Something else that takes its turn isn't their correction being made.
     await db.update(schema.interview).set({ busyUntil: new Date(Date.now() + 60_000) })
-    expect(await documentFor(bob, id)).toMatchObject({ updating: true })
+    expect(await documentFor(bob, id)).toMatchObject({ updating: null })
     // Sent again with more to say: turned away for now, but kept.
-    await expect(bob.client.fixPart({ ...which, correction: 'Dani and Lee' })).rejects.toThrow('Still working')
+    const more = { ...which, seen: 'Dani is missing', correction: 'Dani and Lee' }
+    await expect(bob.client.fixPart(more)).rejects.toThrow('Still working')
     expect(await part(bob, id, 'users')).toMatchObject({ draft: 'Dani and Lee' })
     await db.update(schema.interview).set({ busyUntil: null })
 
     // The words are gone once used, even when only another part had to change.
     script.say(rewrite([{ key: 'goals', lines: [{ label: '', text: 'Help Dani and Lee' }] }]))
-    await bob.client.fixPart({ ...which, correction: 'Dani and Lee' })
+    await bob.client.fixPart(more)
+    expect(await documentFor(bob, id)).toMatchObject({ updating: null, made: { count: 1, last: 'Dani and Lee' } })
     expect(await part(bob, id, 'users')).toMatchObject({ draft: '', revision: 1 })
     expect(await part(bob, id, 'goals')).toMatchObject({ revision: 2 })
   })
@@ -245,12 +254,58 @@ describe.skipIf(!url)('the requirements document', () => {
     const model = script.model
     const { respond } = model
     model.respond = async (request) => {
+      // Someone who reloads now finds their words, and that it's under way.
+      expect(await documentFor(bob, id)).toMatchObject({ updating: 'users' })
+      expect(await part(bob, id, 'users')).toMatchObject({ draft: 'Dani is missing' })
+      await bob.client.saveCorrection({ ...which, seen: 'Dani is missing', draft: '' })
+      expect(await documentFor(bob, id)).toMatchObject({ updating: 'users' })
       await bob.client.saveCorrection({ ...which, draft: 'And Lee' })
       return respond(request)
     }
     script.say(rewrite([{ key: 'users', lines: [{ label: 'Dani', text: 'Takes phone orders' }] }]))
     await bob.client.fixPart({ ...which, correction: 'Dani is missing' })
     expect(await part(bob, id, 'users')).toMatchObject({ revision: 2, draft: 'And Lee' })
+    expect(await documentFor(bob, id)).toMatchObject({ updating: null })
+  })
+
+  it('never replaces or deletes words from another tab without showing them', async () => {
+    const { id, bob } = await interviewed()
+    script.say(written())
+    await bob.client.writeDocument({ id })
+    const which = { id, version: 1, key: 'users' as const }
+    await bob.client.saveCorrection({ ...which, draft: 'First' })
+    await bob.client.saveCorrection({ ...which, seen: 'First', draft: 'Second' })
+
+    const calls = script.requests.length
+    for (const draft of ['', 'Third']) {
+      await expect(bob.client.saveCorrection({ ...which, seen: 'First', draft })).rejects.toThrow('has changed since')
+    }
+    await expect(bob.client.fixPart({ ...which, seen: 'First', correction: 'Third' })).rejects.toThrow(
+      'has changed since',
+    )
+    expect(script.requests).toHaveLength(calls)
+    expect(await part(bob, id, 'users')).toMatchObject({ draft: 'Second' })
+    // The same words again are no conflict: the first answer may have been lost.
+    await bob.client.saveCorrection({ ...which, seen: 'First', draft: 'Second' })
+  })
+
+  it('brings an unfinished correction into the version the next round ends in', async () => {
+    const { id, bob, owner } = await interviewed()
+    script.say(written())
+    await bob.client.writeDocument({ id })
+    const which = { id, version: 1, key: 'users' as const }
+    await bob.client.saveCorrection({ ...which, draft: 'Dani is missing' })
+    await owner.owner.reopen({ id })
+    await expect(bob.client.saveCorrection({ ...which, draft: 'x' })).rejects.toThrow('moved on')
+
+    script.say(reply([ask('What is new?')]), written())
+    await bob.client.start({ id })
+    await bob.client.finish({ id })
+    await bob.client.writeDocument({ id })
+    expect(await documentFor(bob, id)).toMatchObject({ version: 2 })
+    expect(await part(bob, id, 'users')).toMatchObject({ draft: 'Dani is missing', checked: false })
+    expect(await part(bob, id, 'goals')).toMatchObject({ draft: '' })
+    expect(JSON.stringify(script.requests)).not.toContain('Dani is missing')
   })
 
   it('gets a second version when the owner reopens the project', async () => {
