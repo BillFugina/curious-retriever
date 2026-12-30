@@ -12,6 +12,7 @@ export function Landing() {
 
   return (
     <Screen
+      dog="large"
       title="Get your software idea written down"
       hint="An AI agent asks you one question at a time, then writes up what you need built."
     >

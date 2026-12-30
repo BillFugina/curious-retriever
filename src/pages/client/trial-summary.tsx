@@ -32,14 +32,14 @@ export function TrialSummary({ id }: { id: string }) {
 
   if (view.stage === 'writing' || write.isPending) {
     return (
-      <Screen title="Writing it up…" hint="This takes a moment.">
+      <Screen dog="small" title="Writing it up…" hint="This takes a moment.">
         <div role="status" className="h-4.5 animate-pulse rounded-sm bg-track motion-reduce:animate-none" />
       </Screen>
     )
   }
   if (view.stage === 'unwritten') {
     return (
-      <Screen title="That’s all the questions" hint="Your answers are saved." action={<SignOut />}>
+      <Screen dog="small" title="That’s all the questions" hint="Your answers are saved." action={<SignOut />}>
         <ErrorNote message={write.error?.message} />
         <Button onClick={() => write.mutate({ id })}>{write.isSuccess ? 'Try again' : 'Write up what we heard'}</Button>
       </Screen>
@@ -52,6 +52,7 @@ export function TrialSummary({ id }: { id: string }) {
   const { summary, answers, status } = view
   return (
     <Screen
+      dog="small"
       title="What we heard"
       hint={`From your ${answers} ${answers === 1 ? 'answer' : 'answers'} about ${summary.title}.`}
       action={<SignOut />}

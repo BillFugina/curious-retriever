@@ -181,7 +181,7 @@ function AppToday({ lines }: { lines: ShownLine[] }) {
 
 function Waiting({ saved, last }: { saved?: string; last?: boolean }) {
   return (
-    <Screen title="One moment…">
+    <Screen title={last ? 'One moment…' : 'Fetching your next question…'} dog="small">
       {saved && (
         <div className="rounded-control bg-track/40 px-4.5 py-3.5">
           <p className="text-sm text-muted-foreground">Your answer, saved</p>
@@ -189,7 +189,7 @@ function Waiting({ saved, last }: { saved?: string; last?: boolean }) {
         </div>
       )}
       <div role="status" className="flex flex-col gap-3">
-        <p className="text-muted-foreground">{last ? 'Writing up what we heard…' : 'Writing your next question…'}</p>
+        <p className="text-muted-foreground">{last ? 'Writing up what we heard…' : 'Your next question is on its way.'}</p>
         {['w-full', 'w-11/12', 'w-3/5'].map((width) => (
           <div key={width} className={`h-4.5 animate-pulse rounded-sm bg-track motion-reduce:animate-none ${width}`} />
         ))}

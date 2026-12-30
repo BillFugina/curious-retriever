@@ -68,7 +68,7 @@ export function Review({
   }
   if (view.stage !== 'written') {
     return (
-      <Screen title="That’s everything" hint={closing} action={<SignOut />}>
+      <Screen dog="small" title="That’s everything" hint={closing} action={<SignOut />}>
         {view.stage === 'unwritten' ? (
           <>
             <p className="leading-6">
@@ -251,6 +251,7 @@ function AllChecked({ view, open }: { view: Written; open: (key: PartKey) => voi
   const unfinished = !signedOff && parts.some((p) => p.draft)
   return (
     <Screen
+      dog={unfinished ? undefined : 'small'}
       title={
         signedOff
           ? `${ownerName} has signed it off`

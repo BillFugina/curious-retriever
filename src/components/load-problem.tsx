@@ -16,7 +16,7 @@ export function LoadProblem({ error, retry }: { error: unknown; retry: () => voi
   }
   if (code === 'NOT_FOUND' || code === 'BAD_REQUEST') {
     return (
-      <Screen title="That project isn’t here" hint="It may belong to another account.">
+      <Screen dog="small" title="That project isn’t here" hint="It may belong to another account.">
         <Button variant="link" className="self-start" asChild>
           <Link to="/">Go to your start page</Link>
         </Button>
@@ -24,7 +24,7 @@ export function LoadProblem({ error, retry }: { error: unknown; retry: () => voi
     )
   }
   return (
-    <Screen title="We couldn’t load this page" hint="Anything you saved is safe.">
+    <Screen dog="small" title="We couldn’t load this page" hint="Anything you saved is safe.">
       <Button onClick={retry}>Try again</Button>
     </Screen>
   )
