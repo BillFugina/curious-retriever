@@ -25,7 +25,8 @@ type Row = Awaited<ReturnType<typeof interviewRow>> & object
 const overBudget = (deps: Deps, row: Row) => row.costMicros >= budgetOf(deps) * 1e6
 const busy = (row: Row) => Boolean(row.busyUntil && row.busyUntil > new Date())
 
-export type ClientDocument = { ownerName: string; kind: ProjectKind } & (
+/** `at` is when it was read, so a page can tell the newer of two. */
+export type ClientDocument = { ownerName: string; kind: ProjectKind; at: number } & (
   | { stage: 'none' | 'unwritten' | 'writing' | 'unavailable' | 'budget' }
   | {
       stage: 'written'
@@ -59,7 +60,7 @@ const forClient = (document: StoredDocument) => ({
 
 export async function clientDocument(deps: Deps, clientId: string, projectId: string): Promise<ClientDocument> {
   const { ownerName, kind } = await clientProject(deps.db, clientId, projectId)
-  const who = { ownerName, kind }
+  const who = { ownerName, kind, at: Date.now() }
   const row = await interviewRow(deps, projectId)
   // A trial ends in a one-page summary, never in the document.
   if (row?.status !== 'finished' || (await trialOf(deps.db, projectId))) return { ...who, stage: 'none' }
@@ -126,7 +127,7 @@ async function writeVersion(deps: Deps, projectId: string) {
     const moved = deps.db.$with('moved').as(
       deps.db
         .update(prd)
-        .set({ drafts: {} })
+        .set({ drafts: {}, fixing: null })
         .where(thisVersion(projectId, before?.version ?? 0))
         .returning({ version: prd.version }),
     )
@@ -204,11 +205,9 @@ async function keepDraft(
       drafts: words
         ? sql`${prd.drafts} || ${JSON.stringify({ [key]: words })}::jsonb`
         : sql`${prd.drafts} - ${key}::text`,
-      // One already being made keeps its place: this one will be turned away.
-      ...(fixing && {
-        fixing: sql`case when (${prd.fixing}->>'until')::bigint > ${Date.now()}::bigint
-          then ${prd.fixing} else ${JSON.stringify(fixing)}::jsonb end`,
-      }),
+      // One still being made keeps its place. One that was cut short goes, and its copy of their words with it.
+      fixing: sql`case when (${prd.fixing}->>'until')::bigint > ${Date.now()}::bigint
+        then ${prd.fixing} else ${fixing ? sql`${JSON.stringify(fixing)}::jsonb` : sql`null`} end`,
     })
     .where(
       and(

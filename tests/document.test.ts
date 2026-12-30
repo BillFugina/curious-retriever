@@ -81,6 +81,26 @@ describe.skipIf(!url)('the requirements document', () => {
     for (const { key, revision } of parts) await bob.client.checkPart({ id, version, key, revision })
   }
 
+  /** Does something just as another tab changes the document: before that is done, but too late to see it. */
+  const justAs = async (change: string, act: () => Promise<unknown>) => {
+    const other = await pool.connect()
+    try {
+      await other.query('begin')
+      await other.query(change)
+      let said: string | undefined
+      const acted = act().then(
+        () => (said = 'done'),
+        (error: Error) => (said = error.message),
+      )
+      const waiting = `select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`
+      while (!said && !(await pool.query(waiting)).rowCount) await new Promise((resolve) => setTimeout(resolve, 5))
+      await other.query('commit')
+      return await acted
+    } finally {
+      other.release(true)
+    }
+  }
+
   beforeAll(async () => {
     await migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' })
   })
@@ -307,6 +327,9 @@ describe.skipIf(!url)('the requirements document', () => {
     await bob.client.start({ id })
     await bob.client.finish({ id })
     await expect(bob.client.saveCorrection({ ...which, seen: '', draft: 'x' })).rejects.toThrow('moved on')
+    // An update that was cut short left its own copy of their words.
+    const fixing = { id: randomUUID(), run: randomUUID(), key: 'users' as const, words: 'Dani is missing', until: 0 }
+    await db.update(schema.prd).set({ fixing })
 
     // The owner can be told that writing it failed, but not what the client typed.
     await db.execute(sql`alter table prd add constraint one_version check (version < 2)`)
@@ -322,7 +345,7 @@ describe.skipIf(!url)('the requirements document', () => {
     expect(await part(bob, id, 'today')).toMatchObject({ draft: '' })
     // Moved, not copied: deleting it here deletes it.
     const [first] = await db.select().from(schema.prd).where(eq(schema.prd.version, 1))
-    expect(first!.drafts).toEqual({})
+    expect(first).toMatchObject({ drafts: {}, fixing: null })
     expect(JSON.stringify(script.requests)).not.toMatch(/Dani is missing|Fewer calls/)
   })
 
@@ -331,17 +354,26 @@ describe.skipIf(!url)('the requirements document', () => {
     script.say(written())
     await bob.client.writeDocument({ id })
     await checkAll(bob, id)
-    const which = { id, version: 1, key: 'users' as const, seen: '' }
-    for (let i = 0; i < 25; i++) {
-      const [signed, kept] = await Promise.allSettled([
-        owner.owner.signOff({ id, version: 1 }),
-        new Promise((resolve) => setTimeout(resolve, i % 13)).then(() =>
-          bob.client.saveCorrection({ ...which, draft: 'Wait' }),
-        ),
-      ])
-      expect([signed.status, kept.status].sort()).toEqual(['fulfilled', 'rejected'])
-      await db.update(schema.prd).set({ signedOffAt: null, drafts: {} })
-    }
+    const users = { id, version: 1, key: 'users' as const, seen: '' }
+    const sign = () => owner.owner.signOff({ id, version: 1 })
+    expect(await justAs(`update prd set drafts = '{"users": "Wait"}'`, sign)).toContain('hasn’t checked every part')
+    expect(await part(bob, id, 'users')).toMatchObject({ draft: 'Wait' })
+
+    await bob.client.saveCorrection({ ...users, seen: 'Wait', draft: '' })
+    const keep = () => bob.client.saveCorrection({ ...users, draft: 'Wait' })
+    expect(await justAs('update prd set signed_off_at = now()', keep)).toContain('signed off')
+    expect(await part(bob, id, 'users')).toMatchObject({ draft: '' })
+  })
+
+  it('leaves nothing of a correction that is deleted after its update was cut short', async () => {
+    const { id, bob } = await interviewed()
+    script.say(written())
+    await bob.client.writeDocument({ id })
+    const words = 'Dani is missing'
+    const fixing = { id: randomUUID(), run: randomUUID(), key: 'users' as const, words, until: Date.now() - 1 }
+    await db.update(schema.prd).set({ drafts: { users: words }, fixing })
+    await bob.client.saveCorrection({ id, version: 1, key: 'users', seen: words, draft: '' })
+    expect(JSON.stringify(await db.select().from(schema.prd))).not.toContain('Dani')
   })
 
   it('makes a correction once, though it is sent again', async () => {
@@ -410,18 +442,9 @@ describe.skipIf(!url)('the requirements document', () => {
     const { id, bob } = await interviewed()
     script.say(written())
     await bob.client.writeDocument({ id })
-    const other = await pool.connect()
-    try {
-      await other.query('begin')
-      await other.query(`update prd set drafts = '{"users": "Dani is missing"}'`)
-      const checked = bob.client.checkPart({ id, version: 1, key: 'users', revision: 1 })
-      const refused = expect(checked).rejects.toThrow('Finish it or delete it')
-      await new Promise((resolve) => setTimeout(resolve, 100))
-      await other.query('commit')
-      await refused
-    } finally {
-      other.release()
-    }
+    const check = () => bob.client.checkPart({ id, version: 1, key: 'users', revision: 1 })
+    const said = await justAs(`update prd set drafts = '{"users": "Dani is missing"}'`, check)
+    expect(said).toContain('Finish it or delete it')
     expect(await part(bob, id, 'users')).toMatchObject({ checked: false, draft: 'Dani is missing' })
   })
 

@@ -1,37 +1,40 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { onlineManager, useMutation, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { trpc } from '@/lib/trpc'
+import { errorCode, trpc } from '@/lib/trpc'
 import { LIMITS } from '../../../server/inputs'
+import type { Line } from '../../../server/parts'
 import type { AppRouter } from '../../../server/router'
 
 type ClientDocument = inferRouterOutputs<AppRouter>['client']['document']
 export type Written = Extract<ClientDocument, { stage: 'written' }>
 
 /**
- * Every step returns the document as it now stands, so the page just shows it.
- * They go one at a time, and an older answer never replaces a newer one: a read
- * still on its way is dropped, and one that arrived during the step is read again.
+ * Every step returns the document as it now stands, so the page just shows it,
+ * unless it has read a newer one since. They go one at a time. Without a
+ * connection they fail at once, rather than seem to be under way.
  */
 export function useStep(id: string) {
   const queries = useQueryClient()
-  const onMutate = () => Date.now()
-  const onSuccess = async (next: ClientDocument, _: unknown, started: number) => {
-    const read = () => queries.getQueryState(trpc.client.document.queryKey({ id }))?.dataUpdatedAt ?? 0
-    const before = read()
-    if (before > started) {
-      await onError()
-      // If it can't be read again, this answer is still the best there is.
-      if (read() > before) return
-    }
+  const onSuccess = async (next: ClientDocument) => {
     await queries.cancelQueries(trpc.client.document.queryFilter({ id }))
-    queries.setQueryData(trpc.client.document.queryKey({ id }), next)
+    queries.setQueryData(trpc.client.document.queryKey({ id }), (shown) => (shown && shown.at > next.at ? shown : next))
   }
-  const onError = () => queries.invalidateQueries(trpc.client.document.queryFilter({ id }))
-  return { onMutate, onSuccess, onError, scope: { id: `document-${id}` } }
+  const onError = () => {
+    const read = queries.invalidateQueries(trpc.client.document.queryFilter({ id }))
+    // Without one, this would wait for it to come back.
+    if (onlineManager.isOnline()) return read
+  }
+  return { onSuccess, onError, scope: { id: `document-${id}` }, networkMode: 'always' as const }
 }
+
+const why = (error: { message: string } | null) =>
+  error && !errorCode(error) ? 'That didn’t reach us. Check your connection, then try again.' : error?.message
+
+/** What a part says, in whatever order: a client moves the lines of a list themselves. */
+const wording = (lines: Line[]) => JSON.stringify(lines.map((l) => JSON.stringify([l.label, l.text])).sort())
 
 /** Keeps this document on the page while a form is open in it, or lets go of it. */
 export type Hold = (view: Written | null) => void
@@ -50,6 +53,8 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   /** The kept words the form started from, or last sent. */
   const [known, setKnown] = useState('')
   const [sent, setSent] = useState<{ id: string; words: string } | null>(null)
+  /** What the part said when they started. */
+  const [about, setAbout] = useState('')
   /** What just happened, for a screen reader. Null until they put the form away. */
   const [said, setSaid] = useState<string | null>(null)
   const which = { id, version: view.version, key: part.key, seen: part.draft }
@@ -60,10 +65,15 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     setOpen(false)
   }
   useEffect(() => {
-    if (!open) return
-    hold(view)
-    return () => hold(null)
+    if (open) return () => hold(null)
+  }, [open, hold])
+  useEffect(() => {
+    // Not one that is being updated: held, it would never be done.
+    if (open && !view.updating) hold(view)
   }, [open, view, hold])
+
+  const { updating } = view
+  const mine = updating && updating.key === part.key && updating.words === sent?.words
 
   const store = (draft: string, then: () => void) => {
     fix.reset()
@@ -80,6 +90,10 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     fix,
     save,
     open,
+    /** The correction being made, to show instead of the page. Another tab's doesn't take away an open form. */
+    underWay: fix.isPending ? { key: part.key, words: text } : !open || mine ? updating : null,
+    /** The part was rewritten while they typed. */
+    moved: open && wording(part.lines) !== about,
     text,
     setText,
     missing,
@@ -87,13 +101,14 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     draft: part.draft,
     /** Words kept from another tab, which sending these would replace. */
     other: part.draft !== known && part.draft !== text.trim() ? part.draft : '',
-    error: (open ? fix.error?.message : undefined) ?? save.error?.message,
+    error: (open ? why(fix.error) : undefined) ?? why(save.error),
     start: () => {
       fix.reset()
       save.reset()
       setSent(null)
       setText(part.draft)
       setKnown(part.draft)
+      setAbout(wording(part.lines))
       setMissing(false)
       setSaid(null)
       setOpen(true)
@@ -145,7 +160,7 @@ export function CorrectionForm({
   disabled?: boolean
   send: () => void
 }) {
-  const { text, setText, missing, other, fix, save, putAway } = correction
+  const { text, setText, missing, moved, other, fix, save, putAway } = correction
   const submit = (event: FormEvent) => {
     event.preventDefault()
     send()
@@ -166,6 +181,11 @@ export function CorrectionForm({
       {missing && (
         <p role="alert" className="text-sm leading-5 text-destructive">
           Say what should change.
+        </p>
+      )}
+      {moved && (
+        <p role="status" className="leading-6">
+          This part has changed since you started typing. Check that your correction still fits.
         </p>
       )}
       {other && <Kept title="Also kept, maybe from another tab" words={other} />}

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -37,6 +37,8 @@ describe('a correction the client is typing', () => {
   /** The document as the server has it, and what the server says no to. */
   let document_: ReturnType<typeof requirements>
   let refused: string[]
+  /** How often the server has been read. */
+  let reads: number
   /** Where the interview stands, for the page around the document. */
   let interview: { stage: string; round: number }
   let sent: { step: string; input: Sent }[]
@@ -56,16 +58,16 @@ describe('a correction the client is typing', () => {
     const steps = new URL(url, 'http://localhost').pathname.split('/').pop()!.split(',')
     const step = steps[0]!
     if (!init?.body) {
-      const reads: Record<string, unknown> = {
+      const pages: Record<string, unknown> = {
         me: { email: 'bob@example.com', role: 'client' },
         'client.interview': { ...interview, trial: false, kind: 'new', ownerName: 'Bill', closing: '' },
-        'client.document': document_,
+        'client.document': { ...document_, at: ++reads },
       }
       if (step !== 'client.document' || refused.includes(step)) {
         const answers = steps.map((name) =>
           refused.includes(name)
             ? { error: superjson.serialize({ message: 'No.', code: -32603, data: { code: 'FORBIDDEN' } }) }
-            : { result: { data: superjson.serialize(reads[name]) } },
+            : { result: { data: superjson.serialize(pages[name]) } },
         )
         return new Response(JSON.stringify(answers), { status: 207 })
       }
@@ -74,7 +76,7 @@ describe('a correction the client is typing', () => {
       sent.push({ step, input })
       const mine = document_.parts.find((p) => p.key === input.key) ?? document_.parts[0]!
       const no = (message: string) => {
-        const error = superjson.serialize({ message, code: -32603, data: {} })
+        const error = superjson.serialize({ message, code: -32603, data: { code: 'BAD_REQUEST' } })
         return new Response(JSON.stringify([{ error }]), { status: 500 })
       }
       if (input.seen !== undefined && ![input.seen, input.draft ?? input.correction].includes(mine.draft)) {
@@ -88,7 +90,7 @@ describe('a correction the client is typing', () => {
         fixed(mine)
       }
     }
-    const answer = JSON.stringify([{ result: { data: superjson.serialize(document_) } }])
+    const answer = JSON.stringify([{ result: { data: superjson.serialize({ ...document_, at: ++reads }) } }])
     const wait = onTheWay
     onTheWay = undefined
     await wait?.()
@@ -98,6 +100,7 @@ describe('a correction the client is typing', () => {
   beforeEach(() => {
     document_ = requirements()
     refused = []
+    reads = 0
     interview = { stage: 'finished', round: 1 }
     sent = []
     onTheWay = undefined
@@ -109,6 +112,7 @@ describe('a correction the client is typing', () => {
     await act(async () => root.unmount())
     box.remove()
     queryClient.clear()
+    onlineManager.setOnline(true)
     vi.unstubAllGlobals()
     vi.useRealTimers()
   })
@@ -339,6 +343,63 @@ describe('a correction the client is typing', () => {
     expect(document_.parts[0]!.draft).toBe('Cakes too')
   })
 
+  it('stays with them while another tab’s is being made', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    document_.updating = { key: 'goals', words: 'Fewer calls' }
+    document_.parts[1]!.checked = true
+    await refetch(1)
+    expect(field().value).toBe('Cakes too')
+    // It was made, then the interview was opened again, before this page looked.
+    document_.updating = null
+    document_.stage = 'none'
+    await act(async () => queryClient.invalidateQueries())
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(field().value).toBe('Cakes too')
+  })
+
+  it('is shown as under way when its answer got lost but it is still being made', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    refused = ['client.fixPart']
+    document_.updating = { key: 'problem', words: 'Cakes too' }
+    await press('Update this part')
+    await shows('Updating “The problem”…')
+    document_.made = [sent.at(-1)!.input.sent]
+    document_.updating = null
+    fixed(document_.parts[0]!)
+    await act(async () => queryClient.invalidateQueries())
+    await shows('Now right.')
+    expect(field()).toBeNull()
+  })
+
+  it('says so when the part was rewritten while they typed', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Remove the second item')
+    expect(box.textContent).not.toContain('has changed since you started typing')
+    document_.version = 2
+    document_.parts[0]!.lines = [{ label: '', text: 'Something else.' }]
+    await act(async () => queryClient.invalidateQueries())
+    await shows('Something else.')
+    expect(box.textContent).toContain('has changed since you started typing')
+    expect(field().value).toBe('Remove the second item')
+  })
+
+  it.each(['Finish this later', 'Update this part'])('stays in the form when “%s” has no connection', async (name) => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    onlineManager.setOnline(false)
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await press(name)
+    await shows('Check your connection')
+    expect(field().value).toBe('Cakes too')
+    expect(field().readOnly).toBe(false)
+  })
+
   it('is checked with the server even when nothing in it was changed', async () => {
     document_.parts[0]!.draft = 'Cakes too'
     await visit()
@@ -364,7 +425,7 @@ describe('a correction the client is typing', () => {
 
   it('is shown from the answer when the page can’t be read again', async () => {
     await visit()
-    const old = structuredClone(document_)
+    const old = { ...structuredClone(document_), at: 0 }
     await press('Something’s wrong or missing')
     await type('Cakes too')
     let arrive = () => {}
@@ -388,6 +449,8 @@ describe('a correction the client is typing', () => {
     document_ = { ...requirements(), parts: requirements().parts.map((p) => ({ ...p, draft: 'Cakes too' })) }
     await act(async () => queryClient.invalidateQueries())
     await shows('Finish my correction')
+    // Nor can it be read again.
+    refused = ['client.document']
     await act(async () => arrive())
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(box.textContent).toContain('Cakes too')

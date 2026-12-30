@@ -173,8 +173,8 @@ function Checking({
     </Button>
   )
 
-  if (correction.fix.isPending || view.updating) {
-    const { key, words } = view.updating ?? { key: part.key, words: correction.text }
+  if (correction.underWay) {
+    const { key, words } = correction.underWay
     return <Working title={`Updating “${partTitle(key)}”…`} note="This can take a minute." saved={words} />
   }
 

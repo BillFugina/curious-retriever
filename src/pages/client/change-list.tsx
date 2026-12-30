@@ -235,14 +235,8 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
     order.mutate({ id, version: view.version, lines: arrayMove(lines, from, to) })
   }
 
-  if (correction.fix.isPending || view.updating) {
-    return (
-      <Working
-        title="Updating your list…"
-        note="This can take a minute."
-        saved={view.updating?.words ?? correction.text}
-      />
-    )
+  if (correction.underWay) {
+    return <Working title="Updating your list…" note="This can take a minute." saved={correction.underWay.words} />
   }
 
   return (
