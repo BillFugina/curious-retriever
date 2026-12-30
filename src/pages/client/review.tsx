@@ -168,7 +168,7 @@ function Checking({
     correction.start()
   }
   const toOthers = (
-    <Button variant="link" onClick={() => open(null)}>
+    <Button variant="link" autoFocus={view.signedOff && correction.said !== null} onClick={() => open(null)}>
       {view.signedOff || view.parts.every((p) => p.checked) ? 'Back to all parts' : 'Go to the next part'}
     </Button>
   )
@@ -191,9 +191,13 @@ function Checking({
               : 'This is what we wrote down from your answers. Is it right, and is anything missing?'
       }
       action={
-        <Button variant="link" disabled={correction.save.isPending} onClick={() => correction.putAway(leave)}>
-          Save and exit
-        </Button>
+        correction.tooLate ? (
+          <SignOut />
+        ) : (
+          <Button variant="link" disabled={correction.save.isPending} onClick={() => correction.putAway(leave)}>
+            Save and exit
+          </Button>
+        )
       }
       above={<Progress parts={view.parts} at={part.key} />}
     >
@@ -206,7 +210,12 @@ function Checking({
       <ErrorNote message={correction.error ?? check.error?.message} />
       <CorrectionStatus correction={correction} />
       {correction.open ? (
-        <CorrectionForm correction={correction} action="Update this part" send={() => correction.send()} />
+        <CorrectionForm
+          correction={correction}
+          ownerName={view.ownerName}
+          action="Update this part"
+          send={() => correction.send()}
+        />
       ) : view.signedOff ? (
         toOthers
       ) : part.draft ? (

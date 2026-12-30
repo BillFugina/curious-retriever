@@ -82,6 +82,8 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     // Already sent as a correction, it may have been made, and then there is nothing to keep.
     save.mutate({ ...which, draft, sent: sent?.words === draft ? sent.id : undefined }, { onSuccess: then })
   }
+  /** Signed off while they typed, so their words can't go anywhere from here. */
+  const tooLate = open && view.signedOff
   const close = (words: string) => {
     setOpen(false)
     setSaid(words)
@@ -101,7 +103,10 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     draft: part.draft,
     /** Words kept from another tab, which sending these would replace. */
     other: part.draft !== known && part.draft !== text.trim() ? part.draft : '',
-    error: (open ? why(fix.error) : undefined) ?? why(save.error),
+    tooLate,
+    /** The server won't keep their words, and may never, so they need another way out. */
+    stuck: tooLate || (open && Boolean(errorCode(save.error))),
+    error: tooLate ? undefined : ((open ? why(fix.error) : undefined) ?? why(save.error)),
     start: () => {
       fix.reset()
       save.reset()
@@ -123,6 +128,12 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
       }
       if (words) store(words, done)
       else done()
+    },
+    /** Puts the form away without its words. What was kept before stays kept. */
+    abandon: () => {
+      fix.reset()
+      save.reset()
+      close('What you typed wasn’t saved.')
     },
     remove: () => store('', () => close('Your correction is deleted.')),
     send: (then?: () => void) => {
@@ -150,17 +161,19 @@ type Correction = ReturnType<typeof useCorrection>
 
 export function CorrectionForm({
   correction,
+  ownerName,
   action,
   disabled = false,
   send,
 }: {
   correction: Correction
+  ownerName: string
   /** What the button that sends it says. */
   action: string
   disabled?: boolean
   send: () => void
 }) {
-  const { text, setText, missing, moved, other, fix, save, putAway } = correction
+  const { text, setText, missing, moved, other, fix, save, putAway, tooLate, stuck, abandon } = correction
   const submit = (event: FormEvent) => {
     event.preventDefault()
     send()
@@ -173,7 +186,7 @@ export function CorrectionForm({
           value={text}
           autoFocus
           maxLength={LIMITS.answer}
-          readOnly={save.isPending}
+          readOnly={save.isPending || tooLate}
           aria-invalid={missing || undefined}
           onChange={(event) => setText(event.target.value)}
         />
@@ -183,18 +196,33 @@ export function CorrectionForm({
           Say what should change.
         </p>
       )}
-      {moved && (
+      {tooLate && (
+        <p role="alert" className="leading-6">
+          {ownerName} has signed this off, so your correction can’t be added. You can still copy it and send it to{' '}
+          {ownerName}.
+        </p>
+      )}
+      {moved && !tooLate && (
         <p role="status" className="leading-6">
           This part has changed since you started typing. Check that your correction still fits.
         </p>
       )}
       {other && <Kept title="Also kept, maybe from another tab" words={other} />}
-      <Button type="submit" disabled={disabled || save.isPending}>
-        {fix.isError ? 'Try again' : action}
-      </Button>
-      <Button type="button" variant="link" disabled={save.isPending} onClick={() => putAway()}>
-        {save.isPending ? 'Saving…' : text.trim() ? 'Finish this later' : 'Cancel'}
-      </Button>
+      {!tooLate && (
+        <>
+          <Button type="submit" disabled={disabled || save.isPending}>
+            {fix.isError ? 'Try again' : action}
+          </Button>
+          <Button type="button" variant="link" disabled={save.isPending} onClick={() => putAway()}>
+            {save.isPending ? 'Saving…' : text.trim() ? 'Finish this later' : 'Cancel'}
+          </Button>
+        </>
+      )}
+      {stuck && (
+        <Button type="button" variant="link" onClick={abandon}>
+          Close without saving
+        </Button>
+      )}
     </form>
   )
 }

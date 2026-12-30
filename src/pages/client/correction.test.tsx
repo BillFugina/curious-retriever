@@ -311,6 +311,44 @@ describe('a correction the client is typing', () => {
     await act(async () => queryClient.invalidateQueries())
     await shows('Bill has signed it off')
     expect(field().value).toBe('Call me')
+    await press('Close without saving')
+    expect(box.querySelector('textarea')).toBeNull()
+  })
+
+  it('can be put away once its part is signed off, though it can’t be saved', async () => {
+    document_.parts.forEach((p) => (p.checked = true))
+    await visit()
+    await press('The problem✓ Checked')
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    document_.signedOff = true
+    refused = ['client.saveCorrection']
+    await press('Finish this later')
+    await shows('Bill has signed this off, so your correction can’t be added')
+    expect(field().value).toBe('Cakes too')
+    expect(box.textContent).not.toContain('That didn’t work')
+    expect(button('Finish this later')).toBeUndefined()
+    expect(button('Update this part')).toBeUndefined()
+    await press('Close without saving')
+    expect(document.activeElement?.textContent).toBe('Back to all parts')
+    await press('Back to all parts')
+    await shows('Bill has signed it off')
+  })
+
+  it('can be closed when it can’t be saved, and what was kept before stays', async () => {
+    document_.parts[0]!.draft = 'Cakes'
+    refused = ['client.saveCorrection']
+    await visit()
+    await press('Finish my correction')
+    expect(button('Close without saving')).toBeUndefined()
+    await type('Cakes and pies')
+    await press('Finish this later')
+    await shows('That didn’t work')
+    await press('Close without saving')
+    await shows('Your correction, not made yet')
+    expect(box.textContent).toContain('Cakes')
+    expect(box.textContent).not.toContain('pies')
+    expect(box.textContent).not.toContain('That didn’t work')
   })
 
   it('stays with them when it can’t be saved and the interview was opened again', async () => {
@@ -323,8 +361,7 @@ describe('a correction the client is typing', () => {
     await shows('That didn’t work')
     expect(field().value).toBe('Cakes too')
     // Once they let go of it, the page moves on.
-    await type('')
-    await press('Cancel')
+    await press('Close without saving')
     await shows('That’s everything')
   })
 

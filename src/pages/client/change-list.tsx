@@ -289,6 +289,7 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
       {correction.open ? (
         <CorrectionForm
           correction={correction}
+          ownerName={ownerName}
           action="Update my list"
           disabled={order.isPending}
           send={() => correction.send(order.reset)}
