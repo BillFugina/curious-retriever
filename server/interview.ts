@@ -912,7 +912,12 @@ export function answer(deps: Deps, clientId: string, projectId: string, input: z
     }
     // Replaced by a later one.
     if (question.number !== asked.number) return
-    if (spent) return
+    const keepIt = () => deps.db.update(exchange).set(typed).where(theQuestion(projectId, asked.number))
+    // No money for the next question, so it can't go now. It mustn't be lost, though.
+    if (spent) {
+      await keepIt()
+      return
+    }
     // The last question of a trial needs no next one, so this is kept without a call.
     if (project.trial && asked.number >= TRIAL_QUESTIONS) {
       const ending = { ending: 'covered' as const, closing: TRIAL_CLOSING }
@@ -933,7 +938,7 @@ export function answer(deps: Deps, clientId: string, projectId: string, input: z
         .where(theQuestion(projectId, asked.number))
       return wrapUp(deps, project, { ...row, ...ending }, spent)
     }
-    await deps.db.update(exchange).set(typed).where(theQuestion(projectId, asked.number))
+    await keepIt()
     const said: Said = input.skipped
       ? { answer: null }
       : { answer: text, files: await filesFor(deps, projectId, [asked]) }

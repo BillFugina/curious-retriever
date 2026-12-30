@@ -554,6 +554,16 @@ describe.skipIf(!url)('a question the client sets aside', () => {
     expect(await owner.owner.interview({ id })).toMatchObject({ stage: 'open', currentRef: '' })
   })
 
+  it('keeps an answer that came in as the money ran out, for when there is more', async () => {
+    const { id, bob } = await started()
+    await db.update(schema.interview).set({ costMicros: 99_000_000 })
+    expect(await bob.client.answer({ id, answer: says(1, 'About forty', 'By phone') })).toMatchObject({
+      stage: 'budget',
+    })
+    await db.update(schema.interview).set({ costMicros: 0 })
+    expect(await bob.client.interview({ id })).toMatchObject({ number: 1, draft: 'About forty', choice: 'By phone' })
+  })
+
   describe('in a trial', () => {
     /** Answers on from the question given, up to the last one. */
     const upToTheLast = async ({ id, bob }: Setup, from: number) => {
@@ -605,6 +615,18 @@ describe.skipIf(!url)('a question the client sets aside', () => {
       expect((await exchanges()).at(-1)).toMatchObject({ answer: 'Yes', draft: '' })
       script.say(summary())
       expect(await bob.client.leaveOpen({ id, question: 1 })).toMatchObject({ stage: 'finished' })
+      // Left open, it isn't one of their answers.
+      expect(await bob.trial.view({ id })).toMatchObject({ stage: 'ready', answers: TRIAL_QUESTIONS - 1 })
+    })
+
+    it('has nothing to sum up when everything was left open', async () => {
+      const { id, bob } = await trying()
+      script.say(reply([ask('Question 2?')]))
+      await bob.client.answer({ id, answer: aside(1, 'Hm') })
+      const calls = script.requests.length
+      await bob.client.finish({ id })
+      expect(await bob.trial.view({ id })).toMatchObject({ stage: 'empty' })
+      expect(script.requests).toHaveLength(calls)
     })
 
     it('can be gone through once the try’s money has run out', async () => {

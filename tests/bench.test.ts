@@ -5,6 +5,8 @@ import { ask, call, reply, scripted } from './scripted.js'
 
 const bakery = async () => parseStandIn(await readFile('bench/clients/bakery.md', 'utf8'))
 
+const marks = Array.from({ length: 13 }, (_, i) => call('mark_topic', { topic_ref: `t${i + 1}`, status: 'covered' }))
+
 describe('the test bench', () => {
   it('reads the invented stand-in', async () => {
     const standIn = await bakery()
@@ -16,9 +18,6 @@ describe('the test bench', () => {
   it('runs an interview to the end over two sessions', async () => {
     const standIn = await bakery()
     const script = scripted()
-    const marks = Array.from({ length: 13 }, (_, i) =>
-      call('mark_topic', { topic_ref: `t${i + 1}`, status: 'covered' }),
-    )
     script.say(
       reply([ask('How do orders arrive?')]),
       reply([ask('How many on a Saturday?')]),
@@ -46,6 +45,48 @@ describe('the test bench', () => {
     ])
     expect(script.requests[3]!.messages).toHaveLength(1)
     expect(report(standIn, result, [true, false, false, false, false], '')).toContain('1 of 5')
+  })
+
+  it('has the client set questions aside, and go back to them at the end', async () => {
+    const standIn = await bakery()
+    const script = scripted()
+    script.say(
+      reply([ask('How do orders arrive?')]),
+      reply([ask('How many on a Saturday?')]),
+      reply([ask('What goes wrong?')]),
+      // The second session is told what is waiting.
+      reply([ask('What goes wrong most?')]),
+      reply([...marks, call('finish_interview', { closing: 'Thanks, Rosa.' })]),
+      // Both come back, and only then is it over, so that is when the reviewer reads it.
+      reply([call('finish_interview', { closing: 'Thanks again, Rosa.' })]),
+      reply([call('queue_follow_ups', { follow_ups: [] })]),
+    )
+    const heard: string[] = []
+    const result = await runBench({
+      interviewer: script.model,
+      client: async ({ question }) => {
+        heard.push(question)
+        return { text: `About ${question}`, costUsd: 0 }
+      },
+      standIn,
+      firstSession: 2,
+      setAside: [1, 3],
+      maxQuestions: 10,
+      budgetUsd: 1,
+    })
+    expect(result).toMatchObject({ finished: true, sessions: 3, reviews: 1, closing: 'Thanks again, Rosa.' })
+    expect(heard).toEqual(['How many on a Saturday?', 'How do orders arrive?', 'What goes wrong most?'])
+    expect(result.transcript.map((e) => [e.number, Boolean(e.cameBack)])).toEqual([
+      [1, true],
+      [2, false],
+      [3, true],
+    ])
+    const told = script.requests.map((r) => JSON.stringify(r.messages))
+    expect(told[1]).toContain('set this question aside')
+    expect(told.find((t) => t.includes('set_aside'))).toContain('How do orders arrive?')
+    expect(told.at(-2)).toContain('came_back_to')
+    expect(told.at(-2)).toContain('About What goes wrong most?')
+    expect(report(standIn, result, null, '')).toContain('| Set aside, then answered at the end | 2 |')
   })
 
   it('stops at its budget', async () => {

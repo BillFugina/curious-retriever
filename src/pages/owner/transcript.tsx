@@ -39,7 +39,9 @@ export function Transcript({ id }: { id: string }) {
               {e.topic && <p className="text-sm font-extrabold break-words text-link">{e.topic}</p>}
               <h3 className="leading-6 font-bold break-words">{e.question}</h3>
               {e.answer === null ? (
-                <p className="leading-6 text-muted-foreground">Not answered yet</p>
+                <p className="leading-6 text-muted-foreground">
+                  {e.setAside ? 'Set aside to come back to' : 'Not answered yet'}
+                </p>
               ) : (
                 <p className="rounded-control bg-track/40 px-3.5 py-2.5 leading-6 break-words whitespace-pre-wrap">
                   {e.answer}
