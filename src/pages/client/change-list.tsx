@@ -285,7 +285,7 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
         {said}
       </p>
       <CorrectionStatus correction={correction} />
-      {others.map((part) => (
+      {others.slice(0, 0).map((part) => (
         <section key={part.key} className="flex flex-col gap-2">
           <h2 className="font-bold">{partTitle(part.key)}</h2>
           <PartLines lines={part.lines} />
