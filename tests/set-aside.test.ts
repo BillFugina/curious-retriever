@@ -628,6 +628,24 @@ describe.skipIf(!url)('a question the client sets aside', () => {
       expect(script.requests).toHaveLength(calls)
     })
 
+    it.each([
+      ['asked to stop', true],
+      ['had nothing left to be asked', false],
+    ])('still ends, and keeps the late answer it took in, when the client %s', async (_, client_asked_to_stop) => {
+      const { id, bob } = await started()
+      script.say(reply([ask('Who answers the phone?')]))
+      await bob.client.answer({ id, answer: aside(1) })
+      await bob.client.answer({ id, answer: says(1, 'By phone') })
+      script.say(reply([...(await marks()), done({ client_asked_to_stop })]), nothingMore())
+      await cutOff('interview', "status <> 'finished'", () => bob.client.answer({ id, answer: says(2, 'I do') }))
+      expect(await interview()).toMatchObject({ ending: client_asked_to_stop ? 'stopped' : 'covered' })
+      expect((await exchanges())[0]).toMatchObject({ answer: 'By phone', late: '' })
+      const calls = script.requests.length
+      if (!client_asked_to_stop) script.say(reply([done()]), nothingMore())
+      expect(await bob.client.start({ id })).toMatchObject({ stage: 'finished', closing: 'All done, Bob.' })
+      if (client_asked_to_stop) expect(script.requests).toHaveLength(calls)
+    })
+
     it('doesn’t go on asking someone who had finished', async () => {
       const setup = await started()
       const { id, bob } = setup
@@ -699,6 +717,40 @@ describe.skipIf(!url)('a question the client sets aside', () => {
       { answer: null, draft: 'Mornings' },
     ])
     expect(await interview()).toMatchObject({ reviewedAnswers: 1 })
+  })
+
+  it('is given back alone when its file is known to be the one', async () => {
+    const { id, bob } = await started()
+    script.say(reply([ask('Who answers the phone?')]))
+    await bob.client.answer({ id, answer: aside(1) })
+    script.say(reply([ask('When?')]))
+    await bob.client.answer({ id, answer: aside(2) })
+    const later = await callerFor(BOB, { BETTER_AUTH_SECRET: 'y'.repeat(40) })
+    await bob.client.attach({ id, question: 1, file: csv('old.csv', 'flour') })
+    await later.client.attach({ id, question: 2, file: csv('new.csv', 'flour') })
+    await later.client.answer({ id, answer: await shown(says(1, 'Here')) })
+    await later.client.answer({ id, answer: await shown(says(2, 'And here')) })
+    await expect(later.client.answer({ id, answer: says(3, 'Mornings') })).rejects.toThrow('set aside again')
+    expect((await exchanges()).slice(0, 2)).toMatchObject([
+      { answer: null, late: 'returned' },
+      { answer: 'And here', late: 'unread' },
+    ])
+  })
+
+  it('gets the reviewer’s last reading, not one for between sessions, once they have come back', async () => {
+    const { id, bob } = await started()
+    script.say(reply([ask('Question 2?')]))
+    await bob.client.answer({ id, answer: aside(1) })
+    for (let n = 2; n < 7; n++) {
+      script.say(reply([ask(`Question ${n + 1}?`)]))
+      await bob.client.answer({ id, answer: says(n, `Answer ${n}`) })
+    }
+    script.say(reply([...(await marks()), done()]))
+    await bob.client.answer({ id, answer: says(7, 'Answer 7') })
+    script.say(reply([done()]), nothingMore())
+    expect(await bob.client.answer({ id, answer: says(1, 'By phone') })).toMatchObject({ stage: 'finished' })
+    expect(lastSent()).toContain('By phone')
+    expect(await interview()).toMatchObject({ reviewPasses: 1, reviewedAnswers: 7 })
   })
 
   it('is still new to the reviewer when it takes the place of an answer that failed', async () => {
@@ -790,6 +842,19 @@ describe.skipIf(!url)('a question the client sets aside', () => {
     await expect(bob.client.answer({ id, answer: says(1, 'Forty') })).rejects.toThrow('Still working')
     await expect(bob.client.leaveOpen({ id, question: 1, sure: true })).rejects.toThrow('Still working')
     expect((await exchanges())[0]).toMatchObject({ draft: 'About forty', answer: null })
+  })
+
+  it('isn’t near the end any more when the owner adds a question during the last turn', async () => {
+    const { id, owner } = await started()
+    script.say(reply([...(await marks()), done()]), nothingMore())
+    const { respond } = script.model
+    script.model.respond = async (request) => {
+      if (script.requests.length === 1) await owner.owner.addQuestion({ id, text: 'Do cafes pay monthly?' })
+      return respond(request)
+    }
+    const during = await callerFor(BOB)
+    expect(await during.client.answer({ id, answer: says(1, 'By phone') })).toMatchObject({ stage: 'paused' })
+    expect(await interview()).toMatchObject({ status: 'open', ending: '', closing: '' })
   })
 
   it('takes in a question the owner added while they were going back', async () => {
@@ -899,9 +964,28 @@ describe.skipIf(!url)('a question the client sets aside', () => {
       expect((await exchanges()).at(-1)).toMatchObject({ answer: 'Yes' })
     })
 
-    it('counts an answer that reads like one left open', async () => {
+    it('takes the answer of a turn that failed and used up the money', async () => {
+      const { id, bob } = await trying()
+      await db.update(schema.interview).set({ costMicros: 999_999 })
+      script.say(reply([], 'refusal'))
+      expect(await bob.client.answer({ id, answer: says(1, 'By phone') })).toMatchObject({ stage: 'budget' })
+      expect((await exchanges())[0]).toMatchObject({ answer: 'By phone' })
+    })
+
+    it('keeps a late answer for the interviewer, in case the try goes on as a project', async () => {
       const { id, bob } = await trying()
       script.say(reply([ask('Question 2?')]))
+      await bob.client.answer({ id, answer: aside(1) })
+      await bob.client.answer({ id, answer: says(1, 'By phone') })
+      script.say(summary())
+      await bob.client.finish({ id, setAside: [] })
+      expect((await exchanges())[0]).toMatchObject({ answer: 'By phone', late: 'unread' })
+    })
+
+    it('counts an answer that reads like one left open, though it was set aside before', async () => {
+      const { id, bob } = await trying()
+      script.say(reply([ask('Question 2?')]))
+      await bob.client.answer({ id, answer: aside(1) })
       await bob.client.answer({ id, answer: says(1, 'Not sure. Left open.') })
       script.say(summary())
       await bob.client.finish({ id, setAside: [] })

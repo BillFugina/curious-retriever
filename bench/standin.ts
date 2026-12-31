@@ -144,7 +144,7 @@ export async function runBench(options: Options): Promise<Result> {
   const open = async (cameBackTo?: Exchange[]) => {
     session++
     history = []
-    const found = await readBack('between', state)
+    const found = cameBackTo ? null : await readBack('between', state)
     if (found) {
       costUsd += found.costUsd
       addFollowUps(state, found.followUps)

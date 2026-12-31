@@ -50,6 +50,8 @@ export class TurnFailed extends Error {
     readonly reason: 'refused' | 'unreadable' | 'broken',
     readonly costUsd: number,
     detail: string,
+    /** The attachment to blame, when it is known. */
+    readonly fileId?: string,
   ) {
     super(`interviewer turn ${reason}: ${detail}`)
   }
