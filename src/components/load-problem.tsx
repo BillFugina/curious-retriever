@@ -10,7 +10,7 @@ export function LoadProblem({ error, retry }: { error: unknown; retry: () => voi
   if (code === 'UNAUTHORIZED') {
     return (
       <Screen
-        place="problem"
+        place="signed out"
         title="Sign in again"
         hint="It’s been a while, so we need to check it’s you. Anything you saved is safe."
       >
@@ -20,7 +20,7 @@ export function LoadProblem({ error, retry }: { error: unknown; retry: () => voi
   }
   if (code === 'NOT_FOUND' || code === 'BAD_REQUEST') {
     return (
-      <Screen place="problem" dog="small" title="That project isn’t here" hint="It may belong to another account.">
+      <Screen place="not here" dog="small" title="That project isn’t here" hint="It may belong to another account.">
         <Button variant="link" className="self-start" asChild>
           <Link to="/">Go to your start page</Link>
         </Button>

@@ -51,8 +51,8 @@ export function Screen({
 }) {
   const main = useRef<HTMLElement>(null)
   const inside = useContext(Inside)
-  // A bare title is a page still loading.
-  useStartAtTop(!inside && (hint || action || children) ? place : undefined, main)
+  // A bare title that doesn’t say which screen it is, is a page still loading.
+  useStartAtTop(!inside && (place || hint || action || children) ? place : undefined, main)
   const heading = title !== undefined && <Title title={title} hint={hint} />
   const page = (
     <main ref={main} className="mx-auto flex min-h-dvh w-full max-w-[1080px] flex-col px-5 pt-3 pb-6">

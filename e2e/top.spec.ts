@@ -83,8 +83,13 @@ for (const viewport of [
 
       // Typing keeps the keyboard and the place.
       const box = page.getByRole('textbox', { name: 'Your answer' })
-      await box.fill('Tools come back late.')
+      await box.evaluate((el) => el.scrollIntoView())
+      await box.focus()
+      const typingAt = await scrolled(page)
+      expect(typingAt).toBeGreaterThan(0)
+      await box.pressSequentially('Tools come back late.')
       await expect(box).toBeFocused()
+      expect(await scrolled(page)).toBeCloseTo(typingAt, -1)
 
       await page.getByRole('button', { name: 'Not sure, come back to this' }).click()
       await arrived(page, heading(page, QUESTIONS[2]!))

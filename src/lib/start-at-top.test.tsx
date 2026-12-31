@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { TRPCClientError } from '@trpc/client'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LoadProblem } from '@/components/load-problem'
 import { Screen } from '@/components/screen'
@@ -29,7 +31,7 @@ describe('moving on to another screen', () => {
   const show = (place: string, { loading = false, typing = false } = {}) =>
     act(async () =>
       root.render(
-        <Screen place={place} title={place}>
+        <Screen place={loading ? undefined : place} title={place}>
           {loading ? undefined : typing ? <textarea key={place} autoFocus /> : <p>words</p>}
         </Screen>,
       ),
@@ -60,7 +62,7 @@ describe('moving on to another screen', () => {
     expect(scrollTo).not.toHaveBeenCalled()
   })
 
-  it('leaves their place alone on the way back, until they press something', async () => {
+  it('leaves their place alone on the way back', async () => {
     await show('first')
     await show('second')
     scrollTo.mockClear()
@@ -68,6 +70,15 @@ describe('moving on to another screen', () => {
     await show('first')
     expect(scrollTo).not.toHaveBeenCalled()
 
+    // What comes after that starts at its top, pressed for or not.
+    await show('second')
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+  })
+
+  it('forgets they went back once they press something', async () => {
+    await show('first')
+    scrollTo.mockClear()
+    window.dispatchEvent(new PopStateEvent('popstate'))
     box.click()
     await show('second')
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
@@ -79,6 +90,32 @@ describe('moving on to another screen', () => {
     await act(async () => root.render(<Screen title="the page" hint="words" />))
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
     expect(document.activeElement).toBe(heading())
+  })
+
+  it('counts a screen that is only a title, when it says which one it is', async () => {
+    await show('first')
+    scrollTo.mockClear()
+    await act(async () => root.render(<Screen place="refused" title="Only the owner can" />))
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+    expect(document.activeElement).toBe(heading())
+  })
+
+  it('tells one kind of load problem from another', async () => {
+    const refused = (code: string) => Object.assign(new TRPCClientError('no'), { data: { code } })
+    const fail = (error: unknown) =>
+      act(async () =>
+        root.render(
+          <MemoryRouter>
+            <LoadProblem error={error} retry={() => {}} />
+          </MemoryRouter>,
+        ),
+      )
+    await fail(new Error())
+    for (const code of ['UNAUTHORIZED', 'NOT_FOUND']) {
+      scrollTo.mockClear()
+      await fail(refused(code))
+      expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+    }
   })
 
   it('stays put when a load problem shown inside a page is drawn again', async () => {

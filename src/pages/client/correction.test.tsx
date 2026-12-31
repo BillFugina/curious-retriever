@@ -342,6 +342,21 @@ describe('a correction the client is typing', () => {
     atTop()
   })
 
+  it('reads a rewritten part from its heading, though they had put a correction away on it', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await press('Cancel')
+    fixed(document_.parts[0]!)
+    scrollTo.mockClear()
+    await press('Yes, that’s right')
+    await shows('Now right.')
+    atTop()
+    // Closing the form still hands the keyboard back.
+    await press('Something’s wrong or missing')
+    await press('Cancel')
+    expect(document.activeElement).toBe(button('Something’s wrong or missing'))
+  })
+
   it('keeps what was typed after a failed update, though another tab finished that one', async () => {
     refused = ['client.fixPart']
     await visit()

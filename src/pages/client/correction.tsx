@@ -106,6 +106,8 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     missing,
     said,
     landed,
+    /** Drops what was said on putting the form away, once that is old news. */
+    forget: () => setSaid(null),
     draft: part.draft,
     /** Words kept from another tab, which sending these would replace. */
     other: part.draft !== known && part.draft !== text.trim() ? part.draft : '',

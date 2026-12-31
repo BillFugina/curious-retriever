@@ -252,7 +252,11 @@ function Checking({
                       {
                         onSuccess: (next) => {
                           const now = next.stage === 'written' ? next.parts.find((p) => p.key === part.key) : undefined
-                          if (now && now.revision !== part.revision) setRewritten((n) => n + 1)
+                          if (now && now.revision !== part.revision) {
+                            // Or the button under it would take the keyboard again.
+                            correction.forget()
+                            setRewritten((n) => n + 1)
+                          }
                           open(null)
                         },
                       },

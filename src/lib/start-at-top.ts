@@ -2,7 +2,7 @@ import { useEffect, type RefObject } from 'react'
 
 /** The screen that is up. Drawn again, as on a keystroke or a background refresh, it stays where it is. */
 let up: string | null = null
-/** They went back, so the browser keeps their place. Until they press something. */
+/** They went back, so the browser keeps their place on the screen that brings. A press ends it too. */
 let back = false
 
 if (typeof window !== 'undefined') {
@@ -27,9 +27,11 @@ export function useStartAtTop(place: string | undefined, within: RefObject<HTMLE
     const screen = `${window.location.pathname} ${place}`
     if (screen === up) return
     const first = up === null
+    const restored = back
     up = screen
+    back = false
     // A page just opened is as the browser has it. In a box to type in, as after a correction that failed, they stay.
-    if (first || back || document.activeElement?.matches('input, textarea')) return
+    if (first || restored || document.activeElement?.matches('input, textarea')) return
     window.scrollTo(0, 0)
     // A button the new screen put the keyboard on keeps it.
     if (document.activeElement && document.activeElement !== document.body) return

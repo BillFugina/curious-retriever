@@ -54,7 +54,7 @@ export function Connect() {
   if (me.isPending) return <Screen title="One moment…" />
   if (me.isError) return <LoadProblem error={me.error} retry={() => me.refetch()} />
   if (!me.data) return <Navigate to={`/owner${search}`} replace />
-  if (me.data.role !== 'owner') return <Screen title="Only the owner can connect an app" />
+  if (me.data.role !== 'owner') return <Screen place="not the owner" title="Only the owner can connect an app" />
   if (!me.data.twoFactorEnabled) {
     return (
       <Screen title="Set up your second step first" hint="Then start again from the app.">
