@@ -8,7 +8,7 @@ import { trialRequested } from './alerts.js'
 import { schema, type Db } from './db/client.js'
 import type { Email } from './email/email.js'
 import { appOrigin } from './env.js'
-import { alone, answersGiven, interviewRow, spend, transcriptFor } from './interview.js'
+import { alone, answersGiven, interviewRow, spend, transcriptFor } from './interview-store.js'
 import { hashToken, issueInvitation, withdraw } from './invitations.js'
 import { clientProject, type Deps } from './projects.js'
 import {
