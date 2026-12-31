@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import superjson from 'superjson'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { startOver } from '@/lib/start-at-top'
 import { queryClient } from '@/lib/trpc'
 import { Interview } from '@/pages/client/interview'
 import type { Asked, View } from '@/pages/client/set-aside'
@@ -124,6 +125,7 @@ describe('a question the client sets aside', () => {
     refused = []
     lost = []
     sent = []
+    startOver()
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.stubGlobal('fetch', server)
     vi.stubGlobal('scrollTo', () => {})
@@ -165,7 +167,8 @@ describe('a question the client sets aside', () => {
     await act(async () => {
       found.click()
       // The answer has to come within the same act: React can lose an update that falls between two.
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      // The first time a heading is given the keyboard here takes about 10 ms by itself.
+      await new Promise((resolve) => setTimeout(resolve, 50))
     })
   }
   const heading = () => box.querySelector('h1')!.textContent
@@ -254,6 +257,21 @@ describe('a question the client sets aside', () => {
     await press('I still don’t know')
     expect(sent.at(-1)!.input).toMatchObject({ question: 2, sure: false })
     expect(stage).toBe('finished')
+  })
+
+  it('starts each one that comes back at its top, with no waiting screen between them', async () => {
+    const scrollTo = vi.fn()
+    vi.stubGlobal('scrollTo', scrollTo)
+    await oneAside()
+    await press('Not sure, come back to this')
+    back = 'covered'
+    await refetch()
+    expect(heading()).toBe('How do orders arrive?')
+    scrollTo.mockClear()
+    await press('Send answer')
+    expect(heading()).toBe('Who answers the phone?')
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+    expect(document.activeElement).toBe(box.querySelector('h1'))
   })
 
   it('is counted when they finish early, and can be gone through first', async () => {

@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import superjson from 'superjson'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { startOver } from '@/lib/start-at-top'
 import { queryClient } from '@/lib/trpc'
 import { Interview } from '@/pages/client/interview'
 import { Review } from '@/pages/client/review'
@@ -42,6 +43,7 @@ type Sent = {
 describe('a correction the client is typing', () => {
   let box: HTMLElement
   let root: Root
+  const scrollTo = vi.fn()
   /** The document as the server has it, and what the server says no to. */
   let document_: ReturnType<typeof requirements>
   let refused: string[]
@@ -50,6 +52,8 @@ describe('a correction the client is typing', () => {
   /** Where the interview stands, for the page around the document. */
   let interview: { stage: string; round: number }
   let sent: { step: string; input: Sent }[]
+  /** An update the server is still working on. */
+  let slow: boolean
   /** Holds back the next answer, or loses it. */
   let onTheWay: (() => Promise<void>) | undefined
 
@@ -92,9 +96,21 @@ describe('a correction the client is typing', () => {
       }
       if (step === 'client.fixPart') mine.draft = input.correction
       if (refused.includes(step)) return no('That didn’t work. Try again.')
-      if (step === 'client.saveCorrection') mine.draft = input.draft.trim()
-      if (step === 'client.orderChanges') mine.lines = input.lines
-      if (step === 'client.fixPart') {
+      // Already made, there is nothing to keep.
+      if (step === 'client.saveCorrection' && !document_.made.includes(input.sent)) mine.draft = input.draft.trim()
+      if (step === 'client.checkList') {
+        const seen = (input as unknown as { parts: { key: string; revision: number }[] }).parts
+        const stale = document_.parts.some((p) => seen.find((s) => s.key === p.key)?.revision !== p.revision)
+        if (stale) return no('The list has changed. Have another look.')
+        for (const p of document_.parts) p.checked = true
+      }
+      // Rewritten since it was on their screen, it stays unchecked.
+      if (step === 'client.checkPart' && mine.revision === input.revision) mine.checked = true
+      // A moved list has to be confirmed again.
+      if (step === 'client.orderChanges')
+        Object.assign(mine, { lines: input.lines, checked: false, revision: mine.revision + 1 })
+      if (step === 'client.fixPart' && slow) document_.updating = { key: mine.key, words: input.correction }
+      if (step === 'client.fixPart' && !slow) {
         document_.made = [...document_.made, input.sent]
         fixed(mine)
       }
@@ -113,6 +129,10 @@ describe('a correction the client is typing', () => {
     interview = { stage: 'finished', round: 1 }
     sent = []
     onTheWay = undefined
+    slow = false
+    startOver()
+    scrollTo.mockClear()
+    vi.stubGlobal('scrollTo', scrollTo)
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.stubGlobal('fetch', server)
     box = document.body.appendChild(document.createElement('div'))
@@ -151,7 +171,8 @@ describe('a correction the client is typing', () => {
     await act(async () => {
       found.click()
       // The answer has to come within the same act: React can lose an update that falls between two.
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      // The first time a heading is given the keyboard here takes about 10 ms by itself.
+      await new Promise((resolve) => setTimeout(resolve, 50))
     })
   }
   const shows = (words: string) => vi.waitFor(() => act(async () => expect(box.textContent).toContain(words)))
@@ -297,6 +318,250 @@ describe('a correction the client is typing', () => {
     expect(field()).toBeNull()
     expect(box.textContent).not.toContain('Failed to fetch')
     expect(button('Yes, that’s right')).toBeDefined()
+  })
+
+  const atTop = () => {
+    expect(scrollTo).toHaveBeenCalledWith(0, 0)
+    expect(document.activeElement).toBe(box.querySelector('h1'))
+  }
+
+  it('starts at the top when a lost answer turns out to have been made, after the form came back', async () => {
+    let arrive = () => {}
+    const read = new Promise<void>((resolve) => (arrive = resolve))
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    // The page can't be read again until the form is back.
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (!init?.body) await read
+      return server(url, init)
+    })
+    await press('Update this part')
+    expect(field().value).toBe('Cakes too')
+    scrollTo.mockClear()
+    await act(async () => arrive())
+    await shows('Now right.')
+    expect(field()).toBeNull()
+    atTop()
+  })
+
+  it('starts at the top when their yes met a part that had been rewritten', async () => {
+    await visit()
+    fixed(document_.parts[0]!)
+    scrollTo.mockClear()
+    await press('Yes, that’s right')
+    await shows('Now right.')
+    atTop()
+  })
+
+  it('reads a rewritten part from its heading, though they had put a correction away on it', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await press('Cancel')
+    fixed(document_.parts[0]!)
+    scrollTo.mockClear()
+    await press('Yes, that’s right')
+    await shows('Now right.')
+    atTop()
+    // Closing the form still hands the keyboard back.
+    await press('Something’s wrong or missing')
+    await press('Cancel')
+    expect(document.activeElement).toBe(button('Something’s wrong or missing'))
+  })
+
+  it('starts a list at the top when it was confirmed though the answer got lost', async () => {
+    document_ = changes()
+    document_.parts[0]!.checked = false
+    await visit()
+    scrollTo.mockClear()
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    await press('Yes, that’s my list')
+    await shows('You’ve confirmed your list')
+    atTop()
+  })
+
+  it('doesn’t call a correction kept when it turns out to have been made', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    // The page can't be read again, so the form stays until they put it away.
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (!init?.body) await new Promise(() => {})
+      return server(url, init)
+    })
+    await press('Update this part')
+    scrollTo.mockClear()
+    await press('Finish this later')
+    await shows('Now right.')
+    expect(box.textContent).not.toContain('kept for later')
+    expect(button('Delete it')).toBeUndefined()
+    atTop()
+  })
+
+  it('starts a changed list at the top when their yes to the old one is refused', async () => {
+    document_ = changes()
+    document_.parts[0]!.checked = false
+    await visit()
+    fixed(document_.parts[0]!)
+    scrollTo.mockClear()
+    await press('Yes, that’s my list')
+    await shows('Now right.')
+    atTop()
+  })
+
+  it('starts a rewritten part at the top though the answer to their yes got lost', async () => {
+    await visit()
+    fixed(document_.parts[0]!)
+    scrollTo.mockClear()
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    await press('Yes, that’s right')
+    await shows('Now right.')
+    atTop()
+  })
+
+  it('starts a new version of the document at its top', async () => {
+    await visit()
+    scrollTo.mockClear()
+    document_ = { ...requirements(), version: 2, parts: [part('problem', 'A new round.')] }
+    await act(async () => queryClient.invalidateQueries())
+    await shows('A new round.')
+    atTop()
+  })
+
+  /** What coming back to the tab does, whatever it finds. */
+  const heard = async () => {
+    scrollTo.mockClear()
+    await act(async () => queryClient.invalidateQueries())
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)))
+  }
+  const moveDown = async () => {
+    await act(async () => box.querySelector<HTMLElement>('[aria-label^="Move number 1"]')!.click())
+    await press('Move down')
+  }
+  const list = () => {
+    document_ = changes()
+    document_.parts[0]!.lines.push({ label: '', text: 'Call me.' })
+  }
+
+  it('starts a part at its top when it is rewritten elsewhere while they read it', async () => {
+    await visit()
+    fixed(document_.parts[0]!)
+    await heard()
+    await shows('Now right.')
+    atTop()
+  })
+
+  it('leaves a part where it is when a refresh brings nothing new to it', async () => {
+    await visit()
+    fixed(document_.parts[1]!)
+    await heard()
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('waits until the form is put away to show a rewrite that arrived while they typed', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    document_.parts[0]!.revision++
+    document_.parts[0]!.lines = [{ label: '', text: 'Now right.' }]
+    await heard()
+    await shows('has changed since you started typing')
+    expect(scrollTo).not.toHaveBeenCalled()
+    await press('Finish this later')
+    await shows('Finish my correction')
+    atTop()
+  })
+
+  it('leaves a list where it is when they move an item, which unconfirms it', async () => {
+    list()
+    await visit()
+    expect(box.textContent).toContain('You’ve confirmed your list')
+    scrollTo.mockClear()
+    await moveDown()
+    await shows('Yes, that’s my list')
+    expect(document_.parts[0]!.lines[0]!.text).toBe('Call me.')
+    expect(scrollTo).not.toHaveBeenCalled()
+    // Nor does the next refresh find anything new.
+    await heard()
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('starts a list at its top when another window puts it in a new order', async () => {
+    list()
+    await visit()
+    document_.parts[0]!.lines.reverse()
+    await heard()
+    atTop()
+  })
+
+  it('leaves a list where it is when a move is saved but the answer gets lost', async () => {
+    list()
+    await visit()
+    scrollTo.mockClear()
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    await moveDown()
+    await shows('Failed to fetch')
+    await shows('Yes, that’s my list')
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('starts a list at its top when another window undoes a move of theirs', async () => {
+    list()
+    await visit()
+    await moveDown()
+    document_.parts[0]!.lines.reverse()
+    await heard()
+    atTop()
+  })
+
+  it('starts a list at its top when another window confirms it', async () => {
+    list()
+    document_.parts[0]!.checked = false
+    await visit()
+    box.querySelector<HTMLElement>('[aria-label^="Move number 1"]')!.focus()
+    document_.parts[0]!.checked = true
+    await heard()
+    await shows('You’ve confirmed your list')
+    atTop()
+  })
+
+  it('leaves a list where it is when a move can’t be saved', async () => {
+    list()
+    refused = ['client.orderChanges']
+    // The mock changes the list only if it gets that far.
+    await visit()
+    scrollTo.mockClear()
+    await moveDown()
+    await shows('That didn’t work')
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('drops “kept for later” once a correction put away half way turns out to be made', async () => {
+    slow = true
+    let arrive = () => {}
+    const read = new Promise<void>((resolve) => (arrive = resolve))
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (!init?.body) await read
+      return server(url, init)
+    })
+    await press('Update this part')
+    await press('Finish this later')
+    await shows('What you said')
+    document_.made = [sent[0]!.input.sent]
+    document_.updating = null
+    fixed(document_.parts[0]!)
+    scrollTo.mockClear()
+    await act(async () => arrive())
+    await act(async () => queryClient.invalidateQueries())
+    await shows('Now right.')
+    expect(box.textContent).not.toContain('kept for later')
+    atTop()
   })
 
   it('keeps what was typed after a failed update, though another tab finished that one', async () => {

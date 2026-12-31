@@ -32,6 +32,7 @@ export function NewProject() {
 
   return (
     <Screen
+      place="new project"
       title="New project"
       hint="All you need is your client’s email address. Nothing is sent yet."
       action={

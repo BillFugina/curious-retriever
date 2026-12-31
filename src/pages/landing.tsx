@@ -42,6 +42,7 @@ export function Landing() {
 
   return (
     <Screen
+      place="landing"
       wide
       action={
         <Button variant="link" asChild>

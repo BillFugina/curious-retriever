@@ -28,7 +28,7 @@ export function useStep(id: string) {
 }
 
 /** What a part says, in order: "remove the second one" depends on it. */
-const wording = (lines: Line[]) => JSON.stringify(lines.map((l) => [l.label, l.text]))
+export const wording = (lines: Line[]) => JSON.stringify(lines.map((l) => [l.label, l.text]))
 
 /** Keeps this document on the page while a form is open in it, or lets go of it. */
 export type Hold = (view: Written | null) => void
@@ -57,6 +57,8 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   if (sent && view.made.includes(sent.id) && text.trim() === sent.words) {
     setSent(null)
     setOpen(false)
+    // Put away as not yet made, and now it is.
+    setSaid(null)
   }
   useEffect(() => {
     if (open) return () => hold(null)
@@ -73,7 +75,7 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   const moved = open && !about.includes(says)
   if (about.length > 1 && says === about.at(-1)) setAbout([says])
 
-  const store = (draft: string, then: () => void) => {
+  const store = (draft: string, then: (next: ClientDocument) => void) => {
     fix.reset()
     save.reset()
     setKnown(draft)
@@ -82,7 +84,7 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   }
   /** Signed off while they typed, so their words can't go anywhere from here. */
   const tooLate = open && view.signedOff
-  const close = (words: string) => {
+  const close = (words: string | null) => {
     setOpen(false)
     setSaid(words)
   }
@@ -102,6 +104,8 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     setText,
     missing,
     said,
+    /** Drops what was said on putting the form away, once that is old news. */
+    forget: () => setSaid(null),
     draft: part.draft,
     /** Words kept from another tab, which sending these would replace. */
     other: part.draft !== known && part.draft !== text.trim() ? part.draft : '',
@@ -124,8 +128,10 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     putAway: (then?: () => void) => {
       if (!open) return then?.()
       const words = text.trim()
-      const done = () => {
-        close(words && 'Your correction is kept for later.')
+      const done = (next?: ClientDocument) => {
+        // What was sent before may turn out to have been made, and then nothing is kept.
+        const made = next?.stage === 'written' && sent?.words === words && next.made.includes(sent.id)
+        close(made ? null : words && 'Your correction is kept for later.')
         then?.()
       }
       if (words) return store(words, done)

@@ -24,7 +24,7 @@ function SignUp() {
   const status = useQuery(trpc.trial.status.queryOptions())
   const send = useMutation(trpc.trial.signUp.mutationOptions())
 
-  if (status.isPending) return <Screen title="One moment…" />
+  if (status.isPending) return <Screen place={null} title="One moment…" />
   if (status.isError) return <LoadProblem error={status.error} retry={() => status.refetch()} />
   const { open, full, ownerName } = status.data
   const result = send.data?.result ?? (!open ? 'closed' : full ? 'full' : null)
@@ -32,6 +32,7 @@ function SignUp() {
   if (result === 'closed' || result === 'full') {
     return (
       <Screen
+        place={result}
         title={result === 'full' ? 'No more tries today' : 'Trials are closed right now'}
         hint={result === 'full' ? 'Come back tomorrow.' : 'You can still see an example of what it does.'}
         action={back}
@@ -45,6 +46,7 @@ function SignUp() {
   if (result === 'sent') {
     return (
       <Screen
+        place={result}
         title="Check your email"
         hint={`A message is on its way to ${send.variables?.email}. A link to start works once and lasts ${TRIAL_LINK_MINUTES} minutes.`}
         action={back}
@@ -60,7 +62,7 @@ function SignUp() {
   }
 
   return (
-    <Screen title="Try it with your own idea" action={back}>
+    <Screen place="offer" title="Try it with your own idea" action={back}>
       <ul className="flex list-disc flex-col gap-2 pl-5 leading-6">
         <li>About {TRIAL_QUESTIONS} questions, under 10 minutes.</li>
         <li>You get a one-page summary, and can ask for the full interview.</li>
@@ -105,7 +107,7 @@ function Start({ token }: { token: string }) {
   }
 
   return (
-    <Screen title="Ready to try it" hint="This opens your questions on this device.">
+    <Screen place="link" title="Ready to try it" hint="This opens your questions on this device.">
       {me.data && (
         <p className="leading-6">
           You’re signed in as <strong>{me.data.email}</strong>. Opening this signs that account out here.

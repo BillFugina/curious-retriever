@@ -11,11 +11,12 @@ import { trpc } from '@/lib/trpc'
 export function Projects() {
   const list = useQuery(trpc.owner.projects.queryOptions())
 
-  if (list.isPending) return <Screen title="One moment…" />
+  if (list.isPending) return <Screen place={null} title="One moment…" />
   if (list.isError) return <LoadProblem error={list.error} retry={() => list.refetch()} />
 
   return (
     <Screen
+      place="projects"
       dog={list.data.length ? undefined : 'small'}
       title="Your projects"
       hint={list.data.length ? null : 'No projects yet. Start one with your client’s email address.'}

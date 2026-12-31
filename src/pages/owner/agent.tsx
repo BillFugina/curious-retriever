@@ -135,12 +135,13 @@ export function Agent() {
     }),
   )
 
-  if (agent.isPending) return <Screen title="One moment…" />
+  if (agent.isPending) return <Screen place={null} title="One moment…" />
   if (agent.isError) return <LoadProblem error={agent.error} retry={() => agent.refetch()} />
 
   const { address, apps, events } = agent.data
   return (
     <Screen
+      place="agent"
       title="Your agent"
       hint="Invite, follow, answer and fetch the document from Claude."
       action={

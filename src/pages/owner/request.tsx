@@ -36,13 +36,14 @@ export function Request() {
   )
   if (!found.data) {
     if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
-    return <Screen title="One moment…" />
+    return <Screen place={null} title="One moment…" />
   }
   const { email, summary, status, requestedAt, exchanges, deletedOn } = found.data
   const count = `${exchanges.length} ${exchanges.length === 1 ? 'answer' : 'answers'}`
 
   return (
     <Screen
+      place="request"
       title={summary.title}
       hint={[email, requestedAt && `asked ${dayAgo(requestedAt)}`, count].filter(Boolean).join(' · ')}
       action={all}

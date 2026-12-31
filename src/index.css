@@ -41,6 +41,10 @@
     outline: 3px solid var(--color-ring);
     outline-offset: 3px;
   }
+  /* A heading is given the keyboard only so that reading starts there. It does nothing, so it has no ring. */
+  h1:focus {
+    outline: none;
+  }
 }
 
 body {

@@ -6,7 +6,6 @@ import { Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { ago } from '@/lib/ago'
 import { invitationStatus, projectLabels } from '@/lib/project-status'
-import { useStartAtTop } from '@/lib/start-at-top'
 import { trpc } from '@/lib/trpc'
 import { useWide } from '@/lib/use-wide'
 import { ExistingApp } from '@/pages/owner/existing-app'
@@ -65,9 +64,9 @@ function TopicScreen({
   project: string
   action: ReactNode
 }) {
-  useStartAtTop(topic.ref)
   return (
     <Screen
+      place={`topic ${topic.ref}`}
       title={topic.title}
       hint={[topic.yours && 'You asked for this topic', statusOf(topic, interview)].filter(Boolean).join(' · ')}
       action={action}
@@ -89,7 +88,7 @@ export function Project() {
   const detail = useQuery(trpc.owner.project.queryOptions({ id }))
   const interview = useQuery(trpc.owner.interview.queryOptions({ id }))
 
-  if (detail.isPending || interview.isPending) return <Screen title="One moment…" />
+  if (detail.isPending || interview.isPending) return <Screen place={null} title="One moment…" />
   if (detail.isError) return <LoadProblem error={detail.error} retry={() => detail.refetch()} />
   if (interview.isError) return <LoadProblem error={interview.error} retry={() => interview.refetch()} />
 
@@ -131,7 +130,13 @@ export function Project() {
   const line = [...who, about].join(' · ')
 
   return (
-    <Screen title={title} hint={line.charAt(0).toUpperCase() + line.slice(1)} action={allProjects} wide>
+    <Screen
+      place={`tab ${tab}`}
+      title={title}
+      hint={line.charAt(0).toUpperCase() + line.slice(1)}
+      action={allProjects}
+      wide
+    >
       <Tabs tabs={tabs} on={tab} />
       {tab === 'app' && (
         <div className="flex w-full max-w-[600px] flex-col gap-4.5">

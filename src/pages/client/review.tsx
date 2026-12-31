@@ -55,7 +55,7 @@ export function Review({
 
   if (!found.data) {
     if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
-    return <Screen title="One moment…" />
+    return <Screen place={null} title="One moment…" />
   }
   // What they are typing stays on the page, even if the owner has just opened the interview again.
   const view = found.data.stage === 'written' ? found.data : (held ?? found.data)
@@ -69,7 +69,7 @@ export function Review({
   }
   if (view.stage !== 'written') {
     return (
-      <Screen dog="small" title="That’s everything" hint={closing} action={<SignOut />}>
+      <Screen place={view.stage} dog="small" title="That’s everything" hint={closing} action={<SignOut />}>
         {view.stage === 'unwritten' ? (
           <>
             <p className="leading-6">
@@ -93,7 +93,7 @@ export function Review({
   }
   if (left) {
     return (
-      <Screen title="Your checks are saved" hint="Come back whenever you like." action={<SignOut />}>
+      <Screen place="left" title="Your checks are saved" hint="Come back whenever you like." action={<SignOut />}>
         <Button onClick={() => setLeft(false)}>Continue</Button>
       </Screen>
     )
@@ -160,8 +160,16 @@ function Checking({
   const step = useStep(id)
   const check = useMutation(trpc.client.checkPart.mutationOptions(step))
   const correction = useCorrection(id, view, part, hold)
+  /** The part as they're reading it. Rewritten, by whoever, it's read from its top once no form is open. */
+  const [shown, setShown] = useState(part.revision)
 
   const which = { id, version: view.version, key: part.key }
+  if (shown !== part.revision && !correction.open) {
+    setShown(part.revision)
+    // Or a button that is drawn anew would take the keyboard again.
+    correction.forget()
+  }
+
   const changed = part.lines.some((l) => l.changed)
   const also = view.parts.filter((p) => p.key !== part.key && !p.checked && p.lines.some((l) => l.changed))
 
@@ -186,6 +194,7 @@ function Checking({
   const settled = !correction.open && !correction.save.isPending && !check.isPending
   return (
     <Screen
+      place={`part ${view.version} ${part.key} ${shown}`}
       wide
       action={
         correction.tooLate ? (
@@ -238,7 +247,8 @@ function Checking({
               {part.checked && toOthers}
             </div>
           ) : (
-            <div className="flex flex-col gap-2">
+            // New buttons for a rewritten part, so the keyboard doesn’t stay on one of the old ones.
+            <div key={shown} className="flex flex-col gap-2">
               {!part.checked && (
                 <Button
                   disabled={check.isPending}
@@ -300,6 +310,7 @@ function AllChecked({ view, open }: { view: Written; open: (key: PartKey) => voi
   const unfinished = !signedOff && parts.some((p) => p.draft)
   return (
     <Screen
+      place={`all parts ${view.version}`}
       dog={unfinished ? undefined : 'small'}
       title={
         signedOff

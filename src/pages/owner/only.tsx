@@ -8,7 +8,7 @@ import { trpc } from '@/lib/trpc'
 export function OwnerOnly() {
   const me = useQuery(trpc.me.queryOptions())
 
-  if (me.isPending) return <Screen title="One moment…" />
+  if (me.isPending) return <Screen place={null} title="One moment…" />
   if (me.isError) return <LoadProblem error={me.error} retry={() => me.refetch()} />
   if (!me.data) return <Navigate to="/owner" replace />
   if (me.data.role !== 'owner') return <Navigate to="/" replace />

@@ -45,7 +45,7 @@ export function OwnerSignIn() {
 
   if (step === 'password') {
     return (
-      <Screen title="Owner sign-in" hint={connecting ? 'Sign in to connect an app.' : null}>
+      <Screen place="password" title="Owner sign-in" hint={connecting ? 'Sign in to connect an app.' : null}>
         <Form onSubmit={signIn}>
           <Field label="Email" name="email" type="email" autoComplete="username" />
           <Field label="Password" name="password" type="password" autoComplete="current-password" />
@@ -62,7 +62,7 @@ export function OwnerSignIn() {
   }
 
   return (
-    <Screen title={step === 'code' ? 'Enter your six-digit code' : 'Enter a backup code'}>
+    <Screen place={step} title={step === 'code' ? 'Enter your six-digit code' : 'Enter a backup code'}>
       <Form key={step} onSubmit={verify}>
         <Field label="Code" name="code" autoComplete="one-time-code" inputMode={step === 'code' ? 'numeric' : 'text'} />
         <ErrorNote message={error} />
@@ -70,7 +70,13 @@ export function OwnerSignIn() {
           Continue
         </Button>
       </Form>
-      <Button variant="link" className="self-start" onClick={() => setStep(step === 'code' ? 'backup' : 'code')}>
+      {/* A new button each time, so the keyboard doesn't stay on it past the new heading and box. */}
+      <Button
+        key={`switch-${step}`}
+        variant="link"
+        className="self-start"
+        onClick={() => setStep(step === 'code' ? 'backup' : 'code')}
+      >
         {step === 'code' ? 'Use a backup code' : 'Use my authenticator app'}
       </Button>
     </Screen>

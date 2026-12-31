@@ -5,7 +5,6 @@ import { TextAreaField } from '@/components/form-fields'
 import { LoadProblem } from '@/components/load-problem'
 import { ErrorNote, Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
-import { useStartAtTop } from '@/lib/start-at-top'
 import { submitting } from '@/lib/submitting'
 import { trpc } from '@/lib/trpc'
 import { settleInput } from '../../../server/inputs'
@@ -22,7 +21,6 @@ export function Answer() {
       onSuccess: (next) => queries.setQueryData(trpc.owner.interview.queryKey({ id }), next),
     }),
   )
-  useStartAtTop()
 
   const back = `/projects/${id}?tab=interview`
   const form = useForm({
@@ -37,7 +35,7 @@ export function Answer() {
     },
   })
 
-  if (detail.isPending || found.isPending) return <Screen title="One moment…" />
+  if (detail.isPending || found.isPending) return <Screen place={null} title="One moment…" />
   if (detail.isError) return <LoadProblem error={detail.error} retry={() => detail.refetch()} />
   if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
 
@@ -51,7 +49,7 @@ export function Answer() {
 
   if (!item) {
     return (
-      <Screen title="That one is settled" action={allProjects}>
+      <Screen place="settled" title="That one is settled" action={allProjects}>
         <Button asChild>
           <Link to={back}>Back to the interview</Link>
         </Button>
@@ -61,6 +59,7 @@ export function Answer() {
 
   return (
     <Screen
+      place="answer"
       title="Answer it yourself"
       hint={`For what you know better than ${who}, or have settled with them.`}
       action={allProjects}

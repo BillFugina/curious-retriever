@@ -8,7 +8,6 @@ import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { ACCEPTED_FILES, readPicked } from '@/lib/read-file'
-import { useStartAtTop } from '@/lib/start-at-top'
 import { newer, why } from '@/lib/steps'
 import { api, trpc } from '@/lib/trpc'
 import { Review } from '@/pages/client/review'
@@ -55,7 +54,7 @@ export function Interview() {
   if (me.isError && !me.data) return <LoadProblem error={me.error} retry={() => me.refetch()} />
   if (!found.data) {
     if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
-    return <Screen title="One moment…" />
+    return <Screen place={null} title="One moment…" />
   }
   return <Stage id={id} view={found.data} />
 }
@@ -96,7 +95,12 @@ function Stage({ id, view: now }: { id: string; view: View }) {
   }
   if (view.stage === 'unavailable') {
     return (
-      <Screen title={hi} hint={`This is your space for ${about}. The questions aren’t ready yet.`} action={<SignOut />}>
+      <Screen
+        place={view.stage}
+        title={hi}
+        hint={`This is your space for ${about}. The questions aren’t ready yet.`}
+        action={<SignOut />}
+      >
         <p className="leading-6">
           There’s nothing for you to do yet. Come back later, or ask {ownerName} when they’ll open.
         </p>
@@ -105,7 +109,12 @@ function Stage({ id, view: now }: { id: string; view: View }) {
   }
   if (view.stage === 'budget' && view.trial) {
     return (
-      <Screen title="That’s as far as this try goes" hint="Your answers are saved." action={<SignOut />}>
+      <Screen
+        place={view.stage}
+        title="That’s as far as this try goes"
+        hint="Your answers are saved."
+        action={<SignOut />}
+      >
         <ErrorNote message={why(finish.error)} />
         <Button disabled={finish.isPending} onClick={() => finish.mutate({ id, setAside: [] })}>
           {finish.isPending ? 'Writing it up…' : 'See what we heard'}
@@ -115,7 +124,7 @@ function Stage({ id, view: now }: { id: string; view: View }) {
   }
   if (view.stage === 'budget') {
     return (
-      <Screen title="Let’s pause here" hint="Your answers are saved." action={<SignOut />}>
+      <Screen place={view.stage} title="Let’s pause here" hint="Your answers are saved." action={<SignOut />}>
         <p className="leading-6">Please tell {ownerName} that the interview has paused. They can take it from here.</p>
       </Screen>
     )
@@ -127,6 +136,7 @@ function Stage({ id, view: now }: { id: string; view: View }) {
   if (first && view.trial) {
     return (
       <Screen
+        place={view.stage}
         title="Ready when you are"
         hint={`About ${TRIAL_QUESTIONS} questions. The first asks what your idea is.`}
         action={<SignOut />}
@@ -139,6 +149,7 @@ function Stage({ id, view: now }: { id: string; view: View }) {
   const readApp = first && app
   return (
     <Screen
+      place={view.stage}
       title={
         readApp
           ? `${hi}. Here’s your app today`
@@ -217,7 +228,7 @@ function Waiting({
   last?: boolean
 }) {
   return (
-    <Screen title={last ? 'One moment…' : 'Fetching your next question…'} dog="small">
+    <Screen place="waiting" title={last ? 'One moment…' : 'Fetching your next question…'} dog="small">
       {sending && (
         <div className="rounded-control bg-note px-4.5 py-3.5">
           <p aria-live="polite" className="text-sm text-muted-foreground">
@@ -317,7 +328,6 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
   // Settled, here or in another tab: on to the next one, or back to where they were.
   if (look === 'list' && (back || !setAside.length)) setLook('now')
   if (typeof look === 'number' && !opened) setLook(finishing && setAside[0] ? setAside[0].number : 'now')
-  useStartAtTop(String(look))
 
   const go = (to: typeof look) => {
     keep.mutate(view.number)
@@ -342,7 +352,12 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
   if (back === 'stopped' && !finishing) {
     const n = waiting(view).length
     return (
-      <Screen title="Before you finish" hint={`You set aside ${howMany(n)} to come back to.`} action={exit}>
+      <Screen
+        place="before finishing"
+        title="Before you finish"
+        hint={`You set aside ${howMany(n)} to come back to.`}
+        action={exit}
+      >
         <ErrorNote message={problem} />
         <Button onClick={goThrough}>{n === 1 ? 'Go back to it' : 'Go through them'}</Button>
         {leaving ? (
@@ -361,6 +376,7 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
   if (finishing && !back && !setAside.length) {
     return (
       <Screen
+        place="nothing aside"
         title="That’s everything you set aside"
         hint="Ready to finish? There are no more questions after this."
         action={exit}
@@ -487,6 +503,7 @@ function Asking({
 
   return (
     <Screen
+      place={opened ? `aside ${number}` : `question ${view.back}${view.number}`}
       action={exit}
       above={
         <>

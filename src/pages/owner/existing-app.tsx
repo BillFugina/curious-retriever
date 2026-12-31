@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
-import { useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
 import { Remove } from '@/components/remove'
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ACCEPTED_FILES, readPicked } from '@/lib/read-file'
+import { useStepAtTop } from '@/lib/start-at-top'
 import { trpc } from '@/lib/trpc'
 import { APP_SECTIONS, CODE, PASTED, type AppLine, type Mismatch } from '../../../server/app-summary'
 import { LIMITS } from '../../../server/inputs'
@@ -385,39 +386,51 @@ export function ExistingApp({ id, who }: { id: string; who: string }) {
     trpc.owner.readApp.mutationOptions({ onSuccess: () => setChanging(false), onSettled: reload }),
   )
 
-  if (!found.data) {
+  const within = useRef<HTMLDivElement>(null)
+  const app = found.data
+  const step = !app
+    ? undefined
+    : read.isPending || app.reading
+      ? 'reading'
+      : read.error?.data?.code === 'UNPROCESSABLE_CONTENT'
+        ? 'failed'
+        : app.summary && !changing
+          ? 'summary'
+          : 'sources'
+  useStepAtTop(step, within)
+
+  if (!app) {
     if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
     return <p className="leading-6">One moment…</p>
   }
-  const app = found.data
-
-  if (read.isPending || app.reading) return <Reading app={app} />
   const change = () => {
     read.reset()
     setChanging(true)
   }
-  if (read.error?.data?.code === 'UNPROCESSABLE_CONTENT') {
-    const others = Boolean(app.pasted || app.files.length)
-    return (
-      <RepoFailed
-        message={read.error.message}
-        onChange={change}
-        onSkip={others ? () => read.mutate({ id, skipRepo: true }) : undefined}
-      />
-    )
-  }
-  if (app.summary && !changing) {
-    return <Summary id={id} app={app} who={who} onChange={change} />
-  }
+  const others = Boolean(app.pasted || app.files.length)
   return (
-    <>
-      <ErrorNote message={read.error?.message} />
-      <Sources
-        id={id}
-        app={app}
-        onRead={() => read.mutate({ id })}
-        back={app.summary ? () => setChanging(false) : undefined}
-      />
-    </>
+    <div ref={within} className="flex flex-col gap-4.5">
+      {step === 'reading' ? (
+        <Reading app={app} />
+      ) : step === 'failed' ? (
+        <RepoFailed
+          message={read.error!.message}
+          onChange={change}
+          onSkip={others ? () => read.mutate({ id, skipRepo: true }) : undefined}
+        />
+      ) : step === 'summary' ? (
+        <Summary id={id} app={app} who={who} onChange={change} />
+      ) : (
+        <>
+          <ErrorNote message={read.error?.message} />
+          <Sources
+            id={id}
+            app={app}
+            onRead={() => read.mutate({ id })}
+            back={app.summary ? () => setChanging(false) : undefined}
+          />
+        </>
+      )}
+    </div>
   )
 }

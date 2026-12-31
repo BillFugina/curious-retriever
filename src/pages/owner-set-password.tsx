@@ -31,6 +31,7 @@ export function OwnerSetPassword() {
   if (done) {
     return (
       <Screen
+        place="done"
         title={token ? 'Password set' : 'Check your email'}
         hint={token ? 'Sign in with it now.' : 'If that’s the owner’s address, a link is on its way for 15 minutes.'}
       >
@@ -42,7 +43,11 @@ export function OwnerSetPassword() {
   }
 
   return (
-    <Screen title={token ? 'Choose a password' : 'Set your password'} hint={token ? 'At least 12 characters.' : null}>
+    <Screen
+      place="choose"
+      title={token ? 'Choose a password' : 'Set your password'}
+      hint={token ? 'At least 12 characters.' : null}
+    >
       <Form onSubmit={submit}>
         {token ? (
           <Field label="New password" name="password" type="password" minLength={12} autoComplete="new-password" />

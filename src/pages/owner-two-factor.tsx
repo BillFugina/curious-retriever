@@ -41,7 +41,11 @@ export function OwnerTwoFactor() {
 
   if (!setup) {
     return (
-      <Screen title="Set up your second step" hint="You need an authenticator app. Enter your password to start.">
+      <Screen
+        place="start"
+        title="Set up your second step"
+        hint="You need an authenticator app. Enter your password to start."
+      >
         <Form onSubmit={start}>
           <Field label="Password" name="password" type="password" autoComplete="current-password" />
           <ErrorNote message={error} />
@@ -54,7 +58,7 @@ export function OwnerTwoFactor() {
   }
 
   return (
-    <Screen title="Scan, save, then confirm" hint="Scan this with your authenticator app.">
+    <Screen place="scan" title="Scan, save, then confirm" hint="Scan this with your authenticator app.">
       <img src={setup.qr} alt="QR code for your authenticator app" width={220} height={220} />
       <p className="leading-6 break-all text-muted-foreground">
         Can’t scan? Type this key into the app: <code>{setup.secret}</code>

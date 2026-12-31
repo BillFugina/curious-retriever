@@ -49,22 +49,28 @@ export function Connect() {
   })
 
   if (!signed) {
-    return <Screen title="Nothing to connect" hint="This page opens when an app asks to connect. Start from the app." />
+    return (
+      <Screen
+        place="nothing to connect"
+        title="Nothing to connect"
+        hint="This page opens when an app asks to connect. Start from the app."
+      />
+    )
   }
-  if (me.isPending) return <Screen title="One moment…" />
+  if (me.isPending) return <Screen place={null} title="One moment…" />
   if (me.isError) return <LoadProblem error={me.error} retry={() => me.refetch()} />
   if (!me.data) return <Navigate to={`/owner${search}`} replace />
-  if (me.data.role !== 'owner') return <Screen title="Only the owner can connect an app" />
+  if (me.data.role !== 'owner') return <Screen place="not the owner" title="Only the owner can connect an app" />
   if (!me.data.twoFactorEnabled) {
     return (
-      <Screen title="Set up your second step first" hint="Then start again from the app.">
+      <Screen place="second step" title="Set up your second step first" hint="Then start again from the app.">
         <Button asChild>
           <Link to="/owner/two-factor">Set it up</Link>
         </Button>
       </Screen>
     )
   }
-  if (app.isPending) return <Screen title="One moment…" />
+  if (app.isPending) return <Screen place={null} title="One moment…" />
   if (app.isError) return <LoadProblem error={app.error} retry={() => app.refetch()} />
 
   const name = app.data.client_name?.slice(0, 60) || 'this app'
@@ -83,7 +89,11 @@ export function Connect() {
   }
 
   return (
-    <Screen title={`Let ${name} work for you?`} hint="It will act as you in Curious Retriever until you disconnect it.">
+    <Screen
+      place="allow"
+      title={`Let ${name} work for you?`}
+      hint="It will act as you in Curious Retriever until you disconnect it."
+    >
       <ul>
         {CAN.map((line) => (
           <li key={line} className="flex gap-2.5 border-b border-line py-2.5 leading-6">

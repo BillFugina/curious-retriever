@@ -7,7 +7,6 @@ import { LoadProblem } from '@/components/load-problem'
 import { Remove } from '@/components/remove'
 import { ErrorNote, Screen, Section } from '@/components/screen'
 import { Button } from '@/components/ui/button'
-import { useStartAtTop } from '@/lib/start-at-top'
 import { submitting } from '@/lib/submitting'
 import { trpc } from '@/lib/trpc'
 import type { AskAbout, Interview } from '@/pages/owner/overview'
@@ -30,7 +29,6 @@ export function Ask() {
   const add = useMutation(trpc.owner.addQuestion.mutationOptions({ onSuccess }))
   const remove = useMutation(trpc.owner.removeQuestion.mutationOptions({ onSuccess }))
   const [added, setAdded] = useState(false)
-  useStartAtTop()
 
   const form = useForm({
     defaultValues: { text: about.text ?? '', topic: about.topic ?? '' },
@@ -48,7 +46,7 @@ export function Ask() {
     },
   })
 
-  if (detail.isPending || found.isPending) return <Screen title="One moment…" />
+  if (detail.isPending || found.isPending) return <Screen place={null} title="One moment…" />
   if (detail.isError) return <LoadProblem error={detail.error} retry={() => detail.refetch()} />
   if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
 
@@ -57,6 +55,7 @@ export function Ask() {
   const back = `/projects/${id}?tab=interview`
   return (
     <Screen
+      place="ask"
       title={`Ask ${who} something`}
       hint={hint(stage, who)}
       action={

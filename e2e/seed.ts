@@ -153,6 +153,13 @@ async function written(c: Connection, seeded: Seeded, checked: number) {
   }
 }
 
+/** Whether a stranger can try the app, which puts the link to it on the public pages. */
+export const setTrials = (open: boolean) =>
+  using(async (c) => {
+    const owner = await c.callerFor(OWNER.email)
+    await owner.owner.setTrialsOpen({ open })
+  })
+
 /** Invited, and not opened yet. */
 export const newInvitation = () => using(async (c) => invite(c, await project(c, 'Tool library')))
 
@@ -184,16 +191,24 @@ export const readyToSign = () =>
     return seeded
   })
 
+/** A project about changes, with the owner's word that the summary of the app is right. */
+async function described(c: Connection): Promise<Seeded> {
+  const seeded = await project(c, 'Lending desk', 'changes')
+  const owner = await c.callerFor(OWNER.email)
+  const { id } = seeded
+  await owner.owner.saveAppSources({ id, repo: '', pasted: 'Volunteers lend tools and mark them returned.' })
+  await owner.owner.readApp({ id })
+  await owner.owner.confirmApp({ id, revision: (await owner.owner.app({ id })).revision })
+  return seeded
+}
+
+/** The app is described, and nobody is invited yet. */
+export const readyToInvite = () => using(described)
+
 /** Changes to an app that exists, written and waiting for the client. */
 export const changesToCheck = () =>
   using(async (c) => {
-    let seeded = await project(c, 'Lending desk', 'changes')
-    const owner = await c.callerFor(OWNER.email)
-    const { id } = seeded
-    await owner.owner.saveAppSources({ id, repo: '', pasted: 'Volunteers lend tools and mark them returned.' })
-    await owner.owner.readApp({ id })
-    await owner.owner.confirmApp({ id, revision: (await owner.owner.app({ id })).revision })
-    seeded = await invite(c, seeded)
+    const seeded = await invite(c, await described(c))
     await written(c, seeded, 0)
     return seeded
   })

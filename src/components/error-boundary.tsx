@@ -29,7 +29,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
   render() {
     if (!this.state.failed) return this.props.children
     return (
-      <Screen dog="small" title="Something went wrong" hint="Anything you saved is safe.">
+      <Screen place="failed" dog="small" title="Something went wrong" hint="Anything you saved is safe.">
         <Button onClick={() => window.location.reload()}>Try again</Button>
         {/* A full load, so nothing is carried over from the page that failed. */}
         <Button variant="link" onClick={() => window.location.assign('/')}>
