@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
@@ -214,6 +215,125 @@ describe.skipIf(!url)('the client’s interview', () => {
     expect(JSON.stringify(view)).not.toContain('sourdough')
   })
 
+  it('stores the words first, so the page can call them saved', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    const mostly = { question: 1, text: 'Mostly', choice: 'Phone', skipped: false, files: [] }
+    expect(await bob.client.save({ id, answer: mostly })).toBe(true)
+    const [kept] = await db.select().from(schema.exchange)
+    expect(kept).toMatchObject({ draft: 'Mostly', choice: 'Phone', answer: null })
+    expect(script.requests).toHaveLength(1)
+
+    script.say(reply([ask('Who answers?')]))
+    await bob.client.answer({ id, answer: mostly })
+    // A second press: it has its answer, which saving again mustn't touch.
+    expect(await bob.client.save({ id, answer: mostly })).toBe(false)
+    await expect(bob.client.save({ id, answer: says(1, 'Other') })).rejects.toThrow('already has an answer')
+    const [first] = await db.select().from(schema.exchange).orderBy(schema.exchange.number)
+    expect(first).toMatchObject({ draft: '', answer: 'Phone\n\nMostly' })
+
+    // Ended in another tab, with a question still unanswered: nothing would ever read it.
+    await bob.client.finish({ id })
+    expect(await bob.client.save({ id, answer: says(2, 'Too late') })).toBe(false)
+  })
+
+  it('won’t save over the words of a turn that is under way', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await bob.client.save({ id, answer: says(1, 'From the first tab') })
+    await db.update(schema.interview).set({ busyUntil: new Date(Date.now() + 60_000) })
+    await expect(bob.client.save({ id, answer: says(1, 'From the second') })).rejects.toThrow('Still working')
+    const [kept] = await db.select().from(schema.exchange)
+    expect(kept).toMatchObject({ draft: 'From the first tab' })
+  })
+
+  it('won’t save from a tab that hasn’t seen a file added since', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    const file = { name: 'form.txt', type: 'text/plain' as const, data: Buffer.from('a form').toString('base64') }
+    await bob.client.attach({ id, question: 1, file })
+    await bob.client.pause({ id, question: 1, draft: 'From the newer tab', choice: '' })
+    await expect(bob.client.save({ id, answer: { ...says(1, 'From the older'), files: [] } })).rejects.toThrow(
+      'files here have changed',
+    )
+    const [kept] = await db.select().from(schema.exchange)
+    expect(kept).toMatchObject({ draft: 'From the newer tab' })
+  })
+
+  it('won’t call words saved on a question that has been replaced', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await bob.client.pause({ id, question: 1, draft: '' })
+    script.say(reply([ask('Where do orders go?')]))
+    await bob.client.start({ id })
+    await expect(bob.client.save({ id, answer: says(1, 'Left behind') })).rejects.toThrow('moved on')
+    const [first] = await db.select().from(schema.exchange).orderBy(schema.exchange.number)
+    expect(first).toMatchObject({ draft: '' })
+  })
+
+  it('won’t call words saved on a question left from before the owner reopened it', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await db.update(schema.interview).set({ reopenedAt: new Date(Date.now() + 1000) })
+    expect(await bob.client.save({ id, answer: says(1, 'Left behind') })).toBe(false)
+    const [first] = await db.select().from(schema.exchange)
+    expect(first).toMatchObject({ draft: '' })
+  })
+
+  it('won’t call words saved on a question the next visit wouldn’t show', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    // A finish cut short: coming back ends it.
+    await db.update(schema.interview).set({ ending: 'stopped' })
+    expect(await bob.client.save({ id, answer: says(1, 'Too late') })).toBe(false)
+    await db.update(schema.interview).set({ ending: '' })
+    // A start cut short after opening its session, before its question.
+    const [session] = await sessions()
+    await db.insert(schema.interviewSession).values({ ...session!, id: randomUUID(), number: 2 })
+    expect(await bob.client.save({ id, answer: says(1, 'Left behind') })).toBe(false)
+    const [first] = await db.select().from(schema.exchange)
+    expect(first).toMatchObject({ draft: '' })
+  })
+
+  it('calls words saved on a question set aside, however long ago it was asked', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    script.say(reply([ask('Who answers?')]))
+    await bob.client.answer({ id, answer: { question: 1, text: '', choice: '', skipped: true } })
+    await bob.client.pause({ id, question: 2, draft: '' })
+    script.say(reply([ask('Where do orders go?')]))
+    await bob.client.start({ id })
+    await bob.client.keep({ id, question: 3, draft: 'On the newest', choice: '' })
+    expect(await bob.client.save({ id, answer: says(1, 'By post') })).toBe(true)
+    const rows = await db.select().from(schema.exchange).orderBy(schema.exchange.number)
+    expect(rows[0]).toMatchObject({ draft: 'By post', answer: null })
+    expect(rows[2]).toMatchObject({ draft: 'On the newest', answer: null })
+  })
+
+  it('won’t call words saved in a trial with no money to go on with', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await db.insert(schema.trial).values({ emailHash: 'x', projectId: id })
+    // A dollar is a trial's limit, and well under a project's.
+    await db.update(schema.interview).set({ costMicros: 0.99e6 })
+    expect(await bob.client.save({ id, answer: says(1, 'Just in time') })).toBe(true)
+    await db.update(schema.interview).set({ costMicros: 1e6 })
+    expect(await bob.client.save({ id, answer: says(1, 'Too dear') })).toBe(false)
+  })
+
+  it('won’t call words saved that reached no question', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    // Stands for the project being deleted between the checks and the write: the update finds nothing.
+    await db.execute(sql`create function skip_row() returns trigger language plpgsql as 'begin return null; end'`)
+    await db.execute(sql`create trigger gone before update on exchange for each row execute function skip_row()`)
+    try {
+      expect(await bob.client.save({ id, answer: says(1, 'Nowhere to go') })).toBe(false)
+    } finally {
+      await db.execute(sql`drop function skip_row cascade`)
+    }
+  })
+
   it('keeps each interview to its own client', async () => {
     const id = await invited(BOB)
     await invited(ANN, 'Theatre seats')
@@ -222,6 +342,7 @@ describe.skipIf(!url)('the client’s interview', () => {
     await expect(ann.client.interview({ id })).rejects.toThrow('isn’t here')
     await expect(ann.client.answer({ id, answer: says(1, 'Mine now') })).rejects.toThrow('isn’t here')
     await expect(ann.client.pause({ id, question: 1, draft: '' })).rejects.toThrow('isn’t here')
+    await expect(ann.client.save({ id, answer: says(1, 'Mine') })).rejects.toThrow('isn’t here')
     await expect(ann.client.finish({ id })).rejects.toThrow('isn’t here')
   })
 

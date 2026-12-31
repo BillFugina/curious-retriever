@@ -203,13 +203,26 @@ function AppToday({ lines }: { lines: ShownLine[] }) {
   )
 }
 
-function Waiting({ saved, aside, last }: { saved?: string; aside?: string; last?: boolean }) {
+/** `sending` is the answer on its way, and `saved` that the server has it. */
+function Waiting({
+  sending,
+  saved,
+  aside,
+  last,
+}: {
+  sending?: string
+  saved?: boolean
+  aside?: string
+  last?: boolean
+}) {
   return (
     <Screen title={last ? 'One moment…' : 'Fetching your next question…'} dog="small">
-      {saved && (
+      {sending && (
         <div className="rounded-control bg-track/40 px-4.5 py-3.5">
-          <p className="text-sm text-muted-foreground">Your answer, saved</p>
-          <p className="max-h-40 overflow-y-auto font-semibold break-words whitespace-pre-wrap">{saved}</p>
+          <p aria-live="polite" className="text-sm text-muted-foreground">
+            {saved ? 'Your answer, saved' : 'Sending your answer…'}
+          </p>
+          <p className="max-h-40 overflow-y-auto font-semibold break-words whitespace-pre-wrap">{sending}</p>
         </div>
       )}
       {aside && (
@@ -422,7 +435,17 @@ function Asking({
       step.onSuccess(next)
     },
   }
-  const answer = useMutation(trpc.client.answer.mutationOptions(settled))
+  type Sending = Parameters<typeof api.client.answer.mutate>[0]
+  /** The last one the server said it had stored. */
+  const [stored, setStored] = useState<Sending>()
+  const answer = useMutation({
+    ...settled,
+    mutationFn: async (input: Sending) => {
+      // Stored first, so it can be called saved through the long part. Without that, it goes all the same.
+      if (!input.answer.skipped && (await api.client.save.mutate(input).catch(() => false))) setStored(input)
+      return api.client.answer.mutate(input)
+    },
+  })
   const leaveOpen = useMutation(trpc.client.leaveOpen.mutationOptions(settled))
   const [missing, setMissing] = useState(false)
   const [sure, setSure] = useState(false)
@@ -461,7 +484,11 @@ function Asking({
     : !view.trial || number < TRIAL_QUESTIONS || (last && !setting)
   if (pending && wait) {
     if (answer.isPending && setting) return <Waiting aside={asked.question} />
-    return <Waiting last={last} saved={answer.isPending ? [choice, text].filter(Boolean).join('\n') : undefined} />
+    // What went, whatever this page or another has put in the box since.
+    const sent = answer.isPending ? answer.variables.answer : undefined
+    const sending = sent && [sent.choice, sent.text].filter(Boolean).join('\n')
+    // That very one: a try still waiting its turn has had no word yet.
+    return <Waiting last={last} sending={sending} saved={answer.isPending && stored === answer.variables} />
   }
 
   return (
