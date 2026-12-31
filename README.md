@@ -46,6 +46,8 @@ The client presses Start and gets one question at a time. They can save and leav
 - Each turn's model history is only ever added to (`interview_message`). What carries between sessions is the topics and records in `interview_topic` and `interview_item`, plus the last few answers.
 - A new session starts after four hours away, after "Save and exit", after 40 answers, or when the model, instructions or tools change.
 - The interviewer can skip a topic that doesn't apply, and says why. It can't skip the owner's topics or the four every project needs (`CORE_TOPICS`).
+- "Not sure, come back to this" sets a question aside with whatever was typed, picked and attached, and none of it is sent. The app keeps track of these (`exchange.set_aside_at`), not the model. The client can go back to one at any time, and whatever is still waiting comes back, one at a time, before the interview ends (`interview.ending`). "I still don't know" records it as an open question and deletes what was typed.
+- An answer to one of them is stored at once, and the interviewer reads it at its next turn (`exchange.late`). If the model can't take it in, say because of a locked file, the question goes back to being set aside, with a note.
 - A project stops at `INTERVIEW_BUDGET_USD` (10 dollars unless set).
 - Attached example files are encrypted before they are stored, with a key derived from `BETTER_AUTH_SECRET`. Changing that secret makes them unreadable.
 - If the model declines a request, the API retries it on a fallback model (`server-side-fallback`).
@@ -55,7 +57,7 @@ The client presses Start and gets one question at a time. They can save and leav
 
 A second agent reads the interview fresh, without the interviewer's reasoning, and returns follow-up questions and nothing else.
 
-- It reads as a new session starts, once there are six new answers, and again when the interviewer is about to finish. No background job runs it.
+- It reads as a new session starts, once there are six new answers, and again when the interviewer is about to finish and nothing is set aside any more. No background job runs it.
 - It reads three times at most, and the last one is kept for the end. After that the interview ends on what it has.
 - The interviewer can't finish while a follow-up is waiting. If the client wants to stop, what is left stays on record as open questions.
 - If it fails, or takes more than 75 seconds, the interview carries on without it. A request reads once at most.
@@ -66,7 +68,7 @@ A project has three tabs for the owner: how the interview is going (topics, what
 
 - The owner can add a question at any time. It becomes one of the reviewer's kind of follow-up, asked in the interviewer's words without the owner's name, and the interview can't finish while it waits. The client's next answer opens a new session, which carries it.
 - A question added after the interview has ended waits for another round.
-- The transcript never shows what a client has typed or attached but not sent.
+- The transcript never shows what a client has typed or attached but not sent. For a question they set aside, it says only that.
 
 ## The owner’s agent
 
@@ -110,6 +112,7 @@ A stranger can try a short interview on an idea of their own, and anyone can rea
 - They enter an address at `/try`. The emailed link needs a button press, and only then is their account made, with a `visitor` role.
 - About 8 questions, three topics, no files and no reviewer. It ends in a one-page summary, never the requirements document.
 - From the summary they can ask to be invited. The owner gets an email and decides in the app or through their agent. A yes turns the trial into an ordinary project that carries on from the answers. A no sends a short note.
+- A question set aside comes back after the last one, and going back to it doesn't use up another.
 - Until invited, a trial's project is kept out of the owner's screens and tools, and gets no reminders (`server/trial-store.ts`).
 - Limits: one try per address, $1 a try (`TRIAL_BUDGET_USD`), 5 new tries in 24 hours (`TRIAL_DAILY`), $20 a month across all tries (`TRIAL_MONTHLY_USD`). The form sends at most 20 emails a day, 3 to one address and 5 from one place. A summary already under way can go slightly past a try's limit.
 - The daily run deletes an uninvited trial 30 days after it started: the answers, the summary and the account. What stays is a keyed hash of the address, so it gets no second try.
@@ -121,7 +124,7 @@ A stranger can try a short interview on an idea of their own, and anyone can rea
 ANTHROPIC_API_KEY=... npm run bench -- --effort medium --budget 5
 ```
 
-It interviews the invented client in `bench/clients/bakery.md` over two sessions and writes a report to `bench/out/`: whether it finished, topics covered, hidden facts drawn out, the transcript, the cost and the requirements document. It calls the real model, so it costs money. "Test bench" under the repository's Actions does the same, using an `ANTHROPIC_API_KEY` repository secret.
+It interviews the invented client in `bench/clients/bakery.md` over two sessions, has them set questions 3 and 10 aside to answer at the end (`--set-aside`), and writes a report to `bench/out/`: whether it finished, topics covered, hidden facts drawn out, the transcript, the cost and the requirements document. It calls the real model, so it costs money. "Test bench" under the repository's Actions does the same, using an `ANTHROPIC_API_KEY` repository secret.
 
 `npm run bench:document` checks the writer alone on the stored transcript: every part has something in it and a correction lands. It is the "document" choice of the same action.
 

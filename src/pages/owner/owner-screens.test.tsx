@@ -93,6 +93,18 @@ describe('the owner’s screens', () => {
     expect(html).toContain('Pick a time when ordering')
   })
 
+  it('tells a question set aside from one not answered yet', () => {
+    const asked = { topic: '', files: [], answer: null }
+    const exchanges = [
+      { ...asked, number: 2, question: 'Who bakes?', setAside: false },
+      { ...asked, number: 1, question: 'How many loaves?', setAside: true },
+    ]
+    const sessions = [{ number: 1, startedAt: new Date(), exchanges }]
+    queryClient.setQueryData(trpc.owner.transcript.queryKey({ id }), { sessions } as never)
+    const html = page(`/projects/${id}?tab=transcript`)
+    expect(html).toMatch(/Who bakes\?.*Not answered yet.*How many loaves\?.*Set aside to come back to/)
+  })
+
   it('shows the summary of an existing app to check', () => {
     const changes = { ...project, project: { ...project.project, kind: 'changes', invitedAt: null, openedAt: null } }
     queryClient.setQueryData(trpc.owner.project.queryKey({ id }), changes as never)

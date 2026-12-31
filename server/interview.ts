@@ -1,11 +1,28 @@
+import { randomUUID } from 'node:crypto'
 import { TRPCError } from '@trpc/server'
-import { and, asc, count, desc, eq, inArray, isNull, lt, notExists, or, sql, sum } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  not,
+  notExists,
+  or,
+  sql,
+  sum,
+  type WithSubquery,
+} from 'drizzle-orm'
 import type { z } from 'zod'
 import type { ProjectKind, ShownLine } from './app-summary.js'
 import type { Anthropic } from '@anthropic-ai/sdk'
 import { runTurn, TurnFailed, versionOf, type Pending, type Turn } from './agent/engine.js'
 import type { Model, ModelMessage } from './agent/model.js'
-import { briefFor, CHANGES_SYSTEM, SYSTEM, TRIAL_SYSTEM } from './agent/prompt.js'
+import { briefFor, CHANGES_SYSTEM, SET_ASIDE, SYSTEM, TRIAL_SYSTEM, wentBack } from './agent/prompt.js'
 import { isDue, review, REVIEW_MS, type ReviewStage } from './agent/reviewer.js'
 import {
   addFollowUps,
@@ -19,7 +36,15 @@ import {
 import { contentBlock, looksRight, seal, unseal } from './attachments.js'
 import { latestDocument } from './document-store.js'
 import { schema } from './db/client.js'
-import { LIMITS, TEXT_TYPES, type answerInput, type FileType, type fileInput } from './inputs.js'
+import {
+  answerText,
+  LIMITS,
+  TEXT_TYPES,
+  type answerInput,
+  type FileType,
+  type fileInput,
+  type typedInput,
+} from './inputs.js'
 import { agentContext, checkedApp, clientProject, type Deps } from './projects.js'
 import { TRIAL_ANSWER_LIMIT, TRIAL_QUESTIONS, TRIAL_TOPICS } from './trial-limits.js'
 import { addTrialSpend, monthSpentUsd, trialBudgetOf, trialMonthlyOf, trialOf } from './trial-store.js'
@@ -52,6 +77,11 @@ const AFTER_REVIEW_MS = 60 * 1000
 /** With less time than this, a reading isn't worth starting. */
 const LEAST_REVIEW_MS = 15 * 1000
 
+/** Stands as the answer to a question set aside that the client still couldn't answer. */
+export const LEFT_OPEN = 'Not sure. Left open.'
+const TRIAL_CLOSING = 'Thanks. That’s all the questions.'
+const CLOSING = 'Thank you. What we didn’t get to is noted as still open.'
+
 const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
 export const budgetOf = (deps: Deps) => deps.env.INTERVIEW_BUDGET_USD ?? DEFAULT_BUDGET_USD
 
@@ -69,7 +99,22 @@ async function spentUp(deps: Deps, row: Row, trial: boolean) {
   return row.costMicros >= trialBudgetOf(deps.env) * 1e6 || (await monthSpentUsd(deps.db)) >= trialMonthlyOf(deps.env)
 }
 
+/** A question as the client sees it, with what they have typed, picked and attached but not sent. */
+export type Asked = {
+  number: number
+  question: string
+  why: string
+  choices: string[]
+  draft: string
+  choice: string
+  files: { id: string; name: string }[]
+  /** They answered it after setting it aside, but what they sent couldn't be read. */
+  returned: boolean
+}
+
 export type View = {
+  /** When it was read, so a page can tell the newer of two. */
+  at: number
   ownerName: string
   clientName: string
   projectName: string
@@ -81,17 +126,20 @@ export type View = {
   /** `app` is what an existing app does today, for the client to read before the first question. */
   | { stage: 'intro'; app?: ShownLine[] }
   | { stage: 'finished'; closing: string }
-  | {
+  | (Asked & {
       stage: 'question'
-      number: number
       recap: string[]
-      question: string
-      why: string
-      choices: string[]
-      draft: string
-      files: { id: string; name: string }[]
       progress: { done: number; total: number; current: string }
-    }
+      /**
+       * Not empty when there is nothing more to ask, so this is one they set
+       * aside: because the interviewer is done, or because the client is.
+       */
+      back: Row['ending']
+      /** The others they set aside, in the order they were asked. */
+      setAside: Asked[]
+      /** Their last few answers, so a page that lost the reply can tell whether its own arrived. */
+      latest: { number: number; answer: string }[]
+    })
 )
 
 export async function interviewRow(deps: Deps, projectId: string): Promise<Row | undefined> {
@@ -117,10 +165,69 @@ async function latest(deps: Deps, projectId: string) {
 
 const fresh = (session: Session) => !session.endedAt && Date.now() - session.lastActivityAt.getTime() < IDLE_MS
 
-/** The question on screen: the newest one, still unanswered, in a session that is still going. */
+/** Whether the newest question is still to be answered. One set aside has made way for the next. */
+const isOpen = (asked: Exchange) => asked.answer === null && !asked.setAsideAt
+
+/** The question on screen: the newest one, still open, in a session that is still going. */
 function onScreen(session: Session | undefined, asked: Exchange | undefined) {
-  if (!session || !asked || asked.answer !== null || asked.sessionId !== session.id || !fresh(session)) return null
+  if (!session || !asked || !isOpen(asked) || asked.sessionId !== session.id || !fresh(session)) return null
   return asked
+}
+
+const theQuestion = (projectId: string, number: number) =>
+  and(eq(exchange.projectId, projectId), eq(exchange.number, number))
+const theQuestions = (projectId: string, some: { number: number }[]) =>
+  and(
+    eq(exchange.projectId, projectId),
+    inArray(
+      exchange.number,
+      some.map((e) => e.number),
+    ),
+  )
+
+/** The questions the client set aside that are still waiting, in the order they were asked. */
+const waitingAside = (deps: Deps, projectId: string) =>
+  deps.db
+    .select()
+    .from(exchange)
+    .where(and(eq(exchange.projectId, projectId), isNotNull(exchange.setAsideAt), isNull(exchange.answer)))
+    .orderBy(asc(exchange.number))
+
+const filesFor = async (deps: Deps, projectId: string, some: { number: number }[]) =>
+  some.length
+    ? deps.db
+        .select({ id: attachment.id, name: attachment.name, number: attachment.exchangeNumber })
+        .from(attachment)
+        .where(
+          and(
+            eq(attachment.projectId, projectId),
+            inArray(
+              attachment.exchangeNumber,
+              some.map((e) => e.number),
+            ),
+          ),
+        )
+        // By question, as `came_back_to` lists them: a picture doesn't carry its name.
+        .orderBy(asc(attachment.exchangeNumber), asc(attachment.createdAt))
+    : []
+
+/** The names of the files the client has sent, with those of the answer being taken in. Never one still unsent. */
+export async function sentFiles(deps: Deps, projectId: string, answering?: number) {
+  const sent = await deps.db
+    .select({ name: attachment.name })
+    .from(attachment)
+    .innerJoin(
+      exchange,
+      and(eq(exchange.projectId, attachment.projectId), eq(exchange.number, attachment.exchangeNumber)),
+    )
+    .where(
+      and(
+        eq(attachment.projectId, projectId),
+        or(isNotNull(exchange.answer), answering === undefined ? undefined : eq(exchange.number, answering)),
+      ),
+    )
+    .orderBy(asc(attachment.createdAt))
+  return sent.map((f) => f.name)
 }
 
 export async function loadState(deps: Deps, project: Project): Promise<State> {
@@ -189,28 +296,46 @@ export async function takeInQuestions(deps: Deps, project: Project, questions: {
   return taken.map((t) => t.ref)
 }
 
+/** The topics and records, to be stored along with something else in one statement. */
+function stateWrites(deps: Deps, projectId: string, { topics, items }: State) {
+  const writes = []
+  if (topics.length) {
+    const rows = topics.map(({ ref, title, status }, position) => ({ ref, title, status, projectId, position }))
+    writes.push(
+      deps.db.$with('topics').as(
+        deps.db
+          .insert(interviewTopic)
+          .values(rows)
+          .onConflictDoUpdate({
+            target: [interviewTopic.projectId, interviewTopic.ref],
+            set: { status: sql`excluded.status` },
+          })
+          .returning({ ref: interviewTopic.ref }),
+      ),
+    )
+  }
+  if (items.length) {
+    writes.push(
+      deps.db.$with('items').as(
+        deps.db
+          .insert(interviewItem)
+          .values(items.map((i, position) => ({ ...i, projectId, position })))
+          .onConflictDoUpdate({
+            target: [interviewItem.projectId, interviewItem.ref],
+            set: { kind: sql`excluded.kind`, closed: sql`excluded.closed` },
+          })
+          .returning({ ref: interviewItem.ref }),
+      ),
+    )
+  }
+  return writes
+}
+
 export async function saveState(deps: Deps, projectId: string, state: State) {
-  if (state.topics.length) {
-    await deps.db
-      .insert(interviewTopic)
-      .values(state.topics.map(({ ref, title, status }, position) => ({ ref, title, status, projectId, position })))
-      .onConflictDoUpdate({
-        target: [interviewTopic.projectId, interviewTopic.ref],
-        set: { status: sql`excluded.status` },
-      })
-  }
-  if (state.items.length) {
-    await deps.db
-      .insert(interviewItem)
-      .values(state.items.map((i, position) => ({ ...i, projectId, position })))
-      .onConflictDoUpdate({
-        target: [interviewItem.projectId, interviewItem.ref],
-        set: { kind: sql`excluded.kind`, closed: sql`excluded.closed` },
-      })
-  }
   // Fills a name the owner left blank, and never replaces one.
   const { project } = schema
   await deps.db
+    .with(...stateWrites(deps, projectId, state))
     .update(project)
     .set({
       clientName: sql`coalesce(nullif(${project.clientName}, ''), ${state.clientName})`,
@@ -220,10 +345,12 @@ export async function saveState(deps: Deps, projectId: string, state: State) {
 }
 
 export async function view(deps: Deps, clientId: string, projectId: string): Promise<View> {
+  const at = Date.now()
   const project = await clientProject(deps.db, clientId, projectId)
   const row = await interviewRow(deps, projectId)
   const trial = Boolean(await trialOf(deps.db, projectId))
   const names = {
+    at,
     ownerName: project.ownerName,
     clientName: project.clientName,
     projectName: project.name,
@@ -239,31 +366,57 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
     ...(project.kind === 'changes' && { app: (await checkedApp(deps.db, projectId)) ?? [] }),
   })
   if (!row) return intro()
-  if (await spentUp(deps, row, trial)) return { ...names, stage: 'budget' }
+  const waiting = await waitingAside(deps, projectId)
+  const spent = await spentUp(deps, row, trial)
+  const back = onlyAsideLeft(row, trial, spent, waiting)
+  // Once the interviewer is done, no money is needed to end it.
+  if (spent && !back && !row.ending) return { ...names, stage: 'budget' }
   const { session, asked } = await latest(deps, projectId)
   if (!session) return intro()
-  const current = onScreen(session, asked)
+  // One that is ending with nothing waiting was cut short, and coming back ends it.
+  const current = back ? fresh(session) && waiting.shift() : !row.ending && onScreen(session, asked)
   if (!current) return { ...names, stage: 'paused' }
   const state = await loadState(deps, project)
-  const files = await deps.db
-    .select({ id: attachment.id, name: attachment.name })
-    .from(attachment)
-    .where(and(eq(attachment.projectId, projectId), eq(attachment.exchangeNumber, current.number)))
-    .orderBy(asc(attachment.createdAt))
-  const { number, recap, question, why, choices, draft, topicRef } = current
-  return {
-    ...names,
-    stage: 'question',
+  const files = await filesFor(deps, projectId, [current, ...waiting])
+  const recent = await deps.db
+    .select({ number: exchange.number, answer: exchange.answer })
+    .from(exchange)
+    .where(and(eq(exchange.projectId, projectId), isNotNull(exchange.answer)))
+    .orderBy(sql`${exchange.answeredAt} desc nulls last`, desc(exchange.number))
+    .limit(3)
+  const shown = ({ number, question, why, choices, draft, choice, late }: Exchange): Asked => ({
     number,
-    recap,
     question,
     why,
     choices,
     draft,
-    files,
+    choice,
+    files: files.filter((f) => f.number === number).map(({ id, name }) => ({ id, name })),
+    returned: late === 'returned',
+  })
+  return {
+    ...names,
+    ...shown(current),
+    stage: 'question',
+    recap: current.recap,
     // A trial counts questions, since that is what it has a set number of.
-    progress: trial ? { done: number - 1, total: TRIAL_QUESTIONS, current: '' } : progress(state.topics, topicRef),
+    progress: trial
+      ? { done: current.number - 1, total: TRIAL_QUESTIONS, current: '' }
+      : progress(state.topics, current.topicRef),
+    back,
+    setAside: waiting.map(shown),
+    latest: recent.map((e) => ({ number: e.number, answer: e.answer! })),
   }
+}
+
+/**
+ * Why there is nothing left but the questions set aside, or empty when there is
+ * more to ask or nothing waiting. Going through them calls no model, so a trial
+ * whose money has run out still can.
+ */
+function onlyAsideLeft(row: Row, trial: boolean, spent: boolean, waiting: unknown[]): Row['ending'] {
+  if (!waiting.length) return ''
+  return row.ending || (trial && spent ? 'stopped' : '')
 }
 
 /** Runs `work` alone: a second call for the same project is turned away until this one ends. */
@@ -329,14 +482,26 @@ async function withFiles(deps: Deps, projectId: string, messages: ModelMessage[]
     const content = blocks(m).map((b) => {
       if (!isRef(b)) return b
       const file = byId.get(b.id)!
-      return contentBlock(file.name, file.type as FileType, unseal(deps.env.BETTER_AUTH_SECRET, file.sealed))
+      try {
+        return contentBlock(file.name, file.type as FileType, unseal(deps.env.BETTER_AUTH_SECRET, file.sealed))
+      } catch {
+        // Sealed with an earlier secret. Turned away like one the model can't open.
+        throw new TurnFailed('unreadable', 0, 'a file can’t be unsealed', file.id)
+      }
     })
     return { ...m, content } as ModelMessage
   })
 }
 
-const answerText = (input: z.infer<typeof answerInput>) =>
-  input.skipped ? 'Skipped: not sure, come back to this.' : [input.choice, input.text].filter(Boolean).join('\n\n')
+/** How many questions they have answered. One left open isn't one of them: only that stays marked as set aside. */
+export async function answersGiven(deps: Deps, projectId: string) {
+  const leftOpen = and(isNotNull(exchange.setAsideAt), eq(exchange.answer, LEFT_OPEN))!
+  const [found] = await deps.db
+    .select({ n: count() })
+    .from(exchange)
+    .where(and(eq(exchange.projectId, projectId), isNotNull(exchange.answer), not(leftOpen)))
+  return found!.n
+}
 
 /** Everything the client has answered, with the answer this turn carries, which isn't stored yet. */
 export async function transcriptFor(deps: Deps, projectId: string, current?: { question: string; answer: string }) {
@@ -356,48 +521,71 @@ async function readBack(
   stage: ReviewStage,
   state: State,
   until: number,
-  current?: { question: string; answer: string },
+  setAside: string[],
+  current?: { number: number; question: string; answer: string },
 ) {
   const timeMs = Math.min(REVIEW_MS, until - Date.now() - AFTER_REVIEW_MS)
   if (timeMs < LEAST_REVIEW_MS) return null
   const row = (await interviewRow(deps, project.id))!
   if (row.costMicros >= budgetOf(deps) * 1e6) return null
-  const transcript = await transcriptFor(deps, project.id, current)
+  const transcript = await transcriptFor(
+    deps,
+    project.id,
+    current && { question: current.question, answer: current.answer },
+  )
   if (!isDue(stage, row.reviewPasses, transcript.length - row.reviewedAnswers)) return null
   const { about, notes, app } = await agentContext(deps.db, project.id)
-  const sent = await deps.db
-    .select({ name: attachment.name })
-    .from(attachment)
-    .where(eq(attachment.projectId, project.id))
-    .orderBy(asc(attachment.createdAt))
-  const files = sent.map((f) => f.name)
-  const result = await review(deps.model, { stage, about, notes, app, state, transcript, files, timeMs })
-  return { ...result, counted: { reviewPasses: row.reviewPasses + 1, reviewedAnswers: transcript.length } }
+  const files = await sentFiles(deps, project.id, current?.number)
+  // Read before the interviewer has taken it, the answer on its way may yet be replaced by another.
+  const read = transcript.length - (stage === 'between' && current ? 1 : 0)
+  const result = await review(deps.model, { stage, about, notes, app, state, transcript, files, setAside, timeMs })
+  return { ...result, counted: { reviewPasses: row.reviewPasses + 1, reviewedAnswers: read } }
 }
 
 const countReview = (deps: Deps, projectId: string, counted: { reviewPasses: number; reviewedAnswers: number }) =>
   deps.db.update(interview).set(counted).where(eq(interview.projectId, projectId))
 
+/** What the client did with the question on screen. No answer means they set it aside, and nothing of it is sent. */
+type Said = { answer: string; files: { id: string }[] } | { answer: null; draft: string; choice: string }
+
 /**
- * Takes one turn and stores it. Without `reply` this opens a new session; with
- * it, the client's answer goes into the session that asked the question.
+ * Takes one turn and stores it. With `reply` it goes on in the session that
+ * asked the question; without, it opens a new one. Either way it hands over the
+ * answers to questions set aside that the interviewer hasn't read yet.
  */
 async function takeTurn(
   deps: Deps & { model: Model },
   project: Project,
-  reply?: { session: Session; history: ModelMessage[]; pending: Pending; answer: string; files: { id: string }[] },
-  carried?: { question: string; answer: string; files: { id: string }[] },
+  said?: Said,
+  reply?: { session: Session; history: ModelMessage[]; pending: Pending },
 ) {
   const until = Date.now() + MODEL_MS
+  const row = (await interviewRow(deps, project.id))!
   const context = await agentContext(deps.db, project.id)
   // Only a new session is briefed, and a new question of the owner's always opens one.
   const queued = reply ? [] : await takeInQuestions(deps, project, context.questions ?? [])
   const state = await loadState(deps, project)
   const { session: previous, asked } = await latest(deps, project.id)
   const number = previous ? previous.number + (reply ? 0 : 1) : 1
-  const files = (reply ?? carried)?.files ?? []
-  const answered = reply?.answer ?? carried?.answer
-  const current = asked && answered !== undefined ? { question: asked.question, answer: answered } : undefined
+  const files = said?.answer != null ? said.files : []
+  const current =
+    asked && said?.answer != null ? { number: asked.number, question: asked.question, answer: said.answer } : undefined
+
+  const late = await deps.db
+    .select()
+    .from(exchange)
+    .where(and(eq(exchange.projectId, project.id), eq(exchange.late, 'unread'), isNotNull(exchange.answer)))
+    .orderBy(asc(exchange.number))
+  const lateFiles = await filesFor(deps, project.id, late)
+  const cameBackTo = late.map((e) => ({
+    question: e.question,
+    answer: e.answer!,
+    files: lateFiles.filter((f) => f.number === e.number).map((f) => f.name),
+  }))
+  // Those still waiting, with the one just set aside last.
+  const aside = await waitingAside(deps, project.id)
+  if (asked && said?.answer === null) aside.push(asked)
+  const setAside = aside.map((e) => e.question)
 
   let history: ModelMessage[] = []
   let message: ModelMessage
@@ -409,15 +597,19 @@ async function takeTurn(
       role: 'user',
       content: [
         ...reply.pending.results,
-        { type: 'tool_result', tool_use_id: reply.pending.askId, content: reply.answer },
+        { type: 'tool_result', tool_use_id: reply.pending.askId, content: said?.answer ?? SET_ASIDE },
         ...files.map((f) => fileRef(f.id)),
+        ...(late.length ? [{ type: 'text' as const, text: wentBack(cameBackTo) }] : []),
+        ...lateFiles.map((f) => fileRef(f.id)),
         ...(project.trial ? [questionsLeft(TRIAL_QUESTIONS - (asked?.number ?? 0))] : []),
       ],
     }
   } else {
     // A new session is when the reviewer reads what the last one covered, so its follow-ups are in the brief.
     // A trial is too short for a second reader.
-    const found = project.trial ? null : await readBack(deps, project, 'between', state, until, current)
+    // Nor is it only between when this is to be the last one: it is read as it ends.
+    const found =
+      project.trial || row.ending ? null : await readBack(deps, project, 'between', state, until, setAside, current)
     if (found) {
       read = true
       await spend(deps, project.id, found.costUsd)
@@ -434,7 +626,7 @@ async function takeTurn(
       .orderBy(desc(exchange.number))
       .limit(RECENT)
     // The first session after the owner reopened it starts from the document the client checked.
-    const { reopenedAt } = (await interviewRow(deps, project.id))!
+    const { reopenedAt } = row
     const again = reopenedAt && (!previous || previous.startedAt < reopenedAt)
     const brief = briefFor({
       previous: again ? await latestDocument(deps.db, project.id) : undefined,
@@ -445,11 +637,18 @@ async function takeTurn(
       app: context.app,
       state,
       recent: recent.reverse().map((e) => ({ question: e.question, answer: e.answer! })),
-      justAnswered: carried && { question: carried.question, answer: carried.answer },
+      justAnswered: current && { question: current.question, answer: current.answer },
+      setAside: aside,
+      justSetAside: said?.answer === null,
+      cameBackTo,
+      wrappingUp: row.ending !== '',
       askNext: queued,
       questionsLeft: project.trial ? TRIAL_QUESTIONS - (asked?.number ?? 0) : undefined,
     })
-    message = { role: 'user', content: [{ type: 'text', text: brief }, ...files.map((f) => fileRef(f.id))] }
+    message = {
+      role: 'user',
+      content: [{ type: 'text', text: brief }, ...[...files, ...lateFiles].map((f) => fileRef(f.id))],
+    }
   }
 
   let turn: Turn
@@ -464,8 +663,9 @@ async function takeTurn(
       until,
       system: systemFor(project),
       review: async (latestState) => {
-        if (read || project.trial) return null
-        const found = await readBack(deps, project, 'ending', latestState, until, current)
+        // With questions still set aside it isn't the end: another turn follows once they are answered.
+        if (read || project.trial || aside.length) return null
+        const found = await readBack(deps, project, 'ending', latestState, until, setAside, current)
         if (found?.ok) counted = found.counted
         return found
       },
@@ -474,49 +674,110 @@ async function takeTurn(
     if (!(error instanceof TurnFailed)) throw error
     console.error('[interview]', error.message)
     await spend(deps, project.id, error.costUsd)
+    // It may be one of the late answers that can't be taken in, and it would go along with every turn from now on.
+    // Only a file can be unreadable, and one with this answer comes first. One left open has nothing of theirs.
+    const suspect = (e: Exchange) =>
+      error.reason === 'unreadable'
+        ? lateFiles.some((f) => f.number === e.number && (error.fileId ? f.id === error.fileId : !files.length))
+        : Boolean(e.draft || e.choice)
+    const theirs = late.filter(suspect)
+    if (error.reason !== 'broken' && theirs.length) {
+      await giveBack(deps, project.id, theirs)
+      throw refuse(
+        'We couldn’t read something you sent for a question you’d set aside, so it’s set aside again. Try this once more.',
+      )
+    }
     throw error.reason === 'refused'
-      ? refuse('The interviewer couldn’t respond to that. Try putting it another way.')
+      ? new TRPCError({
+          code: 'BAD_REQUEST',
+          message: 'The interviewer couldn’t respond to that. Try putting it another way.',
+          cause: error,
+        })
       : new TRPCError({
           code: 'INTERNAL_SERVER_ERROR',
           message: files.length
             ? 'Try again. If it keeps happening, take the file off.'
             : 'Check your connection and try again.',
+          cause: error,
         })
   }
   await spend(deps, project.id, turn.costUsd)
 
   const nextNumber = asked ? asked.number + 1 : 1
   const pending = turn.pending && { ...turn.pending, number: nextNumber }
-  let sessionId = reply?.session.id
-  if (!sessionId) {
-    const [created] = await deps.db
-      .insert(interviewSession)
-      .values({ projectId: project.id, number, version: versionOf(deps.model, context, systemFor(project)) })
-      .returning({ id: interviewSession.id })
-    sessionId = created!.id
-  }
-  // The history holds the references, not the files. One statement, so it is all there or none of it.
+  const sessionId = reply?.session.id ?? randomUUID()
+  const now = { pending, lastActivityAt: new Date() }
+  const version = versionOf(deps.model, context, systemFor(project))
+  const opened = deps.db.$with('opened').as(
+    reply
+      ? deps.db
+          .update(interviewSession)
+          .set({ ...now, answers: sql`${interviewSession.answers} + 1` })
+          .where(eq(interviewSession.id, sessionId))
+          .returning({ id: interviewSession.id })
+      : deps.db
+          .insert(interviewSession)
+          .values({ ...now, id: sessionId, projectId: project.id, number, version })
+          .returning({ id: interviewSession.id }),
+  )
+  // The history holds the references, not the files.
   const added = [message, ...turn.added.slice(1)]
-  await deps.db
-    .insert(interviewMessage)
-    .values(added.map((payload, i) => ({ sessionId, seq: history.length + i, payload })))
-  await deps.db
-    .update(interviewSession)
-    .set({
-      pending,
-      lastActivityAt: new Date(),
-      answers: sql`${interviewSession.answers} + ${reply ? 1 : 0}`,
-    })
-    .where(eq(interviewSession.id, sessionId))
-  await saveState(deps, project.id, turn.state)
-  if (counted) await countReview(deps, project.id, counted)
-  if (asked && answered !== undefined) {
-    await deps.db
-      .update(exchange)
-      .set({ answer: answered, draft: '', answeredAt: new Date() })
-      .where(and(eq(exchange.projectId, project.id), eq(exchange.number, asked.number)))
+  const heard = deps.db.$with('heard').as(
+    deps.db
+      .insert(interviewMessage)
+      .values(added.map((payload, i) => ({ sessionId, seq: history.length + i, payload })))
+      .returning({ seq: interviewMessage.seq }),
+  )
+  // One statement, so the interviewer has heard of the question on screen, and kept what it made of the answer,
+  // exactly when it is settled. Cut off before this, it is still on screen with what they typed. After it, the next
+  // visit goes on from there.
+  const writes: WithSubquery[] = [opened, heard, ...stateWrites(deps, project.id, turn.state)]
+  if (late.length) {
+    writes.push(
+      deps.db
+        .$with('taken_in')
+        .as(
+          deps.db
+            .update(exchange)
+            .set({ late: '', draft: '', choice: '' })
+            .where(theQuestions(project.id, late))
+            .returning({ number: exchange.number }),
+        ),
+    )
   }
+  if (turn.closing !== null) {
+    const ending = turn.stopped ? 'stopped' : 'covered'
+    writes.push(
+      deps.db
+        .$with('closing')
+        .as(
+          deps.db
+            .update(interview)
+            .set({ ending, closing: turn.closing })
+            .where(eq(interview.projectId, project.id))
+            .returning({ projectId: interview.projectId }),
+        ),
+    )
+  }
+  const stored = deps.db.with(...writes)
+  if (asked && said) {
+    // As it stood when they pressed it, whatever another tab has saved since.
+    const kept = said.answer === null ? { draft: said.draft, choice: said.choice } : {}
+    await stored
+      .update(exchange)
+      .set({ ...settled(said.answer), ...kept })
+      .where(theQuestion(project.id, asked.number))
+  } else {
+    await stored.select({ id: opened.id }).from(opened)
+  }
+  // The names it may have filled in.
+  await saveState(deps, project.id, { ...turn.state, topics: [], items: [] })
+  if (counted) await countReview(deps, project.id, counted)
   if (turn.ask) {
+    // Before the question, so one that is set aside later isn't taken for the end.
+    if (row.ending) {
+      await deps.db.update(interview).set({ ending: '', closing: '' }).where(eq(interview.projectId, project.id))
+    }
     const { topicRef, recap, question, why, choices } = turn.ask
     await deps.db.insert(exchange).values({
       projectId: project.id,
@@ -529,16 +790,40 @@ async function takeTurn(
       choices,
     })
   } else {
-    await finishAfterTurn(deps, project, turn.closing!, turn.stopped)
+    await finishAfterTurn(deps, project, turn.stopped)
   }
 }
 
+/** What becomes of the question on screen. Set aside, it keeps what was typed, picked and attached. */
+const settled = (answer: string | null) =>
+  answer === null ? { setAsideAt: new Date() } : { answer, draft: '', choice: '', answeredAt: new Date() }
+
+/** Puts late answers back among the questions set aside, as they were. */
+async function giveBack(deps: Deps, projectId: string, late: Exchange[]) {
+  // The reviewer may have read them already. What replaces them is new to it.
+  const recount = deps.db.$with('recount').as(
+    deps.db
+      .update(interview)
+      .set({ reviewedAnswers: sql`greatest(${interview.reviewedAnswers} - ${late.length}::int, 0)` })
+      .where(eq(interview.projectId, projectId))
+      .returning({ projectId: interview.projectId }),
+  )
+  await deps.db
+    .with(recount)
+    .update(exchange)
+    .set({ answer: null, answeredAt: null, setAsideAt: new Date(), late: 'returned' })
+    .where(theQuestions(projectId, late))
+}
+
 /**
- * Ends the interview, unless the owner added a question while this turn ran.
- * Then it stays open, and the client's next visit opens a session that asks it.
- * A client who asked to stop is done either way.
+ * Ends the interview, unless questions the client set aside are waiting: those
+ * come back first. Nor does it end if the owner added a question while this
+ * turn ran. Then it stays open, and the client's next visit opens a session
+ * that asks it. A client who asked to stop is done with new questions either way.
  */
-async function finishAfterTurn(deps: Deps, project: Project, closing: string, stopped: boolean) {
+async function finishAfterTurn(deps: Deps, project: Project, stopped: boolean) {
+  // Setting aside takes the project's lock, which this turn holds, so none can turn up in between.
+  if ((await waitingAside(deps, project.id)).length) return
   const unseen = deps.db
     .select({ id: ownerQuestion.id })
     .from(ownerQuestion)
@@ -546,9 +831,101 @@ async function finishAfterTurn(deps: Deps, project: Project, closing: string, st
   // One statement, so a question can't slip in between the check and the change.
   await deps.db
     .update(interview)
-    .set({ status: 'finished', closing })
+    .set({ status: 'finished', ending: '' })
     .where(and(eq(interview.projectId, project.id), stopped ? undefined : notExists(unseen)))
+  await deps.db
+    .update(interview)
+    .set({ ending: '', closing: '' })
+    .where(and(eq(interview.projectId, project.id), eq(interview.status, 'open')))
   if (stopped) await leaveQuestionsOpen(deps, project)
+}
+
+/**
+ * Once the last question set aside is settled, when nothing else is left: the
+ * interviewer reads the answers and ends it, or asks what they leave unclear.
+ * It just ends when the client asked to stop, when there is no money for
+ * another turn, and in a trial, where the summary is written from the answers.
+ */
+async function wrapUp(deps: Deps & { model: Model }, project: Project, row: Row, spent: boolean, retry = false) {
+  const waiting = await waitingAside(deps, project.id)
+  const trial = Boolean(project.trial)
+  if (waiting.length || !(row.ending || (trial && spent))) return
+  if (row.ending === 'covered' && !trial && !spent) {
+    try {
+      return await takeTurn(deps, project)
+    } catch (error) {
+      // Nothing is left to change and send again, so it might never get past this. The answers are all there without it.
+      const { cause } = error as TRPCError
+      if (!(cause instanceof TurnFailed) || (cause.reason === 'broken' && !retry)) throw error
+    }
+  }
+  await end(deps, project, row.closing || CLOSING)
+}
+
+/** Ends the interview without a model call. Whatever wasn't settled stays on record as open. */
+async function end(deps: Deps, project: Project, closing: string) {
+  // First, so that when this is cut short the next visit ends it, rather than ask more.
+  await deps.db.update(interview).set({ ending: 'stopped', closing }).where(eq(interview.projectId, project.id))
+  await leaveQuestionsOpen(deps, project)
+  const state = await loadState(deps, project)
+  for (const t of state.topics) if (t.status === 'todo' || t.status === 'active') t.status = 'open'
+  await saveState(deps, project.id, state)
+  await recordAsOpen(deps, project, await waitingAside(deps, project.id))
+  // The document is written from every answer, and another round starts from that. A trial has none, so if it goes
+  // on as a project, the interviewer still has to hear of these.
+  if (!project.trial) {
+    const unread = and(eq(exchange.projectId, project.id), eq(exchange.late, 'unread'))
+    await deps.db.update(exchange).set({ late: '', draft: '', choice: '' }).where(unread)
+  }
+  await deps.db
+    .update(interview)
+    .set({ status: 'finished', ending: '', closing })
+    .where(and(eq(interview.projectId, project.id), eq(interview.status, 'open')))
+}
+
+/**
+ * Settles questions set aside that the client can't answer: each goes on record
+ * as open, and what was typed or attached for it, never sent, is deleted. One
+ * statement, so none is recorded twice or left with a file that looks sent.
+ */
+async function recordAsOpen(deps: Deps, project: Project, questions: Exchange[]) {
+  if (!questions.length) return
+  const { items } = await loadState(deps, project)
+  // Past the record limit too: dropped, the owner would never hear of it.
+  const recorded = deps.db.$with('recorded').as(
+    deps.db
+      .insert(interviewItem)
+      .values(
+        questions.map((q, i) => ({
+          projectId: project.id,
+          ref: `f${items.length + i + 1}`,
+          position: items.length + i,
+          topicRef: q.topicRef,
+          kind: 'question' as const,
+          text: q.question,
+        })),
+      )
+      .returning({ ref: interviewItem.ref }),
+  )
+  const unsent = deps.db.$with('unsent').as(
+    deps.db
+      .delete(attachment)
+      .where(
+        and(
+          eq(attachment.projectId, project.id),
+          inArray(
+            attachment.exchangeNumber,
+            questions.map((q) => q.number),
+          ),
+        ),
+      )
+      .returning({ id: attachment.id }),
+  )
+  await deps.db
+    .with(recorded, unsent)
+    .update(exchange)
+    .set({ answer: LEFT_OPEN, draft: '', choice: '', answeredAt: new Date(), late: 'unread' })
+    .where(theQuestions(project.id, questions))
 }
 
 /** Questions the owner was still waiting on stay on record as open ones. */
@@ -585,21 +962,21 @@ async function addOwnersTopics(deps: Deps, projectId: string, trial: boolean, ki
     .onConflictDoNothing()
 }
 
-/** Checks everything an interviewer turn needs, and hands `work` the lock. */
+/** Checks everything an interviewer turn needs, and hands `work` the lock. `spent` when there is no money for a turn. */
 async function turnFor(
   deps: Deps,
   clientId: string,
   projectId: string,
-  work: (deps: Deps & { model: Model }, project: Project) => Promise<void>,
+  work: (deps: Deps & { model: Model }, project: Project, row: Row, spent: boolean) => Promise<void>,
 ) {
   const project = await clientProject(deps.db, clientId, projectId)
   const { model } = deps
   if (!model) throw refuse('The interview isn’t ready yet.')
   await alone(deps, projectId, async (row) => {
+    if (row.status === 'finished') return
     const trial = Boolean(await trialOf(deps.db, projectId))
-    if (row.status === 'finished' || (await spentUp(deps, row, trial))) return
     await addOwnersTopics(deps, projectId, trial, project.kind)
-    await work({ ...deps, model }, { ...project, trial })
+    await work({ ...deps, model }, { ...project, trial }, row, await spentUp(deps, row, trial))
   })
   return view(deps, clientId, projectId)
 }
@@ -615,22 +992,31 @@ async function hasFiles(deps: Deps, projectId: string, question: number) {
 
 /** Opens the first session, or a new one for someone coming back. */
 export function start(deps: Deps, clientId: string, projectId: string) {
-  return turnFor(deps, clientId, projectId, async (deps, project) => {
+  return turnFor(deps, clientId, projectId, async (deps, project, row, spent) => {
     const { session, asked } = await latest(deps, projectId)
+    const again = () =>
+      deps.db
+        .update(interviewSession)
+        .set({ endedAt: null, lastActivityAt: new Date() })
+        .where(eq(interviewSession.id, session!.id))
+    if (onlyAsideLeft(row, Boolean(project.trial), spent, await waitingAside(deps, projectId))) {
+      await again()
+      return
+    }
+    // They were all settled, but the turn after that failed or was cut short.
+    if (row.ending) return wrapUp(deps, project, row, spent, true)
+    if (spent) return
     // Already at a question, under the same instructions: nothing to do.
     const context = await agentContext(deps.db, projectId)
     if (onScreen(session, asked) && session!.version === versionOf(deps.model, context, systemFor(project))) return
     // Something typed or attached belongs to the question it was for, so that one comes back as it was.
     // Not across rounds: a question left from before the owner reopened it has had its day.
-    const { reopenedAt } = (await interviewRow(deps, projectId))!
+    const { reopenedAt } = row
     const old = reopenedAt && session && session.startedAt < reopenedAt
-    const open = session && !old && asked?.sessionId === session.id && asked.answer === null
+    const open = session && !old && asked?.sessionId === session.id && isOpen(asked)
     // In a trial it always does, so leaving and coming back doesn't use up a question.
-    if (open && (project.trial || asked.draft || (await hasFiles(deps, projectId, asked.number)))) {
-      await deps.db
-        .update(interviewSession)
-        .set({ endedAt: null, lastActivityAt: new Date() })
-        .where(eq(interviewSession.id, session.id))
+    if (open && (project.trial || asked.draft || asked.choice || (await hasFiles(deps, projectId, asked.number)))) {
+      await again()
       return
     }
     await takeTurn(deps, project)
@@ -638,25 +1024,86 @@ export function start(deps: Deps, clientId: string, projectId: string) {
 }
 
 export function answer(deps: Deps, clientId: string, projectId: string, input: z.infer<typeof answerInput>) {
-  return turnFor(deps, clientId, projectId, async (deps, project) => {
+  return turnFor(deps, clientId, projectId, async (deps, project, row, spent) => {
     const { session, asked } = await latest(deps, projectId)
-    // A second press, or a tab left behind: show where things are instead.
-    if (!session || !asked || asked.number !== input.question || asked.answer !== null) return
+    const [question] = await deps.db.select().from(exchange).where(theQuestion(projectId, input.question))
+    if (!session || !asked || !question) return
     const text = answerText(input)
-    if (project.trial && text.length > TRIAL_ANSWER_LIMIT) {
+    if (question.answer !== null) {
+      // A second press: show where things are instead. Other words, from a tab left behind, mustn't vanish unsaid.
+      if (text === question.answer || (input.skipped && !text)) return
+      throw refuse('This question already has an answer, maybe from another tab.')
+    }
+    if (!input.skipped && project.trial && text.length > TRIAL_ANSWER_LIMIT) {
       throw refuse(`Keep it under ${TRIAL_ANSWER_LIMIT} characters.`)
     }
-    // The last question of a trial needs no next one, so its answer is kept without a call.
-    if (project.trial && asked.number >= TRIAL_QUESTIONS) return finishTrial(deps, project, asked.number, text)
-    await deps.db
-      .update(exchange)
-      .set({ draft: [input.choice, input.text].filter(Boolean).join('\n\n') })
-      .where(and(eq(exchange.projectId, projectId), eq(exchange.number, asked.number)))
-    const files = await deps.db
-      .select({ id: attachment.id })
-      .from(attachment)
-      .where(and(eq(attachment.projectId, projectId), eq(attachment.exchangeNumber, asked.number)))
-      .orderBy(asc(attachment.createdAt))
+    // A page from before questions could be set aside doesn't say which files it shows. When it skips, it sends blanks.
+    const { draft, choice } = question
+    const typed =
+      input.skipped && !input.files && !text ? { draft, choice } : { draft: input.text, choice: input.choice }
+    // Sending takes the files along, so they have to be the ones on the page.
+    if (!input.skipped) {
+      const files = await filesFor(deps, projectId, [question])
+      const seen = input.files
+      if (seen && (seen.length !== files.length || files.some((f) => !seen.includes(f.id)))) {
+        throw refuse('The files here have changed, maybe in another tab. Look again first.')
+      }
+      // An older page can't show what was added once it was set aside.
+      if (!seen && question.setAsideAt && files.length) {
+        throw refuse('There’s a file with this question. Reload this page to see it before you send.')
+      }
+    }
+    if (question.setAsideAt) {
+      if (input.skipped) {
+        // Only a page from before questions could be set aside offers this for one that has come back.
+        if (onlyAsideLeft(row, Boolean(project.trial), spent, [question])) {
+          throw refuse('Reload this page to see what you set aside.')
+        }
+        // Setting it aside twice changes nothing, least of all what was kept the first time.
+        if (!text || (input.text === question.draft && input.choice === question.choice)) return
+        throw refuse('You already set this question aside, maybe in another tab.')
+      }
+      // What was typed stays until the interviewer has read it, in case it can't be.
+      await deps.db
+        .update(exchange)
+        .set({ ...typed, answer: text, answeredAt: new Date(), setAsideAt: null, late: 'unread' })
+        .where(theQuestion(projectId, question.number))
+      return wrapUp(deps, project, row, spent)
+    }
+    // Replaced by a later one.
+    if (question.number !== asked.number) {
+      if (text) throw refuse('That question has moved on.')
+      return
+    }
+    // The last question of a trial needs no next one, so this is kept without a call. Nor does one from a tab still
+    // showing it when they had said they were done, but that was cut short.
+    if (row.ending || (project.trial && asked.number >= TRIAL_QUESTIONS)) {
+      const { ending: why, closing } = row
+      const ending = why ? { ending: why, closing } : { ending: 'covered' as const, closing: TRIAL_CLOSING }
+      const over = deps.db
+        .$with('over')
+        .as(
+          deps.db
+            .update(interview)
+            .set(ending)
+            .where(eq(interview.projectId, projectId))
+            .returning({ projectId: interview.projectId }),
+        )
+      // One statement: with the last question gone and no end in sight, it would ask a ninth.
+      await deps.db
+        .with(over)
+        .update(exchange)
+        .set({ ...typed, ...settled(input.skipped ? null : text) })
+        .where(theQuestion(projectId, asked.number))
+      return wrapUp(deps, project, { ...row, ...ending }, spent)
+    }
+    // With no money for the next question, a trial sums up what it has, this answer too. Otherwise it waits for more.
+    const now = spent && project.trial ? { ...typed, ...settled(input.skipped ? null : text) } : typed
+    await deps.db.update(exchange).set(now).where(theQuestion(projectId, asked.number))
+    if (spent) return
+    const said: Said = input.skipped
+      ? { answer: null, ...typed }
+      : { answer: text, files: await filesFor(deps, projectId, [asked]) }
 
     const rows = await deps.db
       .select({ payload: interviewMessage.payload })
@@ -676,12 +1123,34 @@ export function answer(deps: Deps, clientId: string, projectId: string, input: z
       pending?.number === asked.number &&
       endsAsking(history, pending.askId)
 
-    if (carryOn) {
-      const { askId, results } = pending!
-      await takeTurn(deps, project, { session, history, pending: { askId, results }, answer: text, files })
-    } else {
-      await takeTurn(deps, project, undefined, { question: asked.question, answer: text, files })
+    const { askId, results } = pending ?? { askId: '', results: [] }
+    try {
+      await takeTurn(deps, project, said, carryOn ? { session, history, pending: { askId, results } } : undefined)
+    } catch (error) {
+      // A trial whose money went on that sums up what it has, and this is part of it.
+      if (!project.trial || !(await spentUp(deps, (await interviewRow(deps, projectId))!, true))) throw error
+      await deps.db
+        .update(exchange)
+        .set({ ...typed, ...settled(said.answer) })
+        .where(and(theQuestion(projectId, asked.number), isNull(exchange.answer)))
     }
+  })
+}
+
+/**
+ * "I still don't know", for a question that was set aside. It goes on record as
+ * open. `sure` when they were told that what they put there will be deleted.
+ */
+export function leaveOpen(deps: Deps, clientId: string, projectId: string, number: number, sure: boolean) {
+  return turnFor(deps, clientId, projectId, async (deps, project, row, spent) => {
+    const question = (await waitingAside(deps, projectId)).find((q) => q.number === number)
+    // A second press, or answered in another tab.
+    if (!question) return
+    if (!sure && (question.draft || question.choice || (await hasFiles(deps, projectId, number)))) {
+      throw refuse('There’s more here than you saw, maybe from another tab. Look again first.')
+    }
+    await recordAsOpen(deps, project, [question])
+    await wrapUp(deps, project, row, spent)
   })
 }
 
@@ -691,27 +1160,34 @@ function endsAsking(history: ModelMessage[], askId: string) {
   return last.content.some((b) => b.type === 'tool_use' && b.id === askId)
 }
 
-async function finishTrial(deps: Deps, project: Project, number: number, answer: string) {
+type Typed = z.infer<typeof typedInput>
+
+async function keepTyped(deps: Deps, projectId: string, { question, draft, choice }: Typed) {
+  if (draft === undefined) return
   await deps.db
     .update(exchange)
-    .set({ answer, draft: '', answeredAt: new Date() })
-    .where(and(eq(exchange.projectId, project.id), eq(exchange.number, number)))
-  const state = await loadState(deps, project)
-  for (const t of state.topics) if (t.status === 'todo' || t.status === 'active') t.status = 'open'
-  await saveState(deps, project.id, state)
-  await deps.db
-    .update(interview)
-    .set({ status: 'finished', closing: 'Thanks. That’s all the questions.' })
-    .where(eq(interview.projectId, project.id))
+    .set({ draft, choice: choice ?? '' })
+    .where(
+      and(
+        theQuestion(projectId, question),
+        isNull(exchange.answer),
+        // An older page sends a blank one whether or not they cleared it. It mustn't wipe what was set aside.
+        draft || choice !== undefined ? undefined : isNull(exchange.setAsideAt),
+      ),
+    )
+}
+
+/** Keeps what is typed for a question while they look at another one. */
+export async function keep(deps: Deps, clientId: string, projectId: string, typed: Typed) {
+  await clientProject(deps.db, clientId, projectId)
+  await keepTyped(deps, projectId, typed)
+  return view(deps, clientId, projectId)
 }
 
 /** Save and exit: what's typed is kept, and the next visit opens with a recap. */
-export async function pause(deps: Deps, clientId: string, projectId: string, question: number, draft: string) {
+export async function pause(deps: Deps, clientId: string, projectId: string, typed: Typed) {
   await clientProject(deps.db, clientId, projectId)
-  await deps.db
-    .update(exchange)
-    .set({ draft })
-    .where(and(eq(exchange.projectId, projectId), eq(exchange.number, question), isNull(exchange.answer)))
+  await keepTyped(deps, projectId, typed)
   await deps.db
     .update(interviewSession)
     .set({ endedAt: new Date() })
@@ -719,27 +1195,35 @@ export async function pause(deps: Deps, clientId: string, projectId: string, que
   return view(deps, clientId, projectId)
 }
 
-/** The client says they're done. What wasn't covered stays open. No model call, so it always works. */
-export async function finish(deps: Deps, clientId: string, projectId: string) {
+/**
+ * The client says they're done. What wasn't covered stays open. No model call,
+ * so it always works. `setAside` is what they were told would be left open,
+ * and deleted. An older page tells them nothing of the kind.
+ */
+export async function finish(deps: Deps, clientId: string, projectId: string, setAside?: number[]) {
   const project = await clientProject(deps.db, clientId, projectId)
-  await alone(deps, projectId, async () => {
-    await leaveQuestionsOpen(deps, project)
-    const state = await loadState(deps, project)
-    for (const t of state.topics) if (t.status === 'todo' || t.status === 'active') t.status = 'open'
-    leaveFollowUpsOpen(state)
-    await saveState(deps, projectId, state)
-    await deps.db
-      .update(interview)
-      .set({ status: 'finished', closing: 'Thank you. What we didn’t get to is noted as still open.' })
-      .where(and(eq(interview.projectId, projectId), eq(interview.status, 'open')))
+  const trial = Boolean(await trialOf(deps.db, projectId))
+  await alone(deps, projectId, async (row) => {
+    // A second press must leave a question the owner has added since for the next round.
+    if (row.status !== 'open') return
+    if ((await waitingAside(deps, projectId)).some((q) => !setAside?.includes(q.number))) {
+      throw refuse(
+        setAside
+          ? 'You set something aside since, maybe in another tab. Look again first.'
+          : 'You set something aside. Reload this page to see it before you finish.',
+      )
+    }
+    await end(deps, { ...project, trial }, CLOSING)
   })
   return view(deps, clientId, projectId)
 }
 
-/** The unanswered question a file is being added to or taken from. */
+/** The question a file is being added to or taken from: the newest one, or one set aside, still unanswered. */
 async function openQuestion(deps: Deps, projectId: string, number: number) {
-  const { session, asked } = await latest(deps, projectId)
-  if (!session || asked?.number !== number || asked.answer !== null) throw refuse('That question has moved on.')
+  const { asked } = await latest(deps, projectId)
+  if (asked?.number === number && asked.answer === null) return
+  const waiting = await waitingAside(deps, projectId)
+  if (!waiting.some((q) => q.number === number)) throw refuse('That question has moved on.')
 }
 
 export async function attach(

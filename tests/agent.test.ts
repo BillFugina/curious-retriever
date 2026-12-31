@@ -396,6 +396,12 @@ describe.skipIf(!url)('the owner’s agent', () => {
     expect(brief).toContain('40 loaves or 60? Settled by Bill: Always 60')
     const transcript = await tool(access, 'get_transcript', { project_id: id })
     expect(transcript.data.sessions).toHaveLength(2)
+
+    script.say(reply([ask('And on holidays?')]))
+    await bob.client.answer({ id, answer: { question: 3, text: 'Ask Ann', choice: '', skipped: true } })
+    const later = await tool(access, 'get_transcript', { project_id: id })
+    expect(later.text).toMatch(/And on Sundays\?"[^}]*"set_aside_by_client": ?true/)
+    expect(later.text).not.toContain('Ask Ann')
   })
 
   it('signs off only on the owner’s own yes', async () => {

@@ -2,6 +2,13 @@ import { appToday, type ShownLine } from '../app-summary.js'
 import type { ModelTool } from './model.js'
 import type { State } from './state.js'
 
+const SET_ASIDE_RULE =
+  'The client can set a question aside to come back to. The app keeps it and shows it to them again before the interview ends, so don\u2019t record it as open and don\u2019t ask it again, even in other words. If it came from a follow_up, close that item, since the app has it now. Go on with the rest. When only questions set aside are left, mark their topics open and finish: the app brings those back first and gives you the answers, in "came_back_to". Record them like any other answer, and close or correct whatever they settle.'
+
+/** What the interviewer is told in place of an answer. */
+export const SET_ASIDE =
+  '(From the app, not the client: they set this question aside, and the app will bring it back. Ask your next question.)'
+
 /**
  * The interviewer's standing instructions. They never change with the project:
  * everything about a project arrives as data in the session's first message.
@@ -15,7 +22,8 @@ How to interview
 - Ask for real numbers and real examples. Walk through each main thing people would enter with a real example. Ask where each piece of information is kept today, what doesn't fit the usual pattern, how each thing gets corrected or removed, and whether there is a blank example of a form or document they use.
 - When you notice something they haven't thought about, such as an edge case, a privacy concern or a feature that similar software usually has, suggest it and ask whether they want it. Never record a requirement they didn't state or agree to.
 - When an answer conflicts with an earlier one, record the conflict and ask which is right. Don't guess.
-- If they don't know, or skip a question, record an open question and move on without pressing.
+- If they don't know, record an open question and move on without pressing.
+- ${SET_ASIDE_RULE}
 - Every 8 to 10 questions, put up to three short lines in the recap on what you have learned, so they can correct it.
 - Ask about kinds of data, never real records. Never ask for passwords, ID numbers, bank or card details or anyone's private records. If the client sends one, don't record it, and say in the next question's "why" that they shouldn't send it.
 - If the client's name or the project's name is blank, ask for it early and save it with set_names.
@@ -44,7 +52,8 @@ How to interview
 - If there are several changes and they haven't said which matter most, ask before you finish.
 - When you notice something they haven't thought about, such as an edge case or a privacy concern, suggest it and ask whether they want it. Never record a requirement they didn't state or agree to.
 - When an answer conflicts with an earlier one, record the conflict and ask which is right. Don't guess.
-- If they don't know, or skip a question, record an open question and move on without pressing.
+- If they don't know, record an open question and move on without pressing.
+- ${SET_ASIDE_RULE}
 - Every 8 to 10 questions, put up to three short lines in the recap on what you have learned, so they can correct it.
 - Ask about kinds of data, never real records. Never ask for passwords, ID numbers, bank or card details or anyone's private records. If the client sends one, don't record it, and say in the next question's "why" that they shouldn't send it.
 - If the client's name or the app's name is blank, ask for it early and save it with set_names.
@@ -138,6 +147,13 @@ export interface Brief {
   recent: { question: string; answer: string }[]
   /** An answer that arrived just as a new session had to start. */
   justAnswered?: { question: string; answer: string }
+  /** Questions waiting to come back to the client, the last one just now if `justSetAside`. */
+  setAside?: { topicRef: string; question: string }[]
+  justSetAside?: boolean
+  /** Questions they went back to since the interviewer last heard from them. */
+  cameBackTo?: Late[]
+  /** The interviewer was done, and only questions set aside were left. Now they have been gone through. */
+  wrappingUp?: boolean
   /** The document the client checked, when the owner has asked for another round. */
   previous?: { version: number; parts: unknown }
   /** Follow-ups added since the last session, to be asked soon. */
@@ -145,6 +161,19 @@ export interface Brief {
   /** How many questions a short trial has left, the next one included. */
   questionsLeft?: number
 }
+
+/** An answer to a question that had been set aside, with the names of its files. */
+export interface Late {
+  question: string
+  answer: string
+  files: string[]
+}
+
+const LATE_NOTE = 'Record what it tells you. One left open is already recorded as an open question.'
+
+/** Tells an interviewer in mid-session what the client went back to. As JSON, like everything they type. */
+export const wentBack = (late: Late[]) =>
+  `(From the app, not the client: they also went back to questions they had set aside. ${LATE_NOTE})\n${JSON.stringify({ came_back_to: late }, null, 1)}`
 
 /** Keeps a very large set of notes from filling the model's memory. */
 const NOTES_BUDGET = 200_000
@@ -175,14 +204,22 @@ export function briefFor({
   previous,
   askNext,
   questionsLeft,
+  setAside = [],
+  justSetAside,
+  cameBackTo = [],
+  wrappingUp,
 }: Brief): string {
   const next = justAnswered
     ? 'The client just gave the answer in "just_answered". Record what it tells you, then ask your next question.'
-    : previous
-      ? 'The client has checked a requirements document written from the earlier answers, in "previous_document", and the owner has asked for another round. Call ask: in the recap say in one line that the earlier document is saved, then ask what is new or should change. Don\u2019t ask what the document already answers.'
-      : session === 1
-        ? `${app ? 'The client has just read app_today and pressed Start.' : 'The client has just pressed Start.'} Ask your first question, with an empty recap. In "why", say in one sentence that you are an AI that will ask about their ${app ? 'app' : 'project'}.`
-        : 'The client has come back. Call ask with a recap of up to three short lines on where things stand, then your next question.'
+    : justSetAside
+      ? 'The client has just set aside the last question in "set_aside". Ask your next question.'
+      : wrappingUp
+        ? 'You had nothing more to ask, and the client has now gone through what they had set aside. If that leaves something important unresolved, call ask, with an empty recap. Otherwise call finish_interview.'
+        : previous
+          ? 'The client has checked a requirements document written from the earlier answers, in "previous_document", and the owner has asked for another round. Call ask: in the recap say in one line that the earlier document is saved, then ask what is new or should change. Don\u2019t ask what the document already answers.'
+          : session === 1
+            ? `${app ? 'The client has just read app_today and pressed Start.' : 'The client has just pressed Start.'} Ask your first question, with an empty recap. In "why", say in one sentence that you are an AI that will ask about their ${app ? 'app' : 'project'}.`
+            : 'The client has come back. Call ask with a recap of up to three short lines on where things stand, then your next question.'
   const data = {
     session,
     owner_name: ownerName,
@@ -195,6 +232,8 @@ export function briefFor({
     recorded: state.items.filter((i) => !i.closed).map(({ closed: _closed, ...item }) => item),
     recent_exchanges: recent,
     just_answered: justAnswered,
+    set_aside: setAside.length ? setAside.map((q) => ({ topic_ref: q.topicRef, question: q.question })) : undefined,
+    came_back_to: cameBackTo.length ? cameBackTo : undefined,
     previous_document: previous?.parts,
     questions_left: questionsLeft,
   }
@@ -203,5 +242,6 @@ export function briefFor({
     session > 1 && askNext?.length
       ? ` ${askNext.join(', ')} ${askNext.length > 1 ? 'are follow_up items' : 'is a follow_up item'} just added: ask about ${askNext.length > 1 ? 'them' : 'it'} next, unless already answered.`
       : ''
-  return `${JSON.stringify(data, null, 1)}\n\n${next}${soon}`
+  const late = cameBackTo.length ? ` "came_back_to" is what they said when they went back to it. ${LATE_NOTE}` : ''
+  return `${JSON.stringify(data, null, 1)}\n\n${next}${late}${soon}`
 }

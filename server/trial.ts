@@ -8,7 +8,7 @@ import { trialRequested } from './alerts.js'
 import { schema, type Db } from './db/client.js'
 import type { Email } from './email/email.js'
 import { appOrigin } from './env.js'
-import { alone, interviewRow, spend, transcriptFor } from './interview.js'
+import { alone, answersGiven, interviewRow, spend, transcriptFor } from './interview.js'
 import { hashToken, issueInvitation, withdraw } from './invitations.js'
 import { clientProject, type Deps } from './projects.js'
 import {
@@ -124,7 +124,7 @@ export async function trialView(deps: Deps, userId: string, projectId: string): 
   const found = await trialOf(deps.db, projectId)
   const row = await interviewRow(deps, projectId)
   if (!found || row?.status !== 'finished') return { ownerName, stage: 'none' }
-  const answers = (await transcriptFor(deps, projectId)).length
+  const answers = await answersGiven(deps, projectId)
   if (!answers) return { ownerName, stage: 'empty' }
   if (!found.summary) {
     return { ownerName, stage: row.busyUntil && row.busyUntil > new Date() ? 'writing' : 'unwritten' }
@@ -144,7 +144,7 @@ export async function writeTrialSummary(deps: Deps, projectId: string) {
   if (!found || found.summary) return
   if ((await interviewRow(deps, projectId))?.status !== 'finished') return
   const transcript = await transcriptFor(deps, projectId)
-  if (!transcript.length) return
+  if (!(await answersGiven(deps, projectId))) return
   await alone(deps, projectId, async (row) => {
     if (row.costMicros >= (trialBudgetOf(deps.env) + SUMMARY_ROOM_USD) * 1e6) return
     if ((await trialOf(deps.db, projectId))?.summary) return

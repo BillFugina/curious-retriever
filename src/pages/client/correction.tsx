@@ -1,8 +1,9 @@
-import { replaceEqualDeep, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { why } from '@/lib/steps'
 import { errorCode, trpc } from '@/lib/trpc'
 import { LIMITS } from '../../../server/inputs'
 import type { Line } from '../../../server/parts'
@@ -10,12 +11,6 @@ import type { AppRouter } from '../../../server/router'
 
 type ClientDocument = inferRouterOutputs<AppRouter>['client']['document']
 export type Written = Extract<ClientDocument, { stage: 'written' }>
-
-/** Whichever answer arrives last, the page keeps the one read last. For the query's `structuralSharing`. */
-export function newer(shown: unknown, next: unknown) {
-  const [a, b] = [shown, next] as [ClientDocument | undefined, ClientDocument]
-  return a && a.at > b.at ? a : replaceEqualDeep(a, b)
-}
 
 /**
  * Every step returns the document as it now stands, so the page just shows it.
@@ -31,9 +26,6 @@ export function useStep(id: string) {
   const onError = () => void queries.invalidateQueries(trpc.client.document.queryFilter({ id }))
   return { onSuccess, onError, scope: { id: `document-${id}` }, networkMode: 'always' as const }
 }
-
-const why = (error: { message: string } | null) =>
-  error && !errorCode(error) ? 'That didn’t reach us. Check your connection, then try again.' : error?.message
 
 /** What a part says, in order: "remove the second one" depends on it. */
 const wording = (lines: Line[]) => JSON.stringify(lines.map((l) => [l.label, l.text]))

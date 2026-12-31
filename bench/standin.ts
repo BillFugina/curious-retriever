@@ -1,6 +1,6 @@
 import { runTurn, TurnFailed, type Pending, type Turn } from '../server/agent/engine.js'
 import type { Model, ModelMessage, ModelResponse } from '../server/agent/model.js'
-import { briefFor } from '../server/agent/prompt.js'
+import { briefFor, SET_ASIDE } from '../server/agent/prompt.js'
 import { isDue, review, type ReviewStage } from '../server/agent/reviewer.js'
 import { addFollowUps, startingTopics, type Ask, type State } from '../server/agent/state.js'
 
@@ -49,12 +49,15 @@ export function parseStandIn(markdown: string): StandIn {
 }
 
 export interface Exchange {
+  number: number
   session: number
   recap: string[]
   question: string
   why: string
   choices: string[]
   answer: string
+  /** Set aside when it was asked, and answered once it came back. */
+  cameBack?: boolean
 }
 
 /** Plays the client: reads the question on screen and returns what they'd type. */
@@ -78,6 +81,8 @@ export interface Options {
   standIn: StandIn
   /** Answers before the client saves and leaves, once. */
   firstSession: number
+  /** Which questions the client sets aside at first, counting from one. */
+  setAside?: number[]
   maxQuestions: number
   budgetUsd: number
   onExchange?: (exchange: Exchange) => void
@@ -98,9 +103,13 @@ export async function runBench(options: Options): Promise<Result> {
   let session = 0
   let costUsd = 0
   let closing = ''
+  let clientStopped = false
   let stopped = 'the interviewer finished'
   let reviews = 0
   let reviewedAnswers = 0
+  let asked = 0
+  /** Waiting to come back, oldest first. */
+  const waiting: (Omit<Exchange, 'answer'> & { topicRef: string })[] = []
 
   /** The reviewer, on the same rules as the app. */
   const readBack = async (stage: ReviewStage, latest: State) => {
@@ -111,6 +120,7 @@ export async function runBench(options: Options): Promise<Result> {
       notes,
       state: latest,
       transcript: transcript.map(({ question, answer }) => ({ question, answer })),
+      setAside: waiting.map((q) => q.question),
     })
     if (found.ok) {
       reviews++
@@ -126,13 +136,15 @@ export async function runBench(options: Options): Promise<Result> {
     pending = turn.pending
     ask = turn.ask
     closing = turn.closing ?? ''
+    clientStopped = turn.stopped
     costUsd += turn.costUsd
   }
 
-  const open = async () => {
+  /** With what they came back to, when that was all that was left. */
+  const open = async (cameBackTo?: Exchange[]) => {
     session++
     history = []
-    const found = await readBack('between', state)
+    const found = cameBackTo ? null : await readBack('between', state)
     if (found) {
       costUsd += found.costUsd
       addFollowUps(state, found.followUps)
@@ -146,37 +158,72 @@ export async function runBench(options: Options): Promise<Result> {
         notes,
         state,
         recent: transcript.slice(-6).map(({ question, answer }) => ({ question, answer })),
+        setAside: waiting,
+        cameBackTo: cameBackTo?.map(({ question, answer }) => ({ question, answer, files: [] })),
+        wrappingUp: Boolean(cameBackTo),
       }),
     }
-    apply(await runTurn(interviewer, { history, message, state }))
+    const review = (latest: State) => (found || waiting.length ? Promise.resolve(null) : readBack('ending', latest))
+    apply(await runTurn(interviewer, { history, message, state, review }))
+  }
+
+  const spent = () => {
+    if (costUsd < options.budgetUsd) return false
+    stopped = `it reached the $${options.budgetUsd} budget`
+    return true
+  }
+
+  const hear = async (current: Ask, exchange: Omit<Exchange, 'answer'>) => {
+    const said = await client(current, transcript)
+    costUsd += said.costUsd
+    const heard = { ...exchange, answer: said.text }
+    transcript.push(heard)
+    transcript.sort((a, b) => a.number - b.number)
+    options.onExchange?.(heard)
+    return heard
   }
 
   try {
     await open()
     while (ask) {
-      if (transcript.length >= options.maxQuestions) {
+      if (asked >= options.maxQuestions) {
         stopped = `it reached ${options.maxQuestions} questions`
         break
       }
-      if (costUsd >= options.budgetUsd) {
-        stopped = `it reached the $${options.budgetUsd} budget`
-        break
-      }
+      if (spent()) break
       const current: Ask = ask
-      const said = await client(current, transcript)
-      costUsd += said.costUsd
-      const { recap, question, why, choices } = current
-      const exchange = { session, recap, question, why, choices, answer: said.text }
-      transcript.push(exchange)
-      options.onExchange?.(exchange)
+      const { topicRef, recap, question, why, choices } = current
+      const exchange = { number: ++asked, session, recap, question, why, choices }
+      const aside = options.setAside?.includes(asked)
+      if (aside) waiting.push({ ...exchange, topicRef })
+      const content = aside ? SET_ASIDE : (await hear(current, exchange)).answer
 
       const owed: Pending = pending!
       const message: ModelMessage = {
         role: 'user',
-        content: [...owed.results, { type: 'tool_result', tool_use_id: owed.askId, content: said.text }],
+        content: [...owed.results, { type: 'tool_result', tool_use_id: owed.askId, content }],
       }
-      apply(await runTurn(interviewer, { history, message, state, review: (latest) => readBack('ending', latest) }))
-      if (ask && session === 1 && transcript.length === options.firstSession) await open()
+      // As in the app, it isn't the end while something is set aside.
+      const review = (latest: State) => (waiting.length ? Promise.resolve(null) : readBack('ending', latest))
+      apply(await runTurn(interviewer, { history, message, state, review }))
+      if (ask && session === 1 && asked === options.firstSession) await open()
+      if (ask || !waiting.length) continue
+      // A client who asked to stop leaves them open.
+      if (clientStopped) {
+        for (const { topicRef, question } of waiting) {
+          const ref = `f${state.items.length + 1}`
+          state.items.push({ ref, topicRef, kind: 'question', text: question, priority: '', closed: false })
+        }
+        continue
+      }
+      // It isn't finished until these are gone through.
+      closing = ''
+      const cameBack: Exchange[] = []
+      for (const { topicRef, ...earlier } of waiting.splice(0)) {
+        if (spent()) break
+        cameBack.push(await hear({ topicRef, ...earlier }, { ...earlier, cameBack: true }))
+      }
+      if (!spent()) await open(cameBack)
     }
   } catch (error) {
     stopped = error instanceof Error ? error.message : String(error)
@@ -214,6 +261,7 @@ ${settings}
 | Finished | ${result.finished ? 'yes' : `no, ${result.stopped}`} |
 | Sessions | ${result.sessions} |
 | Questions answered | ${result.transcript.length} |
+| Set aside, then answered at the end | ${result.transcript.filter((e) => e.cameBack).length} |
 | Topics covered / left open / skipped / total | ${count('covered')} / ${count('open')} / ${count('skipped')} / ${result.state.topics.length} |
 | Requirements / open questions / conflicts | ${items('requirement').length} / ${items('question').length} / ${items('conflict').length} |
 | Reviewer passes / follow-ups queued | ${result.reviews} / ${followUps.length} |
@@ -248,9 +296,9 @@ ${list('conflict')}
 ## Transcript
 
 ${result.transcript
-  .map((e, i) => {
+  .map((e) => {
     const recap = e.recap.length ? `*Recap: ${e.recap.join(' · ')}*\n\n` : ''
-    return `### ${i + 1}. (session ${e.session}) ${e.question}\n\n${recap}${e.answer}`
+    return `### ${e.number}. (session ${e.session}${e.cameBack ? ', set aside at first' : ''}) ${e.question}\n\n${recap}${e.answer}`
   })
   .join('\n\n')}
 

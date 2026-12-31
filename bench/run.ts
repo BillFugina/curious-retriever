@@ -28,6 +28,7 @@ const { values } = parseArgs({
     budget: { type: 'string', default: '5' },
     'first-session': { type: 'string', default: '8' },
     'max-questions': { type: 'string', default: '60' },
+    'set-aside': { type: 'string', default: '3,10' },
     out: { type: 'string', default: 'bench/out' },
   },
 })
@@ -41,6 +42,9 @@ const number = (name: 'budget' | 'first-session' | 'max-questions') => {
   if (!(n > 0)) throw new Error(`--${name} needs a number above zero.`)
   return n
 }
+
+const setAside = values['set-aside'].split(',').filter(Boolean).map(Number)
+if (setAside.some((n) => !(n > 0))) throw new Error('--set-aside takes question numbers, like 3,10.')
 
 const standIn = parseStandIn(await readFile(values.client, 'utf8'))
 const anthropic = new Anthropic({ apiKey, maxRetries: 2 })
@@ -81,9 +85,10 @@ const result = await runBench({
   client,
   standIn,
   firstSession: number('first-session'),
+  setAside,
   maxQuestions: number('max-questions'),
   budgetUsd: number('budget'),
-  onExchange: (e) => console.info(`[${e.session}] ${e.question}\n    ${e.answer}`),
+  onExchange: (e) => console.info(`[${e.session}] ${e.cameBack ? '(back) ' : ''}${e.question}\n    ${e.answer}`),
 })
 
 /** A second pass says which of the hidden facts the interview got hold of. */

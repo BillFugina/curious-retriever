@@ -1,12 +1,12 @@
 import { TRPCError } from '@trpc/server'
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, exists, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, exists, inArray, isNull, or, sql } from 'drizzle-orm'
 import { reviseDocument, writeDocument, type Source } from './agent/writer.js'
 import type { Model } from './agent/model.js'
 import { schema } from './db/client.js'
 import type { Fixing } from './db/schema.js'
 import { documentVersion, latestDocument, settled, versionsOf, type StoredDocument } from './document-store.js'
-import { alone, BUSY_MS, budgetOf, interviewRow, loadState, spend, transcriptFor } from './interview.js'
+import { alone, BUSY_MS, budgetOf, interviewRow, loadState, sentFiles, spend, transcriptFor } from './interview.js'
 import { LIMITS } from './inputs.js'
 import { toMarkdown } from './markdown.js'
 import type { ProjectKind } from './app-summary.js'
@@ -16,7 +16,7 @@ import { trialOf } from './trial-store.js'
 
 /** The requirements document: written from the interview, checked by the client, signed off by the owner. */
 
-const { attachment, interview, interviewSession, prd, prdPart, projectTopic } = schema
+const { interview, interviewSession, prd, prdPart, projectTopic } = schema
 
 const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
 const failed = () => new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'That didn’t work. Try again.' })
@@ -73,17 +73,13 @@ export async function clientDocument(deps: Deps, clientId: string, projectId: st
 
 /** What the writer reads. The owner's notes are left out: the client reads what it writes. */
 async function sourceFor(deps: Deps, projectId: string): Promise<Source> {
-  const [{ about, app }, state, transcript, sent] = [
+  const [{ about, app }, state, transcript, files] = [
     await agentContext(deps.db, projectId),
     await loadState(deps, await projectFor(deps, projectId)),
     await transcriptFor(deps, projectId),
-    await deps.db
-      .select({ name: attachment.name })
-      .from(attachment)
-      .where(eq(attachment.projectId, projectId))
-      .orderBy(asc(attachment.createdAt)),
+    await sentFiles(deps, projectId),
   ]
-  return { about, app, state, transcript, files: sent.map((f) => f.name) }
+  return { about, app, state, transcript, files }
 }
 
 async function projectFor(deps: Deps, projectId: string) {
