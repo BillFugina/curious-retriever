@@ -60,7 +60,7 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: retriever
+          POSTGRES_DB: retriever_browser
         ports: ['5432:5432']
         options: >-
           --health-cmd "pg_isready -U postgres"
@@ -69,7 +69,7 @@ jobs:
           --health-retries 10
     env:
       # Erased by the tests. The model is a stand-in, so no key is needed and nothing costs money.
-      E2E_DATABASE_URL: postgres://postgres:postgres@localhost:5432/retriever
+      E2E_DATABASE_URL: postgres://postgres:postgres@localhost:5432/retriever_browser
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -1,5 +1,5 @@
 import { expect, heading, openInvitation, picture, signInAsOwner, test } from './fixtures.js'
-import { beingChecked, changesToCheck, DRAFT, withDraft } from './seed.js'
+import { beingChecked, changesToCheck, DRAFT, readyToSign, withDraft } from './seed.js'
 
 /** The seeded states the two paths don't pass through. */
 
@@ -41,7 +41,7 @@ test('a list of changes shows the client’s ranked list and what stays', async 
   await expect(heading(page, 'You’ve confirmed your list')).toBeVisible()
 })
 
-test('the owner sees every seeded project and the public pages draw', async ({ page }) => {
+test('the public pages draw, and the owner’s view of seeded projects', async ({ page }) => {
   for (const path of ['/', '/example', '/try']) {
     await page.goto(path)
     await expect(heading(page, /./)).toBeVisible()
@@ -59,4 +59,17 @@ test('the owner sees every seeded project and the public pages draw', async ({ p
   await page.getByRole('link', { name: 'Transcript', exact: true }).click()
   await expect(page.getByText('Not answered yet')).toBeVisible()
   await expect(page.getByText(DRAFT)).toHaveCount(0)
+
+  // The other shapes a project can take, each on its own page.
+  for (const [make, name] of [
+    [beingChecked, 'owner-document-being-checked'],
+    [readyToSign, 'owner-ready-to-sign'],
+    [changesToCheck, 'owner-list-of-changes'],
+  ] as const) {
+    const other = await make()
+    await page.goto(`/projects/${other.id}`)
+    await expect(heading(page, other.name)).toBeVisible()
+    await expect(page.getByRole('progressbar', { name: 'Topics done' })).toBeVisible()
+    await picture(page, name)
+  }
 })

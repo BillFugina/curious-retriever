@@ -5,7 +5,7 @@ import { forgetSignIns, oneTimeCode, type Seeded } from './seed.js'
 import { OWNER } from './settings.js'
 
 export const test = base.extend<{
-  /** What went wrong in the page's own code. Every test ends by expecting none. */
+  /** What went wrong in the page's own code. Every test ends by expecting none, and no error screen. */
   pageErrors: string[]
 }>({
   pageErrors: [
@@ -14,6 +14,8 @@ export const test = base.extend<{
       page.on('pageerror', (error) => errors.push(error.message))
       await provide(errors)
       expect(errors, 'errors thrown in the page').toEqual([])
+      // What the boundary catches never reaches the page as an error.
+      await expect(page.getByRole('heading', { name: 'Something went wrong' })).toHaveCount(0)
     },
     { auto: true },
   ],

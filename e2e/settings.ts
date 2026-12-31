@@ -1,14 +1,22 @@
 /**
  * Where the browser tests run. They erase every table, so the database has to
- * be named for them alone and be on this computer.
+ * be on this computer and named as one that can be thrown away.
  */
 
 function throwaway(): string {
   const url = process.env.E2E_DATABASE_URL
   if (!url) throw new Error('Set E2E_DATABASE_URL to a throwaway Postgres database. The browser tests erase it.')
-  const { hostname } = new URL(url)
+  const { hostname, pathname, searchParams } = new URL(url)
   if (!['localhost', '127.0.0.1', '[::1]'].includes(hostname)) {
     throw new Error(`E2E_DATABASE_URL must be on this computer, not ${hostname}. The browser tests erase it.`)
+  }
+  // The driver takes these over the address above.
+  if (searchParams.has('host') || searchParams.has('hostaddr')) {
+    throw new Error('E2E_DATABASE_URL can’t name its host in a parameter. The browser tests erase it.')
+  }
+  // A developer's own database is on this computer too.
+  if (!/browser|e2e/.test(pathname)) {
+    throw new Error('Name the database in E2E_DATABASE_URL with "browser" or "e2e". The browser tests erase it.')
   }
   return url
 }
@@ -38,6 +46,9 @@ export const serverEnv = () => ({
   INTERVIEW_MODEL: '',
   INTERVIEW_EFFORT: '',
   INTERVIEW_BUDGET_USD: '',
+  TRIAL_BUDGET_USD: '',
+  TRIAL_MONTHLY_USD: '',
+  TRIAL_DAILY: '',
   VERCEL_ENV: '',
   VERCEL_URL: '',
   VERCEL_BRANCH_URL: '',

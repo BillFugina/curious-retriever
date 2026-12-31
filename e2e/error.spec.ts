@@ -11,13 +11,16 @@ test('a page that fails shows a plain message and a way back', async ({ page, pa
   // it there, so what's looked for is the part before the "@", which is left as it is.
   const secret = seeded.clientEmail.split('@')[0]!
   const lists = (url: URL) => url.pathname.includes('owner.projects')
-  await page.route(lists, async (route) => {
-    const response = await route.fetch()
-    const answers = (await response.json()) as { result: { data: { json: unknown } } }[]
-    const at = new URL(route.request().url()).pathname.split('/').at(-1)!.split(',').indexOf('owner.projects')
-    answers[at]!.result.data = { json: [{ id: seeded.id, name: { [seeded.clientEmail]: true }, clientName: '' }] }
-    await route.fulfill({ response, json: answers })
-  })
+  /** The real answer, with the list of projects swapped for `json`. */
+  const garble = (json: unknown) =>
+    page.route(lists, async (route) => {
+      const response = await route.fetch()
+      const answers = (await response.json()) as { result: { data: { json: unknown } } }[]
+      const at = new URL(route.request().url()).pathname.split('/').at(-1)!.split(',').indexOf('owner.projects')
+      answers[at]!.result.data = { json }
+      await route.fulfill({ response, json: answers })
+    })
+  await garble([{ id: seeded.id, name: { [seeded.clientEmail]: true }, clientName: '' }])
   await page.reload()
 
   await expect(heading(page, 'Something went wrong')).toBeVisible()
@@ -25,6 +28,13 @@ test('a page that fails shows a plain message and a way back', async ({ page, pa
   await expect(page.locator('body')).not.toContainText('react.dev/errors')
   await picture(page, 'error')
 
+  await page.unroute(lists)
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(heading(page, 'Your projects')).toBeVisible()
+
+  await garble(null)
+  await page.reload()
+  await expect(heading(page, 'Something went wrong')).toBeVisible()
   await page.unroute(lists)
   await page.getByRole('button', { name: 'Go to your start page' }).click()
   await expect(heading(page, 'Your projects')).toBeVisible()
