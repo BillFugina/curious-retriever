@@ -147,7 +147,7 @@ npx playwright install chromium   # once
 E2E_DATABASE_URL=postgres://localhost:5432/retriever_browser npm run test:browser
 ```
 
-They build the app and drive it in Chromium at phone and laptop widths, with a stand-in for the model (`e2e/stand-in.ts`), so they need no key and cost nothing. They erase every table, so `E2E_DATABASE_URL` must be a throwaway database on this computer. Ports 3101, 4117 and 4173 must be free. CI runs them on every pull request and keeps the pictures they take (`screenshots/`).
+They build the app and drive it in Chromium at phone and laptop widths, with a stand-in for the model (`e2e/stand-in.ts`), so they need no key and cost nothing. They erase every table, so `E2E_DATABASE_URL` must be a throwaway database on this computer, with `browser` or `e2e` in its name. Ports 3101, 4117 and 4173 must be free. CI runs them on every pull request and keeps the pictures they take (`screenshots/`).
 
 ## Alerts
 

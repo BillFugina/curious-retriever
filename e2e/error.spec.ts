@@ -10,17 +10,19 @@ test('a page that fails shows a plain message and a way back', async ({ page, pa
   // own message for that repeats the key, so the address is in the error. The production build encodes
   // it there, so what's looked for is the part before the "@", which is left as it is.
   const secret = seeded.clientEmail.split('@')[0]!
-  const lists = (url: URL) => url.pathname.includes('owner.projects')
-  /** The real answer, with the list of projects swapped for `json`. */
-  const garble = (json: unknown) =>
-    page.route(lists, async (route) => {
+  const asked = (url: URL) => url.pathname.split('/').at(-1)!.split(',')
+  /** The real answer to one procedure, swapped for `json`, until the returned function is called. */
+  const garble = async (procedure: string, json: unknown) => {
+    const matches = (url: URL) => asked(url).includes(procedure)
+    await page.route(matches, async (route) => {
       const response = await route.fetch()
       const answers = (await response.json()) as { result: { data: { json: unknown } } }[]
-      const at = new URL(route.request().url()).pathname.split('/').at(-1)!.split(',').indexOf('owner.projects')
-      answers[at]!.result.data = { json }
+      answers[asked(new URL(route.request().url())).indexOf(procedure)]!.result.data = { json }
       await route.fulfill({ response, json: answers })
     })
-  await garble([{ id: seeded.id, name: { [seeded.clientEmail]: true }, clientName: '' }])
+    return () => page.unroute(matches)
+  }
+  const mend = await garble('owner.projects', [{ id: seeded.id, name: { [seeded.clientEmail]: true }, clientName: '' }])
   await page.reload()
 
   await expect(heading(page, 'Something went wrong')).toBeVisible()
@@ -28,15 +30,22 @@ test('a page that fails shows a plain message and a way back', async ({ page, pa
   await expect(page.locator('body')).not.toContainText('react.dev/errors')
   await picture(page, 'error')
 
-  await page.unroute(lists)
+  await mend()
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(heading(page, 'Your projects')).toBeVisible()
 
-  await garble(null)
-  await page.reload()
+  // Away from the start page, the two buttons go to different places.
+  await garble('owner.project', null)
+  await page.getByRole('link', { name: seeded.name }).click()
   await expect(heading(page, 'Something went wrong')).toBeVisible()
-  await page.unroute(lists)
+
+  // Trying again stays where they were.
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(heading(page, 'Something went wrong')).toBeVisible()
+  await expect(page).toHaveURL(`/projects/${seeded.id}`)
+
   await page.getByRole('button', { name: 'Go to your start page' }).click()
+  await expect(page).toHaveURL('/')
   await expect(heading(page, 'Your projects')).toBeVisible()
 
   // The boundary caught it, so nothing was left unhandled.

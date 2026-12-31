@@ -6,7 +6,11 @@
 function throwaway(): string {
   const url = process.env.E2E_DATABASE_URL
   if (!url) throw new Error('Set E2E_DATABASE_URL to a throwaway Postgres database. The browser tests erase it.')
-  const { hostname, pathname, searchParams } = new URL(url)
+  const { protocol, hostname, pathname, searchParams } = new URL(url)
+  // The driver reads other kinds of address differently from this.
+  if (protocol !== 'postgres:' && protocol !== 'postgresql:') {
+    throw new Error('E2E_DATABASE_URL must start with postgres://. The browser tests erase it.')
+  }
   if (!['localhost', '127.0.0.1', '[::1]'].includes(hostname)) {
     throw new Error(`E2E_DATABASE_URL must be on this computer, not ${hostname}. The browser tests erase it.`)
   }

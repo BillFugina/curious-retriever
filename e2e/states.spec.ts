@@ -42,10 +42,16 @@ test('a list of changes shows the client’s ranked list and what stays', async 
 })
 
 test('the public pages draw, and the owner’s view of seeded projects', async ({ page }) => {
-  for (const path of ['/', '/example', '/try']) {
+  // Each by its own title: the error screen and the loading one have headings too.
+  for (const [path, title, name] of [
+    ['/', 'Get your software idea written down', 'front-page'],
+    ['/example', 'Rosa’s bakery orders', 'example'],
+    // Trials are off until the owner switches them on.
+    ['/try', 'Trials are closed right now', 'try'],
+  ] as const) {
     await page.goto(path)
-    await expect(heading(page, /./)).toBeVisible()
-    await picture(page, path === '/' ? 'front-page' : path.slice(1))
+    await expect(heading(page, title)).toBeVisible()
+    await picture(page, name)
   }
   const seeded = await withDraft()
   await signInAsOwner(page)
@@ -61,15 +67,15 @@ test('the public pages draw, and the owner’s view of seeded projects', async (
   await expect(page.getByText(DRAFT)).toHaveCount(0)
 
   // The other shapes a project can take, each on its own page.
-  for (const [make, name] of [
-    [beingChecked, 'owner-document-being-checked'],
-    [readyToSign, 'owner-ready-to-sign'],
-    [changesToCheck, 'owner-list-of-changes'],
+  for (const [make, shows, name] of [
+    [beingChecked, 'Your client has checked 4 of 10 parts.', 'owner-document-being-checked'],
+    [readyToSign, 'Your client has checked every part.', 'owner-ready-to-sign'],
+    [changesToCheck, 'Your client hasn’t confirmed it yet.', 'owner-list-of-changes'],
   ] as const) {
     const other = await make()
     await page.goto(`/projects/${other.id}`)
     await expect(heading(page, other.name)).toBeVisible()
-    await expect(page.getByRole('progressbar', { name: 'Topics done' })).toBeVisible()
+    await expect(page.getByText(shows)).toBeVisible()
     await picture(page, name)
   }
 })
