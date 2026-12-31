@@ -230,6 +230,13 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
   const checked = view.parts.every((p) => p.checked)
   const { ownerName, signedOff } = view
 
+  // The answer can be lost on the way back, though the list was confirmed.
+  const [lost, setLost] = useState<unknown>(null)
+  if (checked && check.isError && check.error !== lost) {
+    setLost(check.error)
+    setConfirmed(confirmed + 1)
+  }
+
   // What went wrong before it is over, and would hide what goes wrong with this.
   const start = () => {
     if (order.isError) order.reset()

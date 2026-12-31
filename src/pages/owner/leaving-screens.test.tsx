@@ -8,6 +8,7 @@ import { startOver } from '@/lib/start-at-top'
 import { queryClient, trpc } from '@/lib/trpc'
 import { Answer } from '@/pages/owner/answer'
 import { Ask } from '@/pages/owner/ask'
+import { Home } from '@/pages/home'
 import { Project } from '@/pages/owner/project'
 
 const id = '00000000-0000-4000-8000-000000000000'
@@ -61,6 +62,7 @@ describe('leaving an owner’s screen that opens at its top', () => {
   async function open(path: string) {
     window.history.replaceState(null, '', path)
     const router = createBrowserRouter([
+      { path: '/', element: <Home /> },
       { path: '/projects/:id', element: <Project /> },
       { path: '/projects/:id/ask', element: <Ask /> },
       { path: '/projects/:id/answer/:ref', element: <Answer /> },
@@ -95,5 +97,31 @@ describe('leaving an owner’s screen that opens at its top', () => {
     await go(`/projects/${id}?tab=interview&topic=t2`)
     expect(box.querySelector('h1')?.textContent).toBe('Pickup times')
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+  })
+
+  /** Sets what the server last said, as a refresh in the background would. */
+  const hears = (key: readonly unknown[], data: unknown) =>
+    act(async () => {
+      queryClient.setQueryData(key, data as never)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+  const arrived = (title: string) => {
+    expect(box.querySelector('h1')?.textContent).toBe(title)
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+    expect(document.activeElement).toBe(box.querySelector('h1'))
+  }
+
+  it('starts at the top when a question is settled elsewhere while they are answering it', async () => {
+    await open(`/projects/${id}/answer/f2`)
+    await hears(trpc.owner.interview.queryKey({ id }), { ...interview, toSortOut: [] })
+    arrived('That one is settled')
+  })
+
+  it('starts at the top when they turn out to have signed in elsewhere', async () => {
+    queryClient.setQueryData(trpc.me.queryKey(), null as never)
+    await open('/')
+    queryClient.setQueryData(trpc.owner.projects.queryKey(), [] as never)
+    await hears(trpc.me.queryKey(), { email: 'bill@example.com', role: 'owner', twoFactorEnabled: true })
+    arrived('Your projects')
   })
 })

@@ -76,7 +76,7 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   const moved = open && !about.includes(says)
   if (about.length > 1 && says === about.at(-1)) setAbout([says])
 
-  const store = (draft: string, then: () => void) => {
+  const store = (draft: string, then: (next: ClientDocument) => void) => {
     fix.reset()
     save.reset()
     setKnown(draft)
@@ -85,7 +85,7 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   }
   /** Signed off while they typed, so their words can't go anywhere from here. */
   const tooLate = open && view.signedOff
-  const close = (words: string) => {
+  const close = (words: string | null) => {
     setOpen(false)
     setSaid(words)
   }
@@ -130,8 +130,10 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     putAway: (then?: () => void) => {
       if (!open) return then?.()
       const words = text.trim()
-      const done = () => {
-        close(words && 'Your correction is kept for later.')
+      const done = (next?: ClientDocument) => {
+        // What was sent before may turn out to have been made, and then nothing is kept.
+        const made = next?.stage === 'written' && sent?.words === words && next.made.includes(sent.id)
+        close(made ? null : words && 'Your correction is kept for later.')
         then?.()
       }
       if (words) return store(words, done)

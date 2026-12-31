@@ -95,6 +95,7 @@ describe('a correction the client is typing', () => {
       if (step === 'client.fixPart') mine.draft = input.correction
       if (refused.includes(step)) return no('That didn’t work. Try again.')
       if (step === 'client.saveCorrection') mine.draft = input.draft.trim()
+      if (step === 'client.checkList') for (const p of document_.parts) p.checked = true
       // Rewritten since it was on their screen, it stays unchecked.
       if (step === 'client.checkPart' && mine.revision === input.revision) mine.checked = true
       if (step === 'client.orderChanges') mine.lines = input.lines
@@ -355,6 +356,35 @@ describe('a correction the client is typing', () => {
     await press('Something’s wrong or missing')
     await press('Cancel')
     expect(document.activeElement).toBe(button('Something’s wrong or missing'))
+  })
+
+  it('starts a list at the top when it was confirmed though the answer got lost', async () => {
+    document_ = changes()
+    document_.parts[0]!.checked = false
+    await visit()
+    scrollTo.mockClear()
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    await press('Yes, that’s my list')
+    await shows('You’ve confirmed your list')
+    atTop()
+  })
+
+  it('doesn’t call a correction kept when it turns out to have been made', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    // The page can't be read again, so the form stays until they put it away.
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (!init?.body) await new Promise(() => {})
+      return server(url, init)
+    })
+    await press('Update this part')
+    scrollTo.mockClear()
+    await press('Finish this later')
+    await shows('Now right.')
+    expect(box.textContent).not.toContain('kept for later')
+    atTop()
   })
 
   it('keeps what was typed after a failed update, though another tab finished that one', async () => {

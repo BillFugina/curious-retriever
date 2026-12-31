@@ -49,7 +49,7 @@ export function Answer() {
 
   if (!item) {
     return (
-      <Screen title="That one is settled" action={allProjects}>
+      <Screen place="settled" title="That one is settled" action={allProjects}>
         <Button asChild>
           <Link to={back}>Back to the interview</Link>
         </Button>

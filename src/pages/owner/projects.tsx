@@ -16,6 +16,7 @@ export function Projects() {
 
   return (
     <Screen
+      place="projects"
       dog={list.data.length ? undefined : 'small'}
       title="Your projects"
       hint={list.data.length ? null : 'No projects yet. Start one with your client’s email address.'}
