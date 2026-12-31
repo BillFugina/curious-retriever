@@ -1,25 +1,19 @@
 import { eq, sql } from 'drizzle-orm'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import pg from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { ensureAccounts } from '../server/accounts.js'
+import { beforeEach, expect, it } from 'vitest'
 import { createAuth } from '../server/auth.js'
-import { schema, type Db } from '../server/db/client.js'
+import { schema } from '../server/db/client.js'
 import type { Email } from '../server/email/email.js'
-import { parseEnv } from '../server/env.js'
 import { mcpRequest } from '../server/mcp.js'
 import { PART_KEYS } from '../server/parts.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
+import { OWNER, withDatabase } from './database.js'
 import { ask, call, reply, scripted } from './scripted.js'
 
-const url = process.env.DATABASE_URL
 const ORIGIN = 'http://localhost:5173'
 const RESOURCE = `${ORIGIN}/api/mcp`
 const REDIRECT = 'http://localhost:8765/callback'
-const OWNER = 'owner@example.com'
 const BOB = 'bob@example.com'
 const PASSWORD = 'a long enough passphrase'
 
@@ -55,11 +49,7 @@ interface Rpc {
   error?: { message: string }
 }
 
-// Needs Postgres, like the sign-in tests.
-describe.skipIf(!url)('the owner’s agent', () => {
-  const pool = new pg.Pool({ connectionString: url })
-  const db = drizzle({ client: pool, schema }) as unknown as Db
-  const env = parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER })
+withDatabase('the owner’s agent', ({ db, env }) => {
   const sent: Email[] = []
   const email = { send: async (e: Email) => void sent.push(e) }
   let script = scripted()
@@ -228,16 +218,10 @@ describe.skipIf(!url)('the owner’s agent', () => {
     return bob
   }
 
-  beforeAll(async () => {
-    await migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' })
-  })
-  beforeEach(async () => {
-    await db.execute(sql`truncate "user", verification, rate_limit, project, oauth_client cascade`)
-    await ensureAccounts(db, { OWNER_EMAIL: OWNER })
+  beforeEach(() => {
     sent.length = 0
     script = scripted()
   })
-  afterAll(() => pool.end())
 
   it('tells an app without a token where to sign in', async () => {
     const refused = await rpc('nonsense', 'tools/list')

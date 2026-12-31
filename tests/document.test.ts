@@ -1,28 +1,18 @@
 import { eq, sql } from 'drizzle-orm'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { randomUUID } from 'node:crypto'
-import pg from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { ensureAccounts } from '../server/accounts.js'
-import { schema, type Db } from '../server/db/client.js'
+import { beforeEach, expect, it } from 'vitest'
+import { schema } from '../server/db/client.js'
 import type { Email } from '../server/email/email.js'
-import { parseEnv } from '../server/env.js'
 import { PART_KEYS, type Line, type PartKey } from '../server/parts.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
+import { OWNER, withDatabase } from './database.js'
 import { ask, call, reply, scripted } from './scripted.js'
 
-const url = process.env.DATABASE_URL
-const OWNER = 'owner@example.com'
 const BOB = 'bob@example.com'
 const ANN = 'ann@example.com'
 
-// Needs Postgres, like the sign-in tests.
-describe.skipIf(!url)('the requirements document', () => {
-  const pool = new pg.Pool({ connectionString: url })
-  const db = drizzle({ client: pool, schema }) as unknown as Db
-  const env = parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER })
+withDatabase('the requirements document', ({ db, env, pool }) => {
   const email = { send: async (_: Email) => {} }
   let script = scripted()
 
@@ -101,15 +91,9 @@ describe.skipIf(!url)('the requirements document', () => {
     }
   }
 
-  beforeAll(async () => {
-    await migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' })
-  })
-  beforeEach(async () => {
-    await db.execute(sql`truncate "user", verification, rate_limit, project cascade`)
-    await ensureAccounts(db, { OWNER_EMAIL: OWNER })
+  beforeEach(() => {
     script = scripted()
   })
-  afterAll(() => pool.end())
 
   it('is written once, without the owner’s notes and with every recorded requirement', async () => {
     const { id, bob } = await interviewed()

@@ -1,26 +1,16 @@
 import { asc, eq, sql } from 'drizzle-orm'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import pg from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { ensureAccounts } from '../server/accounts.js'
-import { schema, type Db } from '../server/db/client.js'
-import { parseEnv } from '../server/env.js'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { schema } from '../server/db/client.js'
 import { appRouter } from '../server/router.js'
 import { TRIAL_QUESTIONS } from '../server/trial-limits.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
+import { OWNER, withDatabase } from './database.js'
 import { ask, call, reply, scripted } from './scripted.js'
 
-const url = process.env.DATABASE_URL
-const OWNER = 'owner@example.com'
 const BOB = 'bob@example.com'
 const HOUR = 60 * 60 * 1000
 
-// Needs Postgres, like the sign-in tests.
-describe.skipIf(!url)('a question the client sets aside', () => {
-  const pool = new pg.Pool({ connectionString: url })
-  const db = drizzle({ client: pool, schema }) as unknown as Db
-  const env = parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER })
+withDatabase('a question the client sets aside', ({ db, env }) => {
   const email = { send: async () => {} }
   let script = scripted()
 
@@ -87,15 +77,9 @@ describe.skipIf(!url)('a question the client sets aside', () => {
     return setup.bob.client.answer({ id: setup.id, answer: says(2, 'I do') })
   }
 
-  beforeAll(async () => {
-    await migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' })
-  })
-  beforeEach(async () => {
-    await db.execute(sql`truncate "user", verification, rate_limit, project, trial, trial_spend cascade`)
-    await ensureAccounts(db, { OWNER_EMAIL: OWNER })
+  beforeEach(() => {
     script = scripted()
   })
-  afterAll(() => pool.end())
 
   it('is kept exactly as it stood, and nothing of it reaches the model or the owner', async () => {
     const { id, bob, owner } = await started()

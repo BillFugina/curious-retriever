@@ -1,23 +1,16 @@
 import { readFileSync } from 'node:fs'
 import { eq, sql } from 'drizzle-orm'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import pg from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { ensureAccounts } from '../server/accounts.js'
+import { beforeEach, expect, it } from 'vitest'
 import { PASTED } from '../server/app-summary.js'
 import { CHANGES_SYSTEM } from '../server/agent/prompt.js'
-import { schema, type Db } from '../server/db/client.js'
+import { schema } from '../server/db/client.js'
 import type { Email } from '../server/email/email.js'
-import { parseEnv } from '../server/env.js'
 import { LIMITS } from '../server/inputs.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
+import { OWNER, withDatabase } from './database.js'
 import { ask, call, reply, scripted } from './scripted.js'
 import { download } from './tar.js'
-
-const url = process.env.DATABASE_URL
-const OWNER = 'owner@example.com'
 
 const summary = {
   lines: [
@@ -27,12 +20,8 @@ const summary = {
   mismatches: [{ section: 'can', text: 'The notes disagree about a daily limit.', claim: 'Orders stop at 40.' }],
 }
 
-// Needs Postgres, like the sign-in tests.
-describe.skipIf(!url)('changes to an app that exists', () => {
-  const pool = new pg.Pool({ connectionString: url })
-  const db = drizzle({ client: pool, schema }) as unknown as Db
+withDatabase('changes to an app that exists', ({ db, env }) => {
   const sent: Email[] = []
-  const env = parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER })
   const email = { send: async (e: Email) => void sent.push(e) }
   let script = scripted()
   /** What GitHub answers. */
@@ -59,17 +48,11 @@ describe.skipIf(!url)('changes to an app that exists', () => {
     return (await owner()).app({ id })
   }
 
-  beforeAll(async () => {
-    await migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' })
-  })
-  beforeEach(async () => {
-    await db.execute(sql`truncate table "user", "verification" cascade`)
-    await ensureAccounts(db, { OWNER_EMAIL: OWNER })
+  beforeEach(() => {
     script = scripted()
     github = () => download({ 'README.md': 'Bakery orders.' })
     sent.length = 0
   })
-  afterAll(() => pool.end())
 
   it('reads pasted text and files, and keeps only sources that were given', async () => {
     const id = await project()

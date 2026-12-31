@@ -15,4 +15,22 @@ export default tseslint.config(
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
     },
   },
+  {
+    // The tests erase what they connect to, so only tests/database.ts connects, once it has checked where.
+    files: ['tests/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [{ name: 'pg', message: 'Use withDatabase from ./database.js.' }],
+          patterns: [
+            {
+              group: ['drizzle-orm/node-postgres*', 'drizzle-orm/neon-*', '@neondatabase/*'],
+              message: 'Use withDatabase from ./database.js.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 )

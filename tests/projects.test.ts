@@ -1,31 +1,21 @@
-import { eq, sql } from 'drizzle-orm'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import pg from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ensureAccounts } from '../server/accounts.js'
+import { eq } from 'drizzle-orm'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { createAuth } from '../server/auth.js'
-import { schema, type Db } from '../server/db/client.js'
+import { schema } from '../server/db/client.js'
 import type { Email } from '../server/email/email.js'
-import { parseEnv } from '../server/env.js'
 import { agentContext } from '../server/projects.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
+import { OWNER, withDatabase } from './database.js'
 
-const url = process.env.DATABASE_URL
 const ORIGIN = 'http://localhost:5173'
-const OWNER = 'owner@example.com'
 const BOB = 'bob@example.com'
 const ANN = 'ann@example.com'
 
-// Needs Postgres, like the sign-in tests.
-describe.skipIf(!url)('projects and invitations', () => {
-  const pool = new pg.Pool({ connectionString: url })
-  const db = drizzle({ client: pool, schema }) as unknown as Db
+withDatabase('projects and invitations', ({ db, env }) => {
   const sent: Email[] = []
   let failEmail = false
   let holdNext: Promise<void> | null = null
-  const env = parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER })
   const email = {
     send: async (e: Email) => {
       if (failEmail) throw new Error('refused')
@@ -75,17 +65,11 @@ describe.skipIf(!url)('projects and invitations', () => {
     return (await auth.api.getSession({ headers: new Headers({ cookie }) }))?.user.email
   }
 
-  beforeAll(async () => {
-    await migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' })
-  })
-  beforeEach(async () => {
-    await db.execute(sql`truncate "user", verification, rate_limit, project cascade`)
-    await ensureAccounts(db, { OWNER_EMAIL: OWNER })
+  beforeEach(() => {
     sent.length = 0
     failEmail = false
     holdNext = null
   })
-  afterAll(() => pool.end())
 
   it('emails an invitation that signs the client in once', async () => {
     const id = await newProject('Bakery orders', 'Bob', 'Bob@Example.com')
