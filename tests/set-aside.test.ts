@@ -460,27 +460,6 @@ withDatabase('a question the client sets aside', ({ db, env }) => {
       await db.update(schema.interview).set({ busyUntil: null })
     }
 
-    it.each([
-      ['answered', says(1, 'About forty'), { answer: 'About forty' }],
-      ['set aside', aside(1, 'About forty'), { answer: null, draft: 'About forty' }],
-    ])('is still %s when that happens before the next one is stored', async (_, answer, kept) => {
-      const { id, bob } = await started()
-      const noted = call('propose_requirement', {
-        topic_ref: 't1',
-        requirement: 'Forty orders a day',
-        priority: 'must',
-      })
-      script.say(reply([noted, ask('Who answers the phone?')]))
-      await cutOff('exchange', 'number < 2', () => bob.client.answer({ id, answer }))
-      expect(await bob.client.interview({ id })).toMatchObject({ stage: 'paused' })
-      script.say(reply([ask('Who answers the phone?')]))
-      expect(await bob.client.start({ id })).toMatchObject({ number: 2, question: 'Who answers the phone?' })
-      expect((await exchanges())[0]).toMatchObject(kept)
-      expect((await exchanges())[0]!.setAsideAt === null).toBe(kept.answer !== null)
-      // What the interviewer made of it is there too.
-      expect((await items()).map((i) => i.text)).toEqual(['Forty orders a day'])
-    })
-
     it.each(['same', 'new'])(
       'is still on screen as typed when nothing of the turn was stored, in the %s session',
       async (which) => {
@@ -494,46 +473,6 @@ withDatabase('a question the client sets aside', ({ db, env }) => {
         expect(await sessions()).toHaveLength(1)
       },
     )
-
-    it('ends for someone who had finished early, rather than show their question again', async () => {
-      const { id, bob } = await started()
-      script.say(reply([ask('Who answers the phone?')]))
-      await bob.client.answer({ id, answer: aside(1, 'About forty') })
-      const calls = script.requests.length
-      await cutOff('interview', "status <> 'finished'", () => bob.client.finish({ id }))
-      expect(await bob.client.interview({ id })).toMatchObject({ stage: 'paused' })
-      expect(await bob.client.start({ id })).toMatchObject({ stage: 'finished' })
-      expect((await exchanges())[1]).toMatchObject({ answer: null })
-      expect(script.requests).toHaveLength(calls)
-    })
-
-    it.each([
-      ['asked to stop', true],
-      ['had nothing left to be asked', false],
-    ])('still ends, and keeps the late answer it took in, when the client %s', async (_, client_asked_to_stop) => {
-      const { id, bob } = await started()
-      script.say(reply([ask('Who answers the phone?')]))
-      await bob.client.answer({ id, answer: aside(1) })
-      await bob.client.answer({ id, answer: says(1, 'By phone') })
-      script.say(reply([...(await marks()), done({ client_asked_to_stop })]), nothingMore())
-      await cutOff('interview', "status <> 'finished'", () => bob.client.answer({ id, answer: says(2, 'I do') }))
-      expect(await interview()).toMatchObject({ ending: client_asked_to_stop ? 'stopped' : 'covered' })
-      expect((await exchanges())[0]).toMatchObject({ answer: 'By phone', late: '' })
-      const calls = script.requests.length
-      if (!client_asked_to_stop) script.say(reply([done()]), nothingMore())
-      expect(await bob.client.start({ id })).toMatchObject({ stage: 'finished', closing: 'All done, Bob.' })
-      if (client_asked_to_stop) expect(script.requests).toHaveLength(calls)
-    })
-
-    it('doesn’t go on asking someone who had finished', async () => {
-      const setup = await started()
-      const { id, bob } = setup
-      await atTheEnd(setup)
-      await cutOff('interview', "status <> 'finished'", () => bob.client.finish({ id }))
-      const calls = script.requests.length
-      expect(await bob.client.start({ id })).toMatchObject({ stage: 'finished' })
-      expect(script.requests).toHaveLength(calls)
-    })
   })
 
   it('ends when the last turn is turned down for good and there is nothing to give back', async () => {

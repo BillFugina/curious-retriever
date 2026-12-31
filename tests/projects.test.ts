@@ -182,6 +182,9 @@ withDatabase('projects and invitations', ({ db, env }) => {
     expect((await owner.owner.project({ id })).project.openedAt).toBeNull()
     await (await callerFor(BOB)).client.project({ id })
     expect((await owner.owner.project({ id })).project.openedAt).toBeInstanceOf(Date)
+    // What says when to remind them.
+    const [row] = await db.select().from(schema.project)
+    expect(row!.clientSeenAt).toBeInstanceOf(Date)
   })
 
   it('takes a project away from the old address when the address changes', async () => {

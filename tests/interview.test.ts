@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm'
+import { desc, eq, sql } from 'drizzle-orm'
 import { beforeEach, expect, it } from 'vitest'
 import { schema } from '../server/db/client.js'
 import type { Email } from '../server/email/email.js'
@@ -177,6 +177,29 @@ withDatabase('the client’s interview', ({ db, env }) => {
       stage: 'finished',
       closing: 'All done, thank you.',
     })
+  })
+
+  it('leaves a topic the owner has just added on record as open when the client is done', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await (await callerFor(OWNER)).owner.addTopic({ id, text: 'Gift cards' })
+    await bob.client.finish({ id })
+    const [last] = await db.select().from(schema.interviewTopic).orderBy(desc(schema.interviewTopic.position))
+    expect(last).toMatchObject({ title: 'Gift cards', status: 'open' })
+  })
+
+  it('still puts the owner’s question first after a turn that failed', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await (await callerFor(OWNER)).owner.addQuestion({ id, text: 'Do cafes pay monthly?' })
+    script.say(new Error('overloaded'))
+    await expect(bob.client.answer({ id, answer: says(1, 'Phone') })).rejects.toThrow()
+    script.say(reply([ask('Do cafes pay monthly?')]))
+    await bob.client.answer({ id, answer: says(1, 'Phone') })
+    expect(JSON.stringify(script.requests.at(-1)!.messages)).toContain(
+      'f1 is a follow_up item just added: ask about it next',
+    )
+    expect(await followUps()).toHaveLength(1)
   })
 
   it('stops calling the model once a project has cost its limit', async () => {
@@ -417,6 +440,16 @@ withDatabase('the client’s interview', ({ db, env }) => {
     expect(open).toMatchObject([{ closed: false, text: 'How is an order cancelled? (Missing: a gap)' }])
   })
 
+  it('puts a question of the owner’s on record once when the client wants to stop as it is handed over', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await (await callerFor(OWNER)).owner.addQuestion({ id, text: 'Do cafes pay monthly?' })
+    script.say(reply([...(await marks()), done({ client_asked_to_stop: true })]))
+    expect(await bob.client.answer({ id, answer: says(1, 'I need to stop') })).toMatchObject({ stage: 'finished' })
+    const open = await db.select().from(schema.interviewItem)
+    expect(open).toMatchObject([{ kind: 'question', text: 'Do cafes pay monthly?' }])
+  })
+
   it('leaves follow-ups as open questions when the client presses done', async () => {
     const id = await invited(BOB)
     const { bob } = await started(id)
@@ -426,6 +459,24 @@ withDatabase('the client’s interview', ({ db, env }) => {
     expect(await followUps()).toEqual([])
     const open = await db.select().from(schema.interviewItem).where(eq(schema.interviewItem.kind, 'question'))
     expect(open).toMatchObject([{ closed: false }])
+  })
+
+  it('keeps what a reading between sessions found when the turn after it fails', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    for (let n = 1; n <= 6; n++) {
+      script.say(reply([ask('Next?')]))
+      await bob.client.answer({ id, answer: says(n, `Answer ${n}`) })
+    }
+    await bob.client.pause({ id })
+    script.say(queued('How is an order cancelled?'), new Error('overloaded'))
+    await expect(bob.client.start({ id })).rejects.toThrow()
+    // Not read again, and not lost.
+    const sent = script.requests.length
+    script.say(reply([ask('Back?')]))
+    await bob.client.start({ id })
+    expect(script.requests).toHaveLength(sent + 1)
+    expect(lastSent()).toContain('How is an order cancelled?')
   })
 
   it('reads between sessions once there is enough that is new, keeping the last pass for the end', async () => {
