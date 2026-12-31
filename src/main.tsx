@@ -2,7 +2,6 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Route, Routes } from 'react-router'
-import { ErrorBoundary } from '@/components/error-boundary'
 import { queryClient } from '@/lib/trpc'
 import { Interview } from '@/pages/client/interview'
 import { Connect } from '@/pages/connect'
@@ -25,7 +24,7 @@ import './index.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary>
+    <>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <Routes>
@@ -50,6 +49,6 @@ createRoot(document.getElementById('root')!).render(
           </Routes>
         </BrowserRouter>
       </QueryClientProvider>
-    </ErrorBoundary>
+    </>
   </StrictMode>,
 )
