@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { throwaway } from './throwaway.js'
 
 /** Nothing here connects: each address is turned away, or let through, by its words alone. */
-const check = (url: string | undefined) => () => throwaway('TEST_DATABASE_URL', ['test'], url)
+const check = (url: string) => () => throwaway('TEST_DATABASE_URL', ['test'], url)
 
 describe('the database the tests erase', () => {
   it.each([
@@ -23,7 +23,7 @@ describe('the database the tests erase', () => {
     ['no database name', 'postgres://localhost', 'the word "test"'],
     ['another kind of address', 'socket:/var/run?db=retriever_test', 'has to look like'],
     ['something that isn’t an address', 'postgres://me:secret@:x/retriever_test', 'has to look like'],
-    ['nothing', undefined, 'has to be set'],
+    ['nothing', '', 'has to be set'],
   ])('can’t be %s', (_, url, why) => {
     expect(check(url)).toThrow(why)
     expect(check(url)).not.toThrow('secret')
