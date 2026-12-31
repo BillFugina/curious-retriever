@@ -61,10 +61,16 @@ withDatabase('one step of the interview', ({ db, env, watch }) => {
     call('set_names', { client_name: 'Bob', project_name: 'Bakery orders' }),
     call('propose_requirement', { topic_ref: 't1', requirement: 'Forty orders a day', priority: 'must' }),
   ]
-  const marks = async (id: string) =>
-    (await db.select().from(schema.interviewTopic).where(eq(schema.interviewTopic.projectId, id))).map((t) =>
-      call('mark_topic', { topic_ref: t.ref, status: 'open' }),
-    )
+  /** In the same order each time, because what a cut-off run stored is compared with a whole one. */
+  const marks = async (id: string) => {
+    const { interviewTopic } = schema
+    const topics = await db
+      .select()
+      .from(interviewTopic)
+      .where(eq(interviewTopic.projectId, id))
+      .orderBy(asc(interviewTopic.position))
+    return topics.map((t) => call('mark_topic', { topic_ref: t.ref, status: 'open' }))
+  }
   const done = (stopped: boolean) => call('finish_interview', { closing: 'All done.', client_asked_to_stop: stopped })
   const nothingMore = () => reply([call('queue_follow_ups', { follow_ups: [] })])
 
