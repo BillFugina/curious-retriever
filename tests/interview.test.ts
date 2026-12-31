@@ -214,40 +214,36 @@ describe.skipIf(!url)('the client’s interview', () => {
     expect(JSON.stringify(view)).not.toContain('sourdough')
   })
 
-  it('can say what is stored while the interviewer is still thinking', async () => {
+  it('stores the words first, so the page can call them saved', async () => {
     const id = await invited(BOB)
     const { bob } = await started(id)
-    expect(await bob.client.stored({ id, question: 1 })).toEqual({ draft: '', choice: '', answer: null })
+    expect(await bob.client.save({ id, question: 1, draft: 'Mostly', choice: 'Phone' })).toBe(true)
+    const [kept] = await db.select().from(schema.exchange)
+    expect(kept).toMatchObject({ draft: 'Mostly', choice: 'Phone', answer: null })
+    expect(script.requests).toHaveLength(1)
 
-    // Holds the model's reply until the look has been had.
-    const { respond } = script.model
-    let reached = () => {}
-    let release = () => {}
-    const thinking = new Promise<void>((resolve) => (reached = resolve))
-    const held = new Promise<void>((resolve) => (release = resolve))
-    script.model.respond = async (request) => {
-      reached()
-      await held
-      return respond(request)
-    }
     script.say(reply([ask('Who answers?')]))
-    const sending = bob.client.answer({ id, answer: { question: 1, text: 'Mostly', choice: 'Phone', skipped: false } })
-    await thinking
-    expect(await bob.client.stored({ id, question: 1 })).toEqual({ draft: 'Mostly', choice: 'Phone', answer: null })
+    await bob.client.answer({ id, answer: { question: 1, text: 'Mostly', choice: 'Phone', skipped: false } })
+    // A second press: it has its answer, which saving again mustn't touch.
+    expect(await bob.client.save({ id, question: 1, draft: 'Other', choice: '' })).toBe(false)
+    const [first] = await db.select().from(schema.exchange).orderBy(schema.exchange.number)
+    expect(first).toMatchObject({ draft: '', answer: 'Phone\n\nMostly' })
 
-    release()
-    await sending
-    expect(await bob.client.stored({ id, question: 1 })).toEqual({ draft: '', choice: '', answer: 'Phone\n\nMostly' })
-    expect(await bob.client.stored({ id, question: 9 })).toBeNull()
+    // Ended in another tab, with a question still unanswered: nothing would ever read it.
+    await bob.client.finish({ id })
+    expect(await bob.client.save({ id, question: 2, draft: 'Too late', choice: '' })).toBe(false)
   })
 
-  it('tells nobody else what is stored', async () => {
+  it('won’t save over the words of a turn that is under way', async () => {
     const id = await invited(BOB)
     const { bob } = await started(id)
-    await bob.client.keep({ id, question: 1, draft: 'Half typed', choice: '' })
-    await invited(ANN, 'Ann’s')
-    const ann = await callerFor(ANN)
-    await expect(ann.client.stored({ id, question: 1 })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await bob.client.save({ id, question: 1, draft: 'From the first tab', choice: '' })
+    await db.update(schema.interview).set({ busyUntil: new Date(Date.now() + 60_000) })
+    await expect(bob.client.save({ id, question: 1, draft: 'From the second', choice: '' })).rejects.toThrow(
+      'Still working',
+    )
+    const [kept] = await db.select().from(schema.exchange)
+    expect(kept).toMatchObject({ draft: 'From the first tab' })
   })
 
   it('keeps each interview to its own client', async () => {
@@ -258,6 +254,7 @@ describe.skipIf(!url)('the client’s interview', () => {
     await expect(ann.client.interview({ id })).rejects.toThrow('isn’t here')
     await expect(ann.client.answer({ id, answer: says(1, 'Mine now') })).rejects.toThrow('isn’t here')
     await expect(ann.client.pause({ id, question: 1, draft: '' })).rejects.toThrow('isn’t here')
+    await expect(ann.client.save({ id, question: 1, draft: 'Mine', choice: '' })).rejects.toThrow('isn’t here')
     await expect(ann.client.finish({ id })).rejects.toThrow('isn’t here')
   })
 

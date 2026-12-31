@@ -10,7 +10,6 @@ import { ACCEPTED_FILES, readPicked } from '@/lib/read-file'
 import { useStartAtTop } from '@/lib/start-at-top'
 import { newer, why } from '@/lib/steps'
 import { api, trpc } from '@/lib/trpc'
-import { useSaved } from '@/lib/use-saved'
 import { Review } from '@/pages/client/review'
 import {
   howMany,
@@ -436,7 +435,18 @@ function Asking({
       step.onSuccess(next)
     },
   }
-  const answer = useMutation(trpc.client.answer.mutationOptions(settled))
+  /** The server has the words on their way. */
+  const [saved, setSaved] = useState(false)
+  const answer = useMutation({
+    ...settled,
+    mutationFn: async (input: Parameters<typeof api.client.answer.mutate>[0]) => {
+      setSaved(false)
+      const { question, text, choice, skipped } = input.answer
+      // Stored first, so it can be called saved through the long part. Without that, it goes all the same.
+      if (!skipped) setSaved(await api.client.save.mutate({ id, question, draft: text, choice }).catch(() => false))
+      return api.client.answer.mutate(input)
+    },
+  })
   const leaveOpen = useMutation(trpc.client.leaveOpen.mutationOptions(settled))
   const [missing, setMissing] = useState(false)
   const [sure, setSure] = useState(false)
@@ -465,9 +475,6 @@ function Asking({
   }
 
   const setting = answer.variables?.answer.skipped
-  /** The answer on its way, if it is one. Setting a question aside sends none. */
-  const onItsWay = answer.isPending && !setting ? answer.variables.answer : undefined
-  const saved = useSaved(id, onItsWay, answer.submittedAt)
   const pending = answer.isPending || leaveOpen.isPending
   /** Until a file is in, or off, it isn't settled what would be sent. */
   const [filing, setFiling] = useState(false)

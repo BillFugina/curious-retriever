@@ -10,21 +10,21 @@ import { Interview } from '@/pages/client/interview'
 import type { View } from '@/pages/client/set-aside'
 
 const id = '00000000-0000-4000-8000-000000000000'
-type Stored = { draft: string; choice: string; answer: string | null }
-const nothing: Stored = { draft: '', choice: '', answer: null }
+/** A step the server has been asked for, and not yet replied to. */
+type Step = {
+  step: string
+  input: unknown
+  reply: (data: unknown) => Promise<void>
+  /** No reply comes, or one saying there is no such step. */
+  fail: (how?: 'missing') => Promise<void>
+}
 
 describe('an answer on its way', () => {
   let box: HTMLElement
   let root: Root
-  /** What the server has for the question. */
-  let stored: Stored
-  /** Looks at it that fail, or aren't answered. */
-  let looking: 'fine' | 'broken' | 'slow'
-  let looks: number
-  let answers: number
-  /** Ends the step under way: with the next question, or cut off. */
-  let finish: (how?: 'lost') => Promise<void>
   let number: number
+  let reads: number
+  let steps: Step[]
 
   const view = (): View => ({
     at: ++reads,
@@ -49,51 +49,43 @@ describe('an answer on its way', () => {
     setAside: [],
     latest: [],
   })
-  let reads: number
-  const data = (names: string[], of: (name: string) => unknown) =>
-    new Response(JSON.stringify(names.map((name) => ({ result: { data: superjson.serialize(of(name)) } }))))
+  const data = (values: unknown[]) =>
+    new Response(JSON.stringify(values.map((value) => ({ result: { data: superjson.serialize(value) } }))))
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
 
   const server = async (url: string, init?: RequestInit) => {
-    const steps = new URL(url, 'http://localhost').pathname.split('/').pop()!.split(',')
-    if (init?.body) {
-      if (steps[0] === 'client.answer') answers++
-      return new Promise<Response>((resolve, reject) => {
-        finish = async (how) => {
-          await act(async () => {
-            if (how === 'lost') reject(new TypeError('Failed to fetch'))
-            else {
-              number = 2
-              resolve(data(steps, view))
-            }
-            await vi.advanceTimersByTimeAsync(10)
-          })
-        }
+    const names = new URL(url, 'http://localhost').pathname.split('/').pop()!.split(',')
+    if (!init?.body) {
+      return data(names.map((name) => (name === 'me' ? { email: 'bob@example.com', role: 'client' } : view())))
+    }
+    const input = superjson.deserialize(JSON.parse(String(init.body))[0])
+    return new Promise<Response>((resolve, reject) => {
+      const then = async (end: () => void) =>
+        act(async () => {
+          end()
+          await settle()
+        })
+      steps.push({
+        step: names[0]!,
+        input,
+        reply: (value) => then(() => resolve(data([value]))),
+        fail: (how) =>
+          then(() => {
+            if (!how) return reject(new TypeError('Failed to fetch'))
+            const error = superjson.serialize({ message: 'No such step', code: -32004, data: { code: 'NOT_FOUND' } })
+            resolve(new Response(JSON.stringify([{ error }]), { status: 404 }))
+          }),
       })
-    }
-    if (steps[0] === 'client.stored') {
-      looks++
-      if (looking === 'broken') throw new TypeError('Failed to fetch')
-      if (looking === 'slow') return new Promise<Response>(() => {})
-    }
-    const pages: Record<string, () => unknown> = {
-      me: () => ({ email: 'bob@example.com', role: 'client' }),
-      'client.interview': view,
-      // As it is when the look is made, not when the reply is read.
-      'client.stored': () => ({ ...stored }),
-    }
-    return data(steps, (name) => pages[name]!())
+    })
   }
 
-  const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
   beforeEach(async () => {
-    vi.useFakeTimers()
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.stubGlobal('fetch', server)
     vi.stubGlobal('scrollTo', () => {})
-    stored = { ...nothing }
-    looking = 'fine'
-    looks = answers = reads = 0
     number = 1
+    reads = 0
+    steps = []
     box = document.body.appendChild(document.createElement('div'))
     root = createRoot(box)
     await act(async () =>
@@ -107,128 +99,106 @@ describe('an answer on its way', () => {
         </QueryClientProvider>,
       ),
     )
-    await later(10)
-    await later(10)
+    await vi.waitFor(() => act(async () => expect(box.textContent).not.toContain('One moment')))
   })
   afterEach(async () => {
     await act(async () => root.unmount())
     box.remove()
     queryClient.clear()
-    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
-  const button = (name: string) => [...box.querySelectorAll('button')].find((b) => b.textContent === name)
   const press = async (name: string) => {
-    const found = button(name)
+    const found = [...box.querySelectorAll('button')].find((b) => b.textContent === name)
     if (!found) throw new Error(`No “${name}” in: ${box.textContent}`)
     await act(async () => {
       found.click()
-      await vi.advanceTimersByTimeAsync(10)
+      await settle()
     })
   }
-  const type = (words: string) =>
-    act(async () => {
-      const field = box.querySelector('textarea')!
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, words)
-      field.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-  const saysSaved = () => box.textContent!.includes('Your answer, saved')
-  const saysSending = () => box.textContent!.includes('Sending your answer…')
+  const field = () => box.querySelector('textarea')!
   const send = async (words = 'Mostly') => {
-    await type(words)
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), words)
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
     await press('Next question')
   }
+  const asked = () => steps.map((s) => s.step)
+  const last = () => steps.at(-1)!
+  const saysSaved = () => box.textContent!.includes('Your answer, saved')
+  const saysSending = () => box.textContent!.includes('Sending your answer…')
+  const moveOn = async () => {
+    number = 2
+    await last().reply(view())
+  }
 
-  it('is called saved only once the server has it', async () => {
+  it('is called saved only once the server has stored it, and then sent', async () => {
     await press('By phone')
     await send()
     expect(saysSending()).toBe(true)
-    await later(2500)
-    expect(looks).toBeGreaterThan(1)
     expect(saysSaved()).toBe(false)
+    expect(asked()).toEqual(['client.save'])
+    expect(last().input).toEqual({ id, question: 1, draft: 'Mostly', choice: 'By phone' })
+    // There is nothing to press again.
+    expect(box.querySelector('button')).toBeNull()
 
-    stored = { ...nothing, draft: 'Mostly', choice: 'By phone' }
-    await later(1000)
+    await last().reply(true)
     expect(saysSaved()).toBe(true)
     expect(saysSending()).toBe(false)
-    // Once is enough.
-    const had = looks
-    await later(5000)
-    expect(looks).toBe(had)
-    // There is nothing to press again.
-    expect(box.querySelector('button[type="submit"]')).toBeNull()
-    expect(answers).toBe(1)
-    await finish()
+    expect(asked()).toEqual(['client.save', 'client.answer'])
+    await moveOn()
     expect(box.textContent).toContain('Who answers the phone?')
   })
 
-  it('is known by what was answered, once that is all there is', async () => {
-    await press('By phone')
+  it('isn’t called saved when the server didn’t keep it', async () => {
     await send()
-    stored = { ...nothing, answer: 'By phone\n\nMostly' }
-    await later(1000)
-    expect(saysSaved()).toBe(true)
+    await last().reply(false)
+    expect(asked()).toEqual(['client.save', 'client.answer'])
+    expect(saysSaved()).toBe(false)
+    expect(saysSending()).toBe(true)
   })
 
-  it('isn’t called saved because something else is stored', async () => {
+  it('is never called saved when it fails before that, and can be sent again', async () => {
     await send()
-    stored = { ...nothing, draft: 'Mostly not', answer: null }
-    await later(2500)
+    await last().fail()
     expect(saysSaved()).toBe(false)
-  })
-
-  it('is never called saved when it fails on the way, and can be sent again', async () => {
-    await send()
-    await later(1500)
-    expect(saysSaved()).toBe(false)
-    await finish('lost')
+    await last().fail()
     expect(box.textContent).toContain('That didn’t send. Your answer is still here.')
-    expect(box.querySelector('textarea')!.value).toBe('Mostly')
+    expect(field().value).toBe('Mostly')
 
     await press('Try again')
-    expect(saysSending()).toBe(true)
-    await finish()
+    await last().reply(true)
+    await moveOn()
     expect(box.textContent).toContain('Who answers the phone?')
-    expect(answers).toBe(2)
+    expect(asked()).toEqual(['client.save', 'client.answer', 'client.save', 'client.answer'])
   })
 
-  it('doesn’t take an earlier try’s word for it', async () => {
+  it('keeps its words when it fails after that, and doesn’t take that try’s word for the next', async () => {
     await send()
-    stored = { ...nothing, draft: 'Mostly' }
-    await later(1000)
+    await last().reply(true)
     expect(saysSaved()).toBe(true)
-    await finish('lost')
-    expect(box.querySelector('textarea')!.value).toBe('Mostly')
+    await last().fail()
+    expect(box.textContent).toContain('That didn’t send. Your answer is still here.')
+    expect(field().value).toBe('Mostly')
 
-    looking = 'slow'
     await press('Try again')
     expect(saysSending()).toBe(true)
     expect(saysSaved()).toBe(false)
   })
 
-  it('gives up looking after a while, and stays neutral', async () => {
+  it('is sent all the same by a server that can’t save it first', async () => {
     await send()
-    await later(32_000)
-    const had = looks
-    await later(60_000)
-    expect(looks).toBe(had)
+    await last().fail('missing')
+    expect(asked()).toEqual(['client.save', 'client.answer'])
     expect(saysSending()).toBe(true)
-  })
-
-  it('goes on as before when looking fails', async () => {
-    looking = 'broken'
-    await send()
-    await later(2500)
-    expect(saysSending()).toBe(true)
-    await finish()
+    await moveOn()
     expect(box.textContent).toContain('Who answers the phone?')
   })
 
-  it('isn’t looked for when a question is set aside, which sends none', async () => {
+  it('isn’t saved first when a question is set aside, which sends none', async () => {
     await press('Not sure, come back to this')
-    await later(2500)
     expect(box.textContent).toContain('Setting this aside')
-    expect(looks).toBe(0)
+    expect(asked()).toEqual(['client.answer'])
   })
 })

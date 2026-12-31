@@ -1162,9 +1162,10 @@ function endsAsking(history: ModelMessage[], askId: string) {
 
 type Typed = z.infer<typeof typedInput>
 
+/** Whether it was kept: not for a question that has its answer. */
 async function keepTyped(deps: Deps, projectId: string, { question, draft, choice }: Typed) {
-  if (draft === undefined) return
-  await deps.db
+  if (draft === undefined) return false
+  const kept = await deps.db
     .update(exchange)
     .set({ draft, choice: choice ?? '' })
     .where(
@@ -1175,19 +1176,8 @@ async function keepTyped(deps: Deps, projectId: string, { question, draft, choic
         draft || choice !== undefined ? undefined : isNull(exchange.setAsideAt),
       ),
     )
-}
-
-/**
- * What is stored for one question, so a page can tell whether its answer is in
- * yet: `answer` stores the words before it calls the model, and replies after.
- */
-export async function stored(deps: Deps, clientId: string, projectId: string, number: number) {
-  await clientProject(deps.db, clientId, projectId)
-  const [found] = await deps.db
-    .select({ draft: exchange.draft, choice: exchange.choice, answer: exchange.answer })
-    .from(exchange)
-    .where(theQuestion(projectId, number))
-  return found ?? null
+    .returning({ number: exchange.number })
+  return kept.length > 0
 }
 
 /** Keeps what is typed for a question while they look at another one. */
@@ -1195,6 +1185,16 @@ export async function keep(deps: Deps, clientId: string, projectId: string, type
   await clientProject(deps.db, clientId, projectId)
   await keepTyped(deps, projectId, typed)
   return view(deps, clientId, projectId)
+}
+
+/**
+ * The first half of sending an answer: stores the words, so the page can say
+ * they're saved while `answer` thinks of the next question. Under the lock, so
+ * another tab can't write over them while a turn is under way.
+ */
+export async function save(deps: Deps, clientId: string, projectId: string, typed: Typed) {
+  await clientProject(deps.db, clientId, projectId)
+  return alone(deps, projectId, async (row) => row.status === 'open' && keepTyped(deps, projectId, typed))
 }
 
 /** Save and exit: what's typed is kept, and the next visit opens with a recap. */
