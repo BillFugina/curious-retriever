@@ -137,5 +137,7 @@ export const answerInput = z
     choice: z.string().max(200),
     /** Sets the question aside instead, with what was typed and picked kept as it stands. */
     skipped: z.boolean(),
+    /** The files shown with it. Missing from a page opened before questions could be set aside. */
+    files: z.array(z.string()).optional(),
   })
   .refine((a) => a.skipped || a.text.trim() || a.choice, { message: 'Pick an answer or type one.', path: ['text'] })

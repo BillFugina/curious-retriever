@@ -203,7 +203,12 @@ export async function ownerTranscript(deps: Deps, ownerId: string, projectId: st
   const files = await deps.db
     .select({ id: attachment.id, name: attachment.name, number: attachment.exchangeNumber })
     .from(attachment)
-    .where(eq(attachment.projectId, projectId))
+    // Checked here too: an answer can be given back, and a file added to it, after the questions were read.
+    .innerJoin(
+      exchange,
+      and(eq(exchange.projectId, attachment.projectId), eq(exchange.number, attachment.exchangeNumber)),
+    )
+    .where(and(eq(attachment.projectId, projectId), isNotNull(exchange.answer)))
     .orderBy(asc(attachment.createdAt))
   const sessions = await deps.db
     .select({ id: interviewSession.id, startedAt: interviewSession.startedAt })

@@ -106,6 +106,40 @@ describe('the test bench', () => {
     expect(result).toMatchObject({ finished: false, stopped: 'it reached the $0.001 budget' })
   })
 
+  it.each([
+    ['leaves them open when the client asks to stop', true],
+    ['is reviewed only once they have come back', false],
+  ])('%s', async (_, client_asked_to_stop) => {
+    const script = scripted()
+    script.say(
+      reply([ask('How do orders arrive?')]),
+      reply([ask('How many on a Saturday?')]),
+      reply([ask('What goes wrong?')]),
+      // The second session has nothing more to ask.
+      reply([...marks, call('finish_interview', { closing: 'Thanks, Rosa.', client_asked_to_stop })]),
+    )
+    if (!client_asked_to_stop) {
+      script.say(
+        reply([call('finish_interview', { closing: 'Thanks, Rosa.' })]),
+        reply([call('queue_follow_ups', { follow_ups: [] })]),
+      )
+    }
+    const result = await runBench({
+      interviewer: script.model,
+      client: async () => ({ text: 'About 80', costUsd: 0 }),
+      standIn: await bakery(),
+      firstSession: 2,
+      setAside: [1],
+      maxQuestions: 10,
+      budgetUsd: 1,
+    })
+    expect(result).toMatchObject({ finished: true, reviews: client_asked_to_stop ? 0 : 1 })
+    expect(result.transcript).toHaveLength(client_asked_to_stop ? 1 : 2)
+    expect(result.state.items).toMatchObject(
+      client_asked_to_stop ? [{ kind: 'question', text: 'How do orders arrive?', closed: false }] : [],
+    )
+  })
+
   it('isn’t finished, and spends no more, when its budget goes before they come back', async () => {
     const script = scripted()
     script.say(

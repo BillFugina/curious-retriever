@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { TRPCError } from '@trpc/server'
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, notExists, or, sql, sum } from 'drizzle-orm'
 import type { z } from 'zod'
@@ -328,7 +329,8 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
   if (spent && !back && !row.ending) return { ...names, stage: 'budget' }
   const { session, asked } = await latest(deps, projectId)
   if (!session) return intro()
-  const current = back ? fresh(session) && waiting.shift() : onScreen(session, asked)
+  // One that is ending with nothing waiting was cut short, and coming back ends it.
+  const current = back ? fresh(session) && waiting.shift() : !row.ending && onScreen(session, asked)
   if (!current) return { ...names, stage: 'paused' }
   const state = await loadState(deps, project)
   const files = await filesFor(deps, projectId, [current, ...waiting])
@@ -611,9 +613,12 @@ async function takeTurn(
     console.error('[interview]', error.message)
     await spend(deps, project.id, error.costUsd)
     // It may be one of the late answers that can't be taken in, and it would go along with every turn from now on.
-    // Only a file can be unreadable. One left open has nothing of theirs.
-    const unreadable = error.reason === 'unreadable'
-    const theirs = late.filter((e) => (unreadable ? lateFiles.some((f) => f.number === e.number) : e.draft || e.choice))
+    // Only a file can be unreadable, and one with this answer comes first. One left open has nothing of theirs.
+    const suspect = (e: Exchange) =>
+      error.reason === 'unreadable'
+        ? !files.length && lateFiles.some((f) => f.number === e.number)
+        : Boolean(e.draft || e.choice)
+    const theirs = late.filter(suspect)
     if (error.reason !== 'broken' && theirs.length) {
       await giveBack(deps, project.id, theirs)
       throw refuse(
@@ -621,59 +626,59 @@ async function takeTurn(
       )
     }
     throw error.reason === 'refused'
-      ? refuse('The interviewer couldn’t respond to that. Try putting it another way.')
+      ? new TRPCError({
+          code: 'BAD_REQUEST',
+          message: 'The interviewer couldn’t respond to that. Try putting it another way.',
+          cause: error,
+        })
       : new TRPCError({
           code: 'INTERNAL_SERVER_ERROR',
           message: files.length
             ? 'Try again. If it keeps happening, take the file off.'
             : 'Check your connection and try again.',
+          cause: error,
         })
   }
   await spend(deps, project.id, turn.costUsd)
 
   const nextNumber = asked ? asked.number + 1 : 1
   const pending = turn.pending && { ...turn.pending, number: nextNumber }
-  let sessionId = reply?.session.id
-  if (!sessionId) {
-    const opened = deps.db.$with('opened').as(
-      deps.db
-        .insert(interviewSession)
-        .values({ projectId: project.id, number, version: versionOf(deps.model, context, systemFor(project)) })
-        .returning({ id: interviewSession.id }),
-    )
-    // Together, or being cut off in between would leave the question behind in the old session, neither answered nor set aside.
-    const [created] =
-      asked && said
-        ? await deps.db
-            .with(opened)
-            .update(exchange)
-            .set(settled(said.answer))
-            .where(theQuestion(project.id, asked.number))
-            .returning({ id: sql<string>`(select id from opened)` })
-        : await deps.db.with(opened).select({ id: opened.id }).from(opened)
-    sessionId = created!.id
-  }
-  // The history holds the references, not the files. One statement, so it is all there or none of it.
+  const sessionId = reply?.session.id ?? randomUUID()
+  const now = { pending, lastActivityAt: new Date() }
+  const version = versionOf(deps.model, context, systemFor(project))
+  const opened = deps.db.$with('opened').as(
+    reply
+      ? deps.db
+          .update(interviewSession)
+          .set({ ...now, answers: sql`${interviewSession.answers} + 1` })
+          .where(eq(interviewSession.id, sessionId))
+          .returning({ id: interviewSession.id })
+      : deps.db
+          .insert(interviewSession)
+          .values({ ...now, id: sessionId, projectId: project.id, number, version })
+          .returning({ id: interviewSession.id }),
+  )
+  // The history holds the references, not the files.
   const added = [message, ...turn.added.slice(1)]
-  await deps.db
-    .insert(interviewMessage)
-    .values(added.map((payload, i) => ({ sessionId, seq: history.length + i, payload })))
-  await deps.db
-    .update(interviewSession)
-    .set({
-      pending,
-      lastActivityAt: new Date(),
-      answers: sql`${interviewSession.answers} + ${reply ? 1 : 0}`,
-    })
-    .where(eq(interviewSession.id, sessionId))
+  const heard = deps.db.$with('heard').as(
+    deps.db
+      .insert(interviewMessage)
+      .values(added.map((payload, i) => ({ sessionId, seq: history.length + i, payload })))
+      .returning({ seq: interviewMessage.seq }),
+  )
+  // One statement, so the interviewer has heard of the question on screen exactly when it is settled. Cut off
+  // before this, it is still on screen with what they typed. After it, the next visit goes on from there.
+  const stored = deps.db.with(opened, heard)
+  if (asked && said) {
+    await stored.update(exchange).set(settled(said.answer)).where(theQuestion(project.id, asked.number))
+  } else {
+    await stored.select({ id: opened.id }).from(opened)
+  }
   await saveState(deps, project.id, turn.state)
   if (counted) await countReview(deps, project.id, counted)
   // Only now that the history has them. Cut off before this, the interviewer hears them twice, not never.
   if (late.length) {
     await deps.db.update(exchange).set({ late: '', draft: '', choice: '' }).where(theQuestions(project.id, late))
-  }
-  if (reply && asked && said) {
-    await deps.db.update(exchange).set(settled(said.answer)).where(theQuestion(project.id, asked.number))
   }
   if (turn.ask) {
     // Before the question, so one that is set aside later isn't taken for the end.
@@ -750,7 +755,15 @@ async function wrapUp(deps: Deps & { model: Model }, project: Project, row: Row,
   const waiting = await waitingAside(deps, project.id)
   const trial = Boolean(project.trial)
   if (waiting.length || !(row.ending || (trial && spent))) return
-  if (row.ending === 'covered' && !trial && !spent) return takeTurn(deps, project)
+  if (row.ending === 'covered' && !trial && !spent) {
+    try {
+      return await takeTurn(deps, project)
+    } catch (error) {
+      // Nothing is left to change and send again, so it would never get past this. It has every answer but this turn.
+      const { cause } = error as TRPCError
+      if (!(cause instanceof TurnFailed) || cause.reason === 'broken') throw error
+    }
+  }
   await end(deps, project, row.closing || CLOSING)
 }
 
@@ -923,7 +936,18 @@ export function answer(deps: Deps, clientId: string, projectId: string, input: z
     if (!input.skipped && project.trial && text.length > TRIAL_ANSWER_LIMIT) {
       throw refuse(`Keep it under ${TRIAL_ANSWER_LIMIT} characters.`)
     }
-    const typed = { draft: input.text, choice: input.choice }
+    // A page from before questions could be set aside doesn't say which files it shows. When it skips, it sends blanks.
+    const { draft, choice } = question
+    const typed =
+      input.skipped && !input.files && !text ? { draft, choice } : { draft: input.text, choice: input.choice }
+    // Sending takes the files along, so they have to be the ones on the page.
+    if (!input.skipped && input.files) {
+      const seen = input.files
+      const files = await filesFor(deps, projectId, [question])
+      if (files.some((f) => !seen.includes(f.id))) {
+        throw refuse('There’s a file here now that you hadn’t seen, maybe from another tab. Look again first.')
+      }
+    }
     if (question.setAsideAt) {
       if (input.skipped) {
         // Only a page from before questions could be set aside offers this for one that has come back.
@@ -946,9 +970,11 @@ export function answer(deps: Deps, clientId: string, projectId: string, input: z
       if (text) throw refuse('That question has moved on.')
       return
     }
-    // The last question of a trial needs no next one, so this is kept without a call.
-    if (project.trial && asked.number >= TRIAL_QUESTIONS) {
-      const ending = { ending: 'covered' as const, closing: TRIAL_CLOSING }
+    // The last question of a trial needs no next one, so this is kept without a call. Nor does one from a tab still
+    // showing it when they had said they were done, but that was cut short.
+    if (row.ending || (project.trial && asked.number >= TRIAL_QUESTIONS)) {
+      const { ending: why, closing } = row
+      const ending = why ? { ending: why, closing } : { ending: 'covered' as const, closing: TRIAL_CLOSING }
       const over = deps.db
         .$with('over')
         .as(
@@ -1061,16 +1087,20 @@ export async function pause(deps: Deps, clientId: string, projectId: string, typ
 
 /**
  * The client says they're done. What wasn't covered stays open. No model call,
- * so it always works. `setAside` is what they were told would be left open. An
- * older page doesn't say.
+ * so it always works. `setAside` is what they were told would be left open,
+ * and deleted. An older page tells them nothing of the kind.
  */
 export async function finish(deps: Deps, clientId: string, projectId: string, setAside?: number[]) {
   const project = await clientProject(deps.db, clientId, projectId)
   await alone(deps, projectId, async (row) => {
     // A second press must leave a question the owner has added since for the next round.
     if (row.status !== 'open') return
-    if (setAside && (await waitingAside(deps, projectId)).some((q) => !setAside.includes(q.number))) {
-      throw refuse('You set something aside since, maybe in another tab. Look again first.')
+    if ((await waitingAside(deps, projectId)).some((q) => !setAside?.includes(q.number))) {
+      throw refuse(
+        setAside
+          ? 'You set something aside since, maybe in another tab. Look again first.'
+          : 'You set something aside. Reload this page to see it before you finish.',
+      )
     }
     await end(deps, project, CLOSING)
   })

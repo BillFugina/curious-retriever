@@ -103,6 +103,7 @@ export async function runBench(options: Options): Promise<Result> {
   let session = 0
   let costUsd = 0
   let closing = ''
+  let clientStopped = false
   let stopped = 'the interviewer finished'
   let reviews = 0
   let reviewedAnswers = 0
@@ -135,6 +136,7 @@ export async function runBench(options: Options): Promise<Result> {
     pending = turn.pending
     ask = turn.ask
     closing = turn.closing ?? ''
+    clientStopped = turn.stopped
     costUsd += turn.costUsd
   }
 
@@ -161,7 +163,7 @@ export async function runBench(options: Options): Promise<Result> {
         wrappingUp: Boolean(cameBackTo),
       }),
     }
-    const review = (latest: State) => (found ? Promise.resolve(null) : readBack('ending', latest))
+    const review = (latest: State) => (found || waiting.length ? Promise.resolve(null) : readBack('ending', latest))
     apply(await runTurn(interviewer, { history, message, state, review }))
   }
 
@@ -203,11 +205,17 @@ export async function runBench(options: Options): Promise<Result> {
       }
       // As in the app, it isn't the end while something is set aside.
       const review = (latest: State) => (waiting.length ? Promise.resolve(null) : readBack('ending', latest))
-      const turn = await runTurn(interviewer, { history, message, state, review })
-      apply(turn)
+      apply(await runTurn(interviewer, { history, message, state, review }))
       if (ask && session === 1 && asked === options.firstSession) await open()
+      if (ask || !waiting.length) continue
       // A client who asked to stop leaves them open.
-      if (ask || !waiting.length || turn.stopped) continue
+      if (clientStopped) {
+        for (const { topicRef, question } of waiting) {
+          const ref = `f${state.items.length + 1}`
+          state.items.push({ ref, topicRef, kind: 'question', text: question, priority: '', closed: false })
+        }
+        continue
+      }
       // It isn't finished until these are gone through.
       closing = ''
       const cameBack: Exchange[] = []

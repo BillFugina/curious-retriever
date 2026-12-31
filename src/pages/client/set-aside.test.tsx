@@ -325,6 +325,38 @@ describe('a question the client sets aside', () => {
     expect(heading()).toBe('Your answers are saved')
   })
 
+  it('can be left open after its words are taken out here, once they say so', async () => {
+    await oneAside()
+    await press('Set aside (1)')
+    await press(/How do orders arrive/)
+    await press('By phone')
+    await type('')
+    await press('I still don’t know')
+    await press('Yes, leave it open')
+    expect(sent.at(-1)!.input.sure).toBe(true)
+    expect(q(1).answer).toBe('Left open')
+  })
+
+  it('says when words couldn’t be saved on the way to another question, until they are', async () => {
+    await oneAside()
+    await type('Bob does')
+    refused = ['client.keep']
+    await press('Set aside (1)')
+    expect(box.textContent).toContain('What you typed isn’t saved yet')
+    refused = []
+    await press('Back to my question')
+    expect(field().value).toBe('Bob does')
+    expect(box.textContent).not.toContain('isn’t saved yet')
+  })
+
+  it('goes with the names of the files on the page', async () => {
+    questions[0]!.files = [{ id: 'f', name: 'slip.csv' }]
+    await visit()
+    await type('About forty')
+    await press('Next question')
+    expect(sent.at(-1)!.input.answer).toMatchObject({ files: ['f'] })
+  })
+
   it('says so when what they sent couldn’t be read', async () => {
     await oneAside()
     Object.assign(q(1), { returned: true, files: [{ id: 'f', name: 'locked.pdf' }] })

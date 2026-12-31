@@ -284,7 +284,12 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
   const [look, setLook] = useState<'now' | 'list' | number>('now')
   /** They said they're done, and are going through what they set aside first. */
   const [finishing, setFinishing] = useState(false)
-  const keep = useMutation({ mutationFn: typed.save, ...step, onSuccess: (next) => next && step.onSuccess(next) })
+  const keep = useMutation({
+    ...step,
+    // The question on screen, so a failure is forgotten once they are past it.
+    mutationFn: (_: number) => typed.save(),
+    onSuccess: (next) => next && step.onSuccess(next),
+  })
   const pause = useMutation({
     ...step,
     mutationFn: async () => {
@@ -306,7 +311,7 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
   useStartAtTop(String(look))
 
   const go = (to: typeof look) => {
-    keep.mutate()
+    keep.mutate(view.number)
     setLook(to)
   }
   const goThrough = () => {
@@ -318,7 +323,11 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
       Save and exit
     </Button>
   )
-  const problem = why(pause.error)
+  const problem =
+    why(pause.error) ??
+    (keep.error && keep.variables === view.number && typed.unsaved
+      ? `What you typed isn’t saved yet, but it’s still here. ${why(keep.error)}`
+      : undefined)
 
   // They asked to stop, so going through these is up to them.
   if (back === 'stopped' && !finishing) {
@@ -332,7 +341,7 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
     )
   }
   if (look === 'list') {
-    return <SetAsideList questions={setAside} typed={typed} open={go} back={() => go('now')} />
+    return <SetAsideList questions={setAside} typed={typed} problem={problem} open={go} back={() => go('now')} />
   }
   if (finishing && !back && !setAside.length) {
     return (
@@ -425,8 +434,10 @@ function Asking({
     if (!skipped && !choice && !text.trim()) return setMissing(true)
     setMissing(false)
     typed.sending(number)
-    answer.mutate({ id, answer: { question: number, text, choice, skipped } })
+    answer.mutate({ id, answer: { question: number, text, choice, skipped, files: asked.files.map((f) => f.id) } })
   }
+  /** Here or as last saved. */
+  const somethingHere = choice || text || asked.choice || asked.draft || asked.files.length > 0
   const giveUp = () => {
     typed.sending(number)
     leaveOpen.mutate({ id, question: number, sure })
@@ -551,7 +562,7 @@ function Asking({
             variant="link"
             disabled={busy}
             // Only what would be deleted needs a second press.
-            onClick={() => (choice || text.trim() || asked.files.length ? setSure(true) : giveUp())}
+            onClick={() => (somethingHere ? setSure(true) : giveUp())}
           >
             I still don’t know
           </Button>

@@ -1,6 +1,6 @@
 import type { inferRouterOutputs } from '@trpc/server'
 import { useState } from 'react'
-import { Screen } from '@/components/screen'
+import { ErrorNote, Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { api, errorCode } from '@/lib/trpc'
 import type { AppRouter } from '../../../server/router'
@@ -74,6 +74,7 @@ export function useTyped(id: string, view: View) {
       }
       return next
     },
+    unsaved: Object.keys(typed).length > 0,
     /** Typed for a question that has since been answered in another tab, or replaced. */
     stranded:
       view.stage === 'question'
@@ -108,11 +109,13 @@ export function Stranded({ typed }: { typed: TypedWords }) {
 export function SetAsideList({
   questions,
   typed,
+  problem,
   open,
   back,
 }: {
   questions: Asked[]
   typed: TypedWords
+  problem?: string
   open: (number: number) => void
   back: () => void
 }) {
@@ -126,6 +129,7 @@ export function SetAsideList({
         </Button>
       }
     >
+      <ErrorNote message={problem} />
       <ul className="flex flex-col gap-2.5">
         {questions.map((q, i) => {
           const { choice, draft } = typed.of(q)
