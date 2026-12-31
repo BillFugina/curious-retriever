@@ -6,8 +6,10 @@ test('a page that fails shows a plain message and a way back', async ({ page, pa
   const seeded = await readyToSign()
   await signInAsOwner(page)
 
-  // A project's name arrives as something that can't be drawn, keyed by the client's address.
-  // React's own message for that repeats the key, so the address is in the error.
+  // A project's name arrives as something that can't be drawn, keyed by the client's address. React's
+  // own message for that repeats the key, so the address is in the error. The production build encodes
+  // it there, so what's looked for is the part before the "@", which is left as it is.
+  const secret = seeded.clientEmail.split('@')[0]!
   const lists = (url: URL) => url.pathname.includes('owner.projects')
   await page.route(lists, async (route) => {
     const response = await route.fetch()
@@ -19,8 +21,8 @@ test('a page that fails shows a plain message and a way back', async ({ page, pa
   await page.reload()
 
   await expect(heading(page, 'Something went wrong')).toBeVisible()
-  await expect(page.locator('body')).not.toContainText(seeded.clientEmail)
-  await expect(page.locator('body')).not.toContainText('Objects are not valid')
+  await expect(page.locator('body')).not.toContainText(secret)
+  await expect(page.locator('body')).not.toContainText('react.dev/errors')
   await picture(page, 'error')
 
   await page.unroute(lists)

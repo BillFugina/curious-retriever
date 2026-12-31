@@ -26,7 +26,16 @@ test('a list of changes shows the client’s ranked list and what stays', async 
   const seeded = await changesToCheck()
   await openInvitation(page, seeded)
   await expect(heading(page, 'Your changes, most important first')).toBeVisible()
-  await expect(page.getByText('Send a text the day before a tool is due.')).toBeVisible()
+  // In the order it was written, which is the client's to change.
+  const ranked = page.locator('ol > li')
+  await expect(ranked).toContainText([
+    'The due date should show on the loan',
+    'Send a text the day before a tool is due.',
+    'Search should find a tool',
+    'Let a member reserve a tool',
+  ])
+  await expect(page.getByRole('heading', { name: 'Keep as it is' })).toBeVisible()
+  await expect(page.getByText('Adding a new tool takes a few taps.')).toBeVisible()
   await picture(page, 'change-list')
   await page.getByRole('button', { name: 'Yes, that’s my list' }).click()
   await expect(heading(page, 'You’ve confirmed your list')).toBeVisible()
