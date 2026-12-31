@@ -140,6 +140,15 @@ npm run lint && npm run format:check && npm run typecheck && npm test && npm run
 
 The sign-in tests need Postgres in `DATABASE_URL` and empty its tables, so point it at a throwaway database. They are skipped without one.
 
+### Browser tests
+
+```sh
+npx playwright install chromium   # once
+E2E_DATABASE_URL=postgres://localhost:5432/retriever_browser npm run test:browser
+```
+
+They build the app and drive it in Chromium at phone and laptop widths, with a stand-in for the model (`e2e/stand-in.ts`), so they need no key and cost nothing. They erase every table, so `E2E_DATABASE_URL` must be a throwaway database on this computer, with `browser` or `e2e` in its name. Ports 3101, 4117 and 4173 must be free. CI runs them on every pull request and keeps the pictures they take (`screenshots/`).
+
 ## Alerts
 
 - The owner is emailed when there are questions or disagreements to answer, when a document is ready for sign-off, and when a client has been quiet for 7 days.

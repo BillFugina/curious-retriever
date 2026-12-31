@@ -2,3 +2,5 @@ dist
 drizzle
 package-lock.json
 bench/out
+test-results
+playwright-report

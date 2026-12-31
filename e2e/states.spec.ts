@@ -1,0 +1,81 @@
+import { expect, heading, openInvitation, picture, signInAsOwner, test } from './fixtures.js'
+import { beingChecked, changesToCheck, DRAFT, readyToSign, withDraft } from './seed.js'
+
+/** The seeded states the two paths don't pass through. */
+
+test('an interview opens with what was typed and not sent', async ({ page }) => {
+  await openInvitation(page, await withDraft())
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('textbox', { name: 'Your answer' })).toHaveValue(DRAFT)
+  await picture(page, 'question-with-draft')
+})
+
+test('a long document being checked opens at the next part, and takes a correction', async ({ page }) => {
+  await openInvitation(page, await beingChecked())
+  await expect(page.getByText('Checking what we wrote: part 5 of 10')).toBeVisible()
+  await expect(heading(page, 'What the app must do')).toBeVisible()
+  await picture(page, 'document-review')
+
+  await page.getByRole('button', { name: 'Something’s wrong or missing' }).click()
+  await page.getByRole('textbox', { name: 'What’s wrong or missing?' }).fill('Print a label for each tool.')
+  await page.getByRole('button', { name: 'Update this part' }).click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Print a label for each tool.' })).toBeVisible()
+})
+
+test('a list of changes shows the client’s ranked list and what stays', async ({ page }) => {
+  const seeded = await changesToCheck()
+  await openInvitation(page, seeded)
+  await expect(heading(page, 'Your changes, most important first')).toBeVisible()
+  // In the order it was written, which is the client's to change.
+  const ranked = page.locator('ol > li')
+  await expect(ranked).toContainText([
+    'The due date should show on the loan',
+    'Send a text the day before a tool is due.',
+    'Search should find a tool',
+    'Let a member reserve a tool',
+  ])
+  await expect(page.getByRole('heading', { name: 'Keep as it is' })).toBeVisible()
+  await expect(page.getByText('Adding a new tool takes a few taps.')).toBeVisible()
+  await picture(page, 'change-list')
+  await page.getByRole('button', { name: 'Yes, that’s my list' }).click()
+  await expect(heading(page, 'You’ve confirmed your list')).toBeVisible()
+})
+
+test('the public pages draw, and the owner’s view of seeded projects', async ({ page }) => {
+  // Each by its own title: the error screen and the loading one have headings too.
+  for (const [path, title, name] of [
+    ['/', 'Get your software idea written down', 'front-page'],
+    ['/example', 'Rosa’s bakery orders', 'example'],
+    // Trials are off until the owner switches them on.
+    ['/try', 'Trials are closed right now', 'try'],
+  ] as const) {
+    await page.goto(path)
+    await expect(heading(page, title)).toBeVisible()
+    await picture(page, name)
+  }
+  const seeded = await withDraft()
+  await signInAsOwner(page)
+  await page.getByRole('link', { name: seeded.name }).click()
+  await expect(heading(page, seeded.name)).toBeVisible()
+  await picture(page, 'project-interview-open')
+  await page.getByRole('link', { name: 'Setup', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Topics to cover' })).toBeVisible()
+  await picture(page, 'project-setup')
+  // What a client hasn't sent is theirs.
+  await page.getByRole('link', { name: 'Transcript', exact: true }).click()
+  await expect(page.getByText('Not answered yet')).toBeVisible()
+  await expect(page.getByText(DRAFT)).toHaveCount(0)
+
+  // The other shapes a project can take, each on its own page.
+  for (const [make, shows, name] of [
+    [beingChecked, 'Your client has checked 4 of 10 parts.', 'owner-document-being-checked'],
+    [readyToSign, 'Your client has checked every part.', 'owner-ready-to-sign'],
+    [changesToCheck, 'Your client hasn’t confirmed it yet.', 'owner-list-of-changes'],
+  ] as const) {
+    const other = await make()
+    await page.goto(`/projects/${other.id}`)
+    await expect(heading(page, other.name)).toBeVisible()
+    await expect(page.getByText(shows)).toBeVisible()
+    await picture(page, name)
+  }
+})
