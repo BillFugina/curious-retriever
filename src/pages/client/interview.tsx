@@ -10,6 +10,7 @@ import { ACCEPTED_FILES, readPicked } from '@/lib/read-file'
 import { useStartAtTop } from '@/lib/start-at-top'
 import { newer, why } from '@/lib/steps'
 import { api, trpc } from '@/lib/trpc'
+import { useSaved } from '@/lib/use-saved'
 import { Review } from '@/pages/client/review'
 import {
   howMany,
@@ -203,13 +204,26 @@ function AppToday({ lines }: { lines: ShownLine[] }) {
   )
 }
 
-function Waiting({ saved, aside, last }: { saved?: string; aside?: string; last?: boolean }) {
+/** `sending` is the answer on its way, and `saved` that the server has it. */
+function Waiting({
+  sending,
+  saved,
+  aside,
+  last,
+}: {
+  sending?: string
+  saved?: boolean
+  aside?: string
+  last?: boolean
+}) {
   return (
     <Screen title={last ? 'One moment…' : 'Fetching your next question…'} dog="small">
-      {saved && (
+      {sending && (
         <div className="rounded-control bg-track/40 px-4.5 py-3.5">
-          <p className="text-sm text-muted-foreground">Your answer, saved</p>
-          <p className="max-h-40 overflow-y-auto font-semibold break-words whitespace-pre-wrap">{saved}</p>
+          <p aria-live="polite" className="text-sm text-muted-foreground">
+            {saved ? 'Your answer, saved' : 'Sending your answer…'}
+          </p>
+          <p className="max-h-40 overflow-y-auto font-semibold break-words whitespace-pre-wrap">{sending}</p>
         </div>
       )}
       {aside && (
@@ -451,6 +465,9 @@ function Asking({
   }
 
   const setting = answer.variables?.answer.skipped
+  /** The answer on its way, if it is one. Setting a question aside sends none. */
+  const onItsWay = answer.isPending && !setting ? answer.variables.answer : undefined
+  const saved = useSaved(id, onItsWay, answer.submittedAt)
   const pending = answer.isPending || leaveOpen.isPending
   /** Until a file is in, or off, it isn't settled what would be sent. */
   const [filing, setFiling] = useState(false)
@@ -461,7 +478,8 @@ function Asking({
     : !view.trial || number < TRIAL_QUESTIONS || (last && !setting)
   if (pending && wait) {
     if (answer.isPending && setting) return <Waiting aside={asked.question} />
-    return <Waiting last={last} saved={answer.isPending ? [choice, text].filter(Boolean).join('\n') : undefined} />
+    const sending = answer.isPending ? [choice, text].filter(Boolean).join('\n') : undefined
+    return <Waiting last={last} sending={sending} saved={saved} />
   }
 
   return (

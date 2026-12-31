@@ -1177,6 +1177,19 @@ async function keepTyped(deps: Deps, projectId: string, { question, draft, choic
     )
 }
 
+/**
+ * What is stored for one question, so a page can tell whether its answer is in
+ * yet: `answer` stores the words before it calls the model, and replies after.
+ */
+export async function stored(deps: Deps, clientId: string, projectId: string, number: number) {
+  await clientProject(deps.db, clientId, projectId)
+  const [found] = await deps.db
+    .select({ draft: exchange.draft, choice: exchange.choice, answer: exchange.answer })
+    .from(exchange)
+    .where(theQuestion(projectId, number))
+  return found ?? null
+}
+
 /** Keeps what is typed for a question while they look at another one. */
 export async function keep(deps: Deps, clientId: string, projectId: string, typed: Typed) {
   await clientProject(deps.db, clientId, projectId)

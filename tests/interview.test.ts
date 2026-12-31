@@ -214,6 +214,42 @@ describe.skipIf(!url)('the client’s interview', () => {
     expect(JSON.stringify(view)).not.toContain('sourdough')
   })
 
+  it('can say what is stored while the interviewer is still thinking', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    expect(await bob.client.stored({ id, question: 1 })).toEqual({ draft: '', choice: '', answer: null })
+
+    // Holds the model's reply until the look has been had.
+    const { respond } = script.model
+    let reached = () => {}
+    let release = () => {}
+    const thinking = new Promise<void>((resolve) => (reached = resolve))
+    const held = new Promise<void>((resolve) => (release = resolve))
+    script.model.respond = async (request) => {
+      reached()
+      await held
+      return respond(request)
+    }
+    script.say(reply([ask('Who answers?')]))
+    const sending = bob.client.answer({ id, answer: { question: 1, text: 'Mostly', choice: 'Phone', skipped: false } })
+    await thinking
+    expect(await bob.client.stored({ id, question: 1 })).toEqual({ draft: 'Mostly', choice: 'Phone', answer: null })
+
+    release()
+    await sending
+    expect(await bob.client.stored({ id, question: 1 })).toEqual({ draft: '', choice: '', answer: 'Phone\n\nMostly' })
+    expect(await bob.client.stored({ id, question: 9 })).toBeNull()
+  })
+
+  it('tells nobody else what is stored', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await bob.client.keep({ id, question: 1, draft: 'Half typed', choice: '' })
+    await invited(ANN, 'Ann’s')
+    const ann = await callerFor(ANN)
+    await expect(ann.client.stored({ id, question: 1 })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+  })
+
   it('keeps each interview to its own client', async () => {
     const id = await invited(BOB)
     await invited(ANN, 'Theatre seats')

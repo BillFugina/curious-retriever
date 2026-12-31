@@ -182,6 +182,9 @@ const clientRouter = router({
   start: protectedProcedure
     .input(byId)
     .mutation(({ ctx, input }) => thenAlert(ctx.deps, input.id, interviews.start(ctx.deps, ctx.user.id, input.id))),
+  stored: protectedProcedure
+    .input(byId.extend({ question: z.number().int().positive() }))
+    .query(({ ctx, input }) => interviews.stored(ctx.deps, ctx.user.id, input.id, input.question)),
   answer: protectedProcedure
     .input(byId.extend({ answer: answerInput }))
     .mutation(({ ctx, input }) =>
