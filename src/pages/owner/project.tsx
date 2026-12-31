@@ -28,14 +28,14 @@ const COLUMNS: Record<number, string> = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4:
 
 function Tabs({ tabs, on }: { tabs: readonly Tab[]; on: Tab }) {
   return (
-    <nav aria-label="Project" className={`grid max-w-[440px] border-b border-track ${COLUMNS[tabs.length]}`}>
+    <nav aria-label="Project" className={`grid max-w-[440px] border-b border-line ${COLUMNS[tabs.length]}`}>
       {tabs.map((tab) => (
         <Link
           key={tab}
           to={{ search: `?tab=${tab}` }}
           replace
           aria-current={tab === on ? 'page' : undefined}
-          className={`flex min-h-11 items-center justify-center border-b-3 outline-none focus-visible:ring-3 focus-visible:ring-ring ${
+          className={`flex min-h-11 items-center justify-center border-b-3 ${
             tab === on ? 'border-ring font-extrabold' : 'border-transparent font-semibold text-muted-foreground'
           }`}
         >

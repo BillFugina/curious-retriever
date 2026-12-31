@@ -93,7 +93,7 @@ export function Ask() {
         <Section title="Waiting to be asked">
           <ul className="flex flex-col gap-2.5">
             {waiting.map((question) => (
-              <li key={question.id} className="rounded-control border-2 border-input px-4 pt-3 pb-1">
+              <li key={question.id} className="rounded-control border-[1.5px] border-line bg-paper px-4 pt-3 pb-1">
                 <p className="leading-6 break-words whitespace-pre-wrap">{question.text}</p>
                 <Remove
                   what={question.text}

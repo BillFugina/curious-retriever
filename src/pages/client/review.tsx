@@ -2,7 +2,8 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { LoadProblem } from '@/components/load-problem'
 import { PartLines } from '@/components/part-lines'
-import { ErrorNote, Screen } from '@/components/screen'
+import { ErrorNote, Screen, Title } from '@/components/screen'
+import { Sheet } from '@/components/sheet'
 import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
 import { newer } from '@/lib/steps'
@@ -131,7 +132,7 @@ function Progress({ parts, at }: { parts: Part[]; at: PartKey }) {
         className="flex gap-1"
       >
         {parts.map((p) => (
-          <div key={p.key} className={`h-1.5 flex-1 rounded-full ${done(p) ? 'bg-ring' : 'bg-track'}`} />
+          <div key={p.key} className={`h-2 flex-1 rounded-full ${done(p) ? 'bg-ring' : 'bg-track'}`} />
         ))}
       </div>
       <p className="text-sm text-muted-foreground">
@@ -181,18 +182,11 @@ function Checking({
     return <Working title={`Updating “${partTitle(key)}”…`} note="This can take a minute." saved={words} />
   }
 
+  /** Nothing typed or on its way would be lost by looking at another part. */
+  const settled = !correction.open && !correction.save.isPending && !check.isPending
   return (
     <Screen
-      title={partTitle(part.key)}
-      hint={
-        correction.open
-          ? changed && 'We changed what’s marked below.'
-          : view.signedOff
-            ? `${view.ownerName} has signed it off.`
-            : changed
-              ? 'We changed what’s marked below. Is it right now?'
-              : 'This is what we wrote down from your answers. Is it right, and is anything missing?'
-      }
+      wide
       action={
         correction.tooLate ? (
           <SignOut />
@@ -202,47 +196,102 @@ function Checking({
           </Button>
         )
       }
-      above={<Progress parts={view.parts} at={part.key} />}
     >
-      <PartLines lines={part.lines} />
-      {also.length > 0 && (
-        <p role="status" className="leading-6">
-          We also changed {also.map((p) => `“${partTitle(p.key)}”`).join(', ')}. Please check again.
-        </p>
-      )}
-      <ErrorNote message={correction.error ?? check.error?.message} />
-      <CorrectionStatus correction={correction} />
-      {correction.open ? (
-        <CorrectionForm
-          correction={correction}
-          ownerName={view.ownerName}
-          action="Update this part"
-          send={() => correction.send()}
-        />
-      ) : view.signedOff ? (
-        toOthers
-      ) : part.draft ? (
-        <div className="flex flex-col gap-2">
-          <KeptCorrection correction={correction} start={start} />
-          {part.checked && toOthers}
-        </div>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {!part.checked && (
-            <Button
-              disabled={check.isPending}
-              onClick={() => check.mutate({ ...which, revision: part.revision }, { onSuccess: () => open(null) })}
-            >
-              {check.isPending ? 'Saving…' : 'Yes, that’s right'}
-            </Button>
+      <div className="mt-3 flex flex-col lg:mt-6 lg:flex-row lg:items-start lg:gap-12">
+        <Parts parts={view.parts} at={part.key} disabled={!settled} open={open} />
+        <div className="flex min-w-0 flex-col gap-4.5 lg:max-w-[640px] lg:flex-1">
+          <Progress parts={view.parts} at={part.key} />
+          <Sheet>
+            <Title
+              title={partTitle(part.key)}
+              hint={
+                correction.open
+                  ? changed && 'We changed what’s marked below.'
+                  : view.signedOff
+                    ? `${view.ownerName} has signed it off.`
+                    : changed
+                      ? 'We changed what’s marked below. Is it right now?'
+                      : 'This is what we wrote down from your answers. Is it right, and is anything missing?'
+              }
+            />
+            <PartLines lines={part.lines} />
+          </Sheet>
+          {also.length > 0 && (
+            <p role="status" className="leading-6">
+              We also changed {also.map((p) => `“${partTitle(p.key)}”`).join(', ')}. Please check again.
+            </p>
           )}
-          <Button variant="link" autoFocus={correction.said !== null} disabled={check.isPending} onClick={start}>
-            Something’s wrong or missing
-          </Button>
-          {part.checked && toOthers}
+          <ErrorNote message={correction.error ?? check.error?.message} />
+          <CorrectionStatus correction={correction} />
+          {correction.open ? (
+            <CorrectionForm
+              correction={correction}
+              ownerName={view.ownerName}
+              action="Update this part"
+              send={() => correction.send()}
+            />
+          ) : view.signedOff ? (
+            toOthers
+          ) : part.draft ? (
+            <div className="flex flex-col gap-2">
+              <KeptCorrection correction={correction} start={start} />
+              {part.checked && toOthers}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {!part.checked && (
+                <Button
+                  disabled={check.isPending}
+                  onClick={() => check.mutate({ ...which, revision: part.revision }, { onSuccess: () => open(null) })}
+                >
+                  {check.isPending ? 'Saving…' : 'Yes, that’s right'}
+                </Button>
+              )}
+              <Button variant="link" autoFocus={correction.said !== null} disabled={check.isPending} onClick={start}>
+                Something’s wrong or missing
+              </Button>
+              {part.checked && toOthers}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </Screen>
+  )
+}
+
+/** On a laptop, every part down the side, to go to any of them. */
+function Parts({
+  parts,
+  at,
+  disabled,
+  open,
+}: {
+  parts: Part[]
+  at: PartKey
+  disabled: boolean
+  open: (key: PartKey) => void
+}) {
+  return (
+    <nav aria-label="Parts" className="hidden w-[300px] shrink-0 flex-col lg:flex">
+      {parts.map((p) => (
+        <button
+          key={p.key}
+          type="button"
+          disabled={disabled}
+          aria-current={p.key === at ? 'step' : undefined}
+          onClick={() => open(p.key)}
+          className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-[10px] border-[1.5px] border-transparent px-3 text-left font-semibold disabled:cursor-default aria-[current]:border-line aria-[current]:bg-paper aria-[current]:font-extrabold"
+        >
+          <span>{partTitle(p.key)}</span>
+          {p.checked && !p.draft && (
+            <span className="font-extrabold text-link">
+              <span aria-hidden="true">✓</span>
+              <span className="sr-only">checked</span>
+            </span>
+          )}
+        </button>
+      ))}
+    </nav>
   )
 }
 
@@ -268,22 +317,24 @@ function AllChecked({ view, open }: { view: Written; open: (key: PartKey) => voi
       }
       action={<SignOut />}
     >
-      <ul>
-        {parts.map((p) => (
-          <li key={p.key} className="border-b border-track">
-            <button
-              type="button"
-              onClick={() => open(p.key)}
-              className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-sm text-left font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring"
-            >
-              <span>{partTitle(p.key)}</span>
-              <span className="text-[13px] font-bold text-link">
-                {p.draft && !signedOff ? 'Unfinished correction' : '✓ Checked'}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <Sheet className="gap-0 py-2 lg:py-3">
+        <ul>
+          {parts.map((p) => (
+            <li key={p.key} className="border-b border-line last:border-b-0">
+              <button
+                type="button"
+                onClick={() => open(p.key)}
+                className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-sm text-left font-semibold"
+              >
+                <span>{partTitle(p.key)}</span>
+                <span className="text-[13px] font-bold text-link">
+                  {p.draft && !signedOff ? 'Unfinished correction' : '✓ Checked'}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Sheet>
     </Screen>
   )
 }

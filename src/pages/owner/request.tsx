@@ -56,7 +56,7 @@ export function Request() {
         exchanges.map((e, i) => (
           <article key={i} className="flex flex-col gap-1.5">
             <h2 className="leading-6 font-bold break-words">{e.question}</h2>
-            <p className="rounded-control bg-track/40 px-3.5 py-2.5 leading-6 break-words whitespace-pre-wrap">
+            <p className="rounded-control bg-note px-3.5 py-2.5 leading-6 break-words whitespace-pre-wrap">
               {e.answer}
             </p>
           </article>

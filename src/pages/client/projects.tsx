@@ -25,7 +25,7 @@ export function ClientProjects() {
           <li key={item.id}>
             <Link
               to={`/interview/${item.id}`}
-              className="flex min-h-14 flex-col gap-1 rounded-control border-2 border-input px-4 py-3 break-words outline-none focus-visible:ring-3 focus-visible:ring-ring"
+              className="flex min-h-14 flex-col gap-1 rounded-control border-[1.5px] border-line bg-paper px-4 py-3 break-words"
             >
               <span className="text-[17px] leading-6 font-semibold">
                 {item.name || (item.kind === 'changes' ? 'Your app' : 'Your software project')}

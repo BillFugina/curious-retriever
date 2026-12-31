@@ -86,7 +86,7 @@ export function Connect() {
     <Screen title={`Let ${name} work for you?`} hint="It will act as you in Curious Retriever until you disconnect it.">
       <ul>
         {CAN.map((line) => (
-          <li key={line} className="flex gap-2.5 border-b border-track py-2.5 leading-6">
+          <li key={line} className="flex gap-2.5 border-b border-line py-2.5 leading-6">
             <span aria-hidden="true" className="font-extrabold text-link">
               ✓
             </span>

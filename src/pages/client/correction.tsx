@@ -232,7 +232,7 @@ export function CorrectionForm({
 
 function Kept({ title, words }: { title: string; words: string }) {
   return (
-    <div className="rounded-control bg-track/40 px-4.5 py-3.5">
+    <div className="rounded-control bg-note px-4.5 py-3.5">
       <h2 className="text-sm font-bold text-muted-foreground">{title}</h2>
       <p className="mt-1 max-h-40 overflow-y-auto leading-6 break-words whitespace-pre-wrap">{words}</p>
     </div>

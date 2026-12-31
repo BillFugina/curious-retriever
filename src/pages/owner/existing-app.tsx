@@ -100,7 +100,7 @@ function Sources({ id, app, onRead, back }: { id: string; app: App; onRead: () =
         {app.files.map((file) => (
           <div
             key={file.id}
-            className="flex flex-wrap items-center justify-between gap-x-4 rounded-control border-2 border-input px-4 py-1"
+            className="flex flex-wrap items-center justify-between gap-x-4 rounded-control border-[1.5px] border-line bg-paper px-4 py-1"
           >
             <span className="min-w-0 break-words">
               {file.name} · {size(file.size)}
@@ -116,7 +116,7 @@ function Sources({ id, app, onRead, back }: { id: string; app: App; onRead: () =
             </Button>
           </div>
         ))}
-        <label className="flex min-h-12 cursor-pointer items-center justify-center rounded-control border-2 border-dashed border-input font-bold text-link has-focus-visible:ring-3 has-focus-visible:ring-ring">
+        <label className="flex min-h-12 cursor-pointer items-center justify-center rounded-control border-2 border-dashed border-input font-bold text-link has-focus-visible:outline-3 has-focus-visible:outline-offset-3 has-focus-visible:outline-ring">
           {add.isPending ? 'Adding…' : 'Add a file'}
           <input
             type="file"
@@ -162,7 +162,7 @@ function Reading({ app }: { app: App }) {
       <Heading title="Reading what you gave" hint="This can take a few minutes. You can leave and come back." />
       <ul className="flex flex-col">
         {names.map((name) => (
-          <li key={name} className="border-b border-track py-2.5 leading-6 break-words">
+          <li key={name} className="border-b border-line py-2.5 leading-6 break-words">
             {name}
           </li>
         ))}
@@ -265,7 +265,7 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
             {summary.lines
               .filter((line) => line.section === section.key)
               .map((line) => (
-                <li key={line.id} className="border-b border-track">
+                <li key={line.id} className="border-b border-line">
                   {editing === line.id ? (
                     <LineForm
                       label="Change this line"
@@ -284,7 +284,7 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
                   ) : (
                     <button
                       type="button"
-                      className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 py-2 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring"
+                      className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 py-2 text-left"
                       onClick={() => setEditing(line.id)}
                     >
                       <span className="flex min-w-0 flex-col break-words">
@@ -318,7 +318,7 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
         </section>
       ))}
       {open.map((mismatch) => (
-        <div key={mismatch.id} className="flex flex-col gap-1 rounded-control bg-track/40 px-4 pt-3 pb-1">
+        <div key={mismatch.id} className="flex flex-col gap-1 rounded-control bg-note px-4 pt-3 pb-1">
           <p className="text-[13px] leading-5 font-extrabold text-link">These don’t match</p>
           <p className="leading-6 break-words">{mismatch.text}</p>
           <p className="leading-6 break-words text-muted-foreground">If it’s built, we add: “{mismatch.claim}”</p>

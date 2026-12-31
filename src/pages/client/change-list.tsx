@@ -20,7 +20,8 @@ import { CSS } from '@dnd-kit/utilities'
 import { useMutation } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { PartLines } from '@/components/part-lines'
-import { ErrorNote, Screen } from '@/components/screen'
+import { ErrorNote, Screen, Title } from '@/components/screen'
+import { Sheet } from '@/components/sheet'
 import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
 import { trpc } from '@/lib/trpc'
@@ -103,7 +104,7 @@ function Item({
       className={
         isDragging
           ? 'relative z-10 -mx-2 rounded-control border-2 border-ring bg-background px-1.5 py-1.5 shadow-lg'
-          : 'border-b border-track py-2'
+          : 'border-b border-line py-2'
       }
     >
       <div className="flex items-center gap-3">
@@ -119,7 +120,7 @@ function Item({
           aria-label={`Move number ${number}: ${line.text}`}
           aria-expanded={open}
           onClick={toggle}
-          className="flex size-11 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring"
+          className="flex size-11 shrink-0 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground"
         >
           <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
             {DOTS.map(({ x, y }) => (
@@ -201,7 +202,7 @@ function Fixed({ lines, focus }: { lines: Line[]; focus: boolean }) {
   return (
     <ol ref={list} tabIndex={-1} className="flex flex-col outline-none">
       {keyed(lines).map((item, i) => (
-        <li key={item.id} className="flex items-center gap-3 border-b border-track py-2">
+        <li key={item.id} className="flex items-center gap-3 border-b border-line py-2">
           <span aria-hidden="true" className={rank}>
             {i + 1}
           </span>
@@ -247,22 +248,6 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
 
   return (
     <Screen
-      title={
-        signedOff
-          ? `${ownerName} has signed it off`
-          : checked && !correction.draft
-            ? 'You’ve confirmed your list'
-            : 'Your changes, most important first'
-      }
-      hint={
-        signedOff
-          ? 'There’s nothing else to do here. You can still read your list.'
-          : correction.draft
-            ? `Finish your correction or delete it. ${ownerName} can’t sign this off until then.`
-            : checked
-              ? `${ownerName} reads it next. Until ${ownerName} signs it off, you can still move things or change them.`
-              : 'Drag an item by its dots to move it.'
-      }
       action={
         signedOff || (checked && !correction.open) ? (
           <SignOut />
@@ -273,24 +258,44 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
         )
       }
     >
-      {!lines.length ? (
-        <p className="leading-6 text-muted-foreground">No changes were noted.</p>
-      ) : signedOff ? (
-        // The button they closed the form with is gone, so the keyboard goes on from here.
-        <Fixed lines={lines} focus={correction.said !== null} />
-      ) : (
-        <Ranked lines={lines} move={move} />
-      )}
-      <p role="status" className="sr-only">
-        {said}
-      </p>
+      <Sheet>
+        <Title
+          title={
+            signedOff
+              ? `${ownerName} has signed it off`
+              : checked && !correction.draft
+                ? 'You’ve confirmed your list'
+                : 'Your changes, most important first'
+          }
+          hint={
+            signedOff
+              ? 'There’s nothing else to do here. You can still read your list.'
+              : correction.draft
+                ? `Finish your correction or delete it. ${ownerName} can’t sign this off until then.`
+                : checked
+                  ? `${ownerName} reads it next. Until ${ownerName} signs it off, you can still move things or change them.`
+                  : 'Drag an item by its dots to move it.'
+          }
+        />
+        {!lines.length ? (
+          <p className="leading-6 text-muted-foreground">No changes were noted.</p>
+        ) : signedOff ? (
+          // The button they closed the form with is gone, so the keyboard goes on from here.
+          <Fixed lines={lines} focus={correction.said !== null} />
+        ) : (
+          <Ranked lines={lines} move={move} />
+        )}
+        <p role="status" className="sr-only">
+          {said}
+        </p>
+        {others.map((part) => (
+          <section key={part.key} className="flex flex-col gap-2">
+            <h2 className="font-bold">{partTitle(part.key)}</h2>
+            <PartLines lines={part.lines} />
+          </section>
+        ))}
+      </Sheet>
       <CorrectionStatus correction={correction} />
-      {others.map((part) => (
-        <section key={part.key} className="flex flex-col gap-2">
-          <h2 className="font-bold">{partTitle(part.key)}</h2>
-          <PartLines lines={part.lines} />
-        </section>
-      ))}
       <ErrorNote message={correction.error ?? order.error?.message ?? check.error?.message} />
       {/* Signed off while they were typing: it can't be sent, but it isn't taken from them. */}
       {correction.open ? (

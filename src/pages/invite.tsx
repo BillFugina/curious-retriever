@@ -45,6 +45,7 @@ export function Invite() {
   const subject = kind === 'changes' ? 'what you’d change in your app' : 'your software project'
   return (
     <Screen
+      dog="large"
       title={`${ownerName} invited you`}
       hint={`To chat with an AI agent about ${subject}, so ${ownerName} can help you make it happen. You go at your own pace, and ${ownerName} can read what you write.`}
     >

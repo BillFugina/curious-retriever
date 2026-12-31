@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
 import { useState } from 'react'
 import { PartLines } from '@/components/part-lines'
-import { ErrorNote, Section } from '@/components/screen'
+import { ErrorNote } from '@/components/screen'
+import { Sheet } from '@/components/sheet'
 import { Button } from '@/components/ui/button'
 import { trpc } from '@/lib/trpc'
 import { CHANGE_KINDS, partTitle } from '../../../server/parts'
@@ -26,17 +27,25 @@ function Confirm({
   yes,
   disabled,
   onYes,
+  main = false,
 }: {
   label: string
   question: string
   yes: string
   disabled: boolean
   onYes: () => void
+  /** The screen's one main button. */
+  main?: boolean
 }) {
   const [asked, setAsked] = useState(false)
   if (!asked) {
     return (
-      <Button variant="link" className="self-start" disabled={disabled} onClick={() => setAsked(true)}>
+      <Button
+        variant={main ? 'default' : 'link'}
+        className={main ? 'my-1' : 'self-start'}
+        disabled={disabled}
+        onClick={() => setAsked(true)}
+      >
         {label}
       </Button>
     )
@@ -78,7 +87,7 @@ function ChangeParts({ parts }: { parts: NonNullable<Document['current']>['parts
             <h3 className="font-bold">{GROUPS[kind]}</h3>
             <ul className="flex flex-col">
               {some.map((line) => (
-                <li key={line.number} className="border-b border-track py-2 leading-6 break-words">
+                <li key={line.number} className="border-b border-line py-2 leading-6 break-words">
                   <strong>{line.number}.</strong> {line.text}
                 </li>
               ))}
@@ -146,7 +155,11 @@ export function Requirements({ id }: { id: string }) {
   const earlier = versions.filter((v) => v !== current?.version)
 
   return (
-    <Section title={changes ? 'The list of changes' : 'Requirements document'} hint={hint(view)}>
+    <Sheet className="gap-3">
+      <div className="flex flex-col gap-1">
+        <h2 className="text-xl font-bold">{changes ? 'The list of changes' : 'Requirements document'}</h2>
+        <p className="leading-6 text-muted-foreground">{hint(view)}</p>
+      </div>
       {current && (
         <>
           <Button
@@ -175,6 +188,7 @@ export function Requirements({ id }: { id: string }) {
           </details>
           {!current.signedOffAt && current.checked === current.total && interview === 'finished' && (
             <Confirm
+              main
               label="Sign off"
               question="Sign it off? Your client can’t change this version after that."
               yes="Yes, sign it off"
@@ -223,6 +237,6 @@ export function Requirements({ id }: { id: string }) {
           reopen.error?.message
         }
       />
-    </Section>
+    </Sheet>
   )
 }
