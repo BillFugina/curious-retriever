@@ -134,6 +134,25 @@ for (const viewport of [
       await expect.poll(() => scrolled(page)).toBeCloseTo(before, -1)
     })
 
+    test('each step of “The app” starts at its top', async ({ page }) => {
+      const seeded = await readyToInvite()
+      await signInAsOwner(page)
+      await page.getByRole('link', { name: seeded.name }).click()
+      await arrived(page, heading(page, seeded.name))
+
+      const change = page.getByRole('button', { name: 'Change what you gave' })
+      await change.scrollIntoViewIfNeeded()
+      expect(await scrolled(page)).toBeGreaterThan(100)
+      await change.click()
+      await arrived(page, page.getByRole('heading', { name: 'What is there today?' }))
+
+      const back = page.getByRole('button', { name: 'Back to the summary' })
+      await back.scrollIntoViewIfNeeded()
+      expect(await scrolled(page)).toBeGreaterThan(100)
+      await back.click()
+      await arrived(page, page.getByRole('heading', { name: 'What it does today' }))
+    })
+
     test('the next step of a sign-in is read from its heading', async ({ page }) => {
       await forgetSignIns()
       await page.goto('/owner')

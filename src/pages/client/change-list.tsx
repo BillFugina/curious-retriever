@@ -31,6 +31,7 @@ import {
   KeptCorrection,
   useCorrection,
   useStep,
+  wording,
   type Hold,
   type Written,
 } from '@/pages/client/correction'
@@ -219,10 +220,6 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
   const order = useMutation(trpc.client.orderChanges.mutationOptions(step))
   const check = useMutation(trpc.client.checkList.mutationOptions(step))
   const [said, setSaid] = useState('')
-  /** How often their yes has changed the screen under them, which is then read from its top. */
-  const [confirmed, setConfirmed] = useState(0)
-  /** The last yes that did. */
-  const [met, setMet] = useState<object>()
 
   const changes = view.parts.find((p) => p.key === 'changes')!
   const correction = useCorrection(id, view, changes, hold)
@@ -232,13 +229,18 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
   const checked = view.parts.every((p) => p.checked)
   const { ownerName, signedOff } = view
 
-  // Confirmed, or no longer what they said yes to. Its answer may have said so, been refused or got lost.
-  const yes = check.variables
-  const revised = yes?.parts.some((p) => view.parts.find((now) => now.key === p.key)?.revision !== p.revision)
-  if (yes && yes !== met && !check.isPending && (checked || revised)) {
-    setMet(yes)
-    correction.forget()
-    setConfirmed(confirmed + 1)
+  /** Everything listed, with their changes in the order given. */
+  const listed = (changed: Line[]) =>
+    JSON.stringify(view.parts.map((p) => wording(p.key === 'changes' ? changed : p.lines)))
+  const says = listed(lines)
+  /** What they're reading, and how often it was rewritten or confirmed under them: each is read from its top. */
+  const [read, setRead] = useState({ says, checked, times: 0 })
+  // By whoever, but not while a form is open. Moving an item, which unconfirms the list, is their own doing.
+  if (!correction.open && (says !== read.says || checked !== read.checked)) {
+    const news = says !== read.says || checked
+    setRead({ says, checked, times: read.times + Number(news) })
+    // Or a button that is drawn anew would take the keyboard again.
+    if (news) correction.forget()
   }
 
   // What went wrong before it is over, and would hide what goes wrong with this.
@@ -251,8 +253,10 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
     setSaid(`Moved to number ${to + 1}.`)
     check.reset()
     const next = arrayMove(lines, from, to)
+    // Unless something else has changed it too, this is nothing new to them. Nor is its going back.
+    if (says === read.says) setRead({ ...read, says: listed(next) })
     correction.reordered(next)
-    order.mutate({ id, version: view.version, lines: next })
+    order.mutate({ id, version: view.version, lines: next }, { onError: () => setRead((now) => ({ ...now, says })) })
   }
 
   if (correction.underWay) {
@@ -261,7 +265,7 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
 
   return (
     <Screen
-      place={`list ${view.version}.${confirmed}.${correction.landed}`}
+      place={`list ${view.version}.${read.times}`}
       action={
         signedOff || (checked && !correction.open) ? (
           <SignOut />
@@ -324,7 +328,7 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
         <KeptCorrection correction={correction} start={start} />
       ) : (
         // New buttons after each, so the keyboard doesn’t stay on one of the old ones.
-        <div key={confirmed} className="flex flex-col gap-2">
+        <div key={read.times} className="flex flex-col gap-2">
           {!checked && (
             <Button
               disabled={order.isPending || check.isPending}

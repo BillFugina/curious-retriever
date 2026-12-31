@@ -46,7 +46,7 @@ export function Ask() {
     },
   })
 
-  if (detail.isPending || found.isPending) return <Screen title="One moment…" />
+  if (detail.isPending || found.isPending) return <Screen place={null} title="One moment…" />
   if (detail.isError) return <LoadProblem error={detail.error} retry={() => detail.refetch()} />
   if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
 
@@ -55,6 +55,7 @@ export function Ask() {
   const back = `/projects/${id}?tab=interview`
   return (
     <Screen
+      place="ask"
       title={`Ask ${who} something`}
       hint={hint(stage, who)}
       action={

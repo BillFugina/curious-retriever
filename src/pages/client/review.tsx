@@ -55,7 +55,7 @@ export function Review({
 
   if (!found.data) {
     if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
-    return <Screen title="One moment…" />
+    return <Screen place={null} title="One moment…" />
   }
   // What they are typing stays on the page, even if the owner has just opened the interview again.
   const view = found.data.stage === 'written' ? found.data : (held ?? found.data)
@@ -160,16 +160,14 @@ function Checking({
   const step = useStep(id)
   const check = useMutation(trpc.client.checkPart.mutationOptions(step))
   const correction = useCorrection(id, view, part, hold)
-  /** A rewrite that turned up in place of what they said yes to. It's shown from its top. */
-  const [rewrite, setRewrite] = useState(0)
+  /** The part as they're reading it. Rewritten, by whoever, it's read from its top once no form is open. */
+  const [shown, setShown] = useState(part.revision)
 
   const which = { id, version: view.version, key: part.key }
-  // However the answer to their yes went: shown, refused or lost.
-  const yes = check.variables
-  if (yes && !check.isPending && yes.revision !== part.revision && rewrite !== part.revision) {
+  if (shown !== part.revision && !correction.open) {
+    setShown(part.revision)
     // Or a button that is drawn anew would take the keyboard again.
     correction.forget()
-    setRewrite(part.revision)
   }
 
   const changed = part.lines.some((l) => l.changed)
@@ -196,7 +194,7 @@ function Checking({
   const settled = !correction.open && !correction.save.isPending && !check.isPending
   return (
     <Screen
-      place={`part ${view.version} ${part.key} ${rewrite}.${correction.landed}`}
+      place={`part ${view.version} ${part.key} ${shown}`}
       wide
       action={
         correction.tooLate ? (
@@ -250,7 +248,7 @@ function Checking({
             </div>
           ) : (
             // New buttons for a rewritten part, so the keyboard doesn’t stay on one of the old ones.
-            <div key={rewrite} className="flex flex-col gap-2">
+            <div key={shown} className="flex flex-col gap-2">
               {!part.checked && (
                 <Button
                   disabled={check.isPending}

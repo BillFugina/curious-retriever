@@ -45,7 +45,7 @@ export function OwnerSignIn() {
 
   if (step === 'password') {
     return (
-      <Screen title="Owner sign-in" hint={connecting ? 'Sign in to connect an app.' : null}>
+      <Screen place="password" title="Owner sign-in" hint={connecting ? 'Sign in to connect an app.' : null}>
         <Form onSubmit={signIn}>
           <Field label="Email" name="email" type="email" autoComplete="username" />
           <Field label="Password" name="password" type="password" autoComplete="current-password" />

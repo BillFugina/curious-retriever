@@ -25,7 +25,7 @@ export function TrialSummary({ id }: { id: string }) {
 
   if (!found.data) {
     if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
-    return <Screen title="One moment…" />
+    return <Screen place={null} title="One moment…" />
   }
   const view = found.data
   const { ownerName } = view
@@ -52,7 +52,9 @@ export function TrialSummary({ id }: { id: string }) {
     )
   }
   if (view.stage !== 'ready') {
-    return <Screen title="Nothing to sum up" hint="You stopped before answering." action={<SignOut />} />
+    return (
+      <Screen place="nothing" title="Nothing to sum up" hint="You stopped before answering." action={<SignOut />} />
+    )
   }
 
   const { summary, answers, status } = view

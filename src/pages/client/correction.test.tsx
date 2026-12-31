@@ -106,7 +106,9 @@ describe('a correction the client is typing', () => {
       }
       // Rewritten since it was on their screen, it stays unchecked.
       if (step === 'client.checkPart' && mine.revision === input.revision) mine.checked = true
-      if (step === 'client.orderChanges') mine.lines = input.lines
+      // A moved list has to be confirmed again.
+      if (step === 'client.orderChanges')
+        Object.assign(mine, { lines: input.lines, checked: false, revision: mine.revision + 1 })
       if (step === 'client.fixPart' && slow) document_.updating = { key: mine.key, words: input.correction }
       if (step === 'client.fixPart' && !slow) {
         document_.made = [...document_.made, input.sent]
@@ -426,6 +428,93 @@ describe('a correction the client is typing', () => {
     await act(async () => queryClient.invalidateQueries())
     await shows('A new round.')
     atTop()
+  })
+
+  /** What coming back to the tab does, whatever it finds. */
+  const heard = async () => {
+    scrollTo.mockClear()
+    await act(async () => queryClient.invalidateQueries())
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)))
+  }
+  const moveDown = async () => {
+    await act(async () => box.querySelector<HTMLElement>('[aria-label^="Move number 1"]')!.click())
+    await press('Move down')
+  }
+  const list = () => {
+    document_ = changes()
+    document_.parts[0]!.lines.push({ label: '', text: 'Call me.' })
+  }
+
+  it('starts a part at its top when it is rewritten elsewhere while they read it', async () => {
+    await visit()
+    fixed(document_.parts[0]!)
+    await heard()
+    await shows('Now right.')
+    atTop()
+  })
+
+  it('leaves a part where it is when a refresh brings nothing new to it', async () => {
+    await visit()
+    fixed(document_.parts[1]!)
+    await heard()
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('waits until the form is put away to show a rewrite that arrived while they typed', async () => {
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    document_.parts[0]!.revision++
+    document_.parts[0]!.lines = [{ label: '', text: 'Now right.' }]
+    await heard()
+    await shows('has changed since you started typing')
+    expect(scrollTo).not.toHaveBeenCalled()
+    await press('Finish this later')
+    await shows('Finish my correction')
+    atTop()
+  })
+
+  it('leaves a list where it is when they move an item, which unconfirms it', async () => {
+    list()
+    await visit()
+    expect(box.textContent).toContain('You’ve confirmed your list')
+    scrollTo.mockClear()
+    await moveDown()
+    await shows('Yes, that’s my list')
+    expect(document_.parts[0]!.lines[0]!.text).toBe('Call me.')
+    expect(scrollTo).not.toHaveBeenCalled()
+    // Nor does the next refresh find anything new.
+    await heard()
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('starts a list at its top when another window puts it in a new order', async () => {
+    list()
+    await visit()
+    document_.parts[0]!.lines.reverse()
+    await heard()
+    atTop()
+  })
+
+  it('starts a list at its top when another window confirms it', async () => {
+    list()
+    document_.parts[0]!.checked = false
+    await visit()
+    document_.parts[0]!.checked = true
+    await heard()
+    await shows('You’ve confirmed your list')
+    atTop()
+  })
+
+  it('leaves a list where it is when a move can’t be saved', async () => {
+    list()
+    refused = ['client.orderChanges']
+    // The mock changes the list only if it gets that far.
+    await visit()
+    scrollTo.mockClear()
+    await moveDown()
+    await shows('That didn’t work')
+    expect(scrollTo).not.toHaveBeenCalled()
   })
 
   it('drops “kept for later” once a correction put away half way turns out to be made', async () => {

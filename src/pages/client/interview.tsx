@@ -54,7 +54,7 @@ export function Interview() {
   if (me.isError && !me.data) return <LoadProblem error={me.error} retry={() => me.refetch()} />
   if (!found.data) {
     if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
-    return <Screen title="One moment…" />
+    return <Screen place={null} title="One moment…" />
   }
   return <Stage id={id} view={found.data} />
 }

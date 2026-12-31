@@ -35,7 +35,7 @@ export function Answer() {
     },
   })
 
-  if (detail.isPending || found.isPending) return <Screen title="One moment…" />
+  if (detail.isPending || found.isPending) return <Screen place={null} title="One moment…" />
   if (detail.isError) return <LoadProblem error={detail.error} retry={() => detail.refetch()} />
   if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
 
@@ -59,6 +59,7 @@ export function Answer() {
 
   return (
     <Screen
+      place="answer"
       title="Answer it yourself"
       hint={`For what you know better than ${who}, or have settled with them.`}
       action={allProjects}

@@ -88,7 +88,7 @@ export function Project() {
   const detail = useQuery(trpc.owner.project.queryOptions({ id }))
   const interview = useQuery(trpc.owner.interview.queryOptions({ id }))
 
-  if (detail.isPending || interview.isPending) return <Screen title="One moment…" />
+  if (detail.isPending || interview.isPending) return <Screen place={null} title="One moment…" />
   if (detail.isError) return <LoadProblem error={detail.error} retry={() => detail.refetch()} />
   if (interview.isError) return <LoadProblem error={interview.error} retry={() => interview.refetch()} />
 

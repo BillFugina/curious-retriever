@@ -43,7 +43,11 @@ export function OwnerSetPassword() {
   }
 
   return (
-    <Screen title={token ? 'Choose a password' : 'Set your password'} hint={token ? 'At least 12 characters.' : null}>
+    <Screen
+      place="choose"
+      title={token ? 'Choose a password' : 'Set your password'}
+      hint={token ? 'At least 12 characters.' : null}
+    >
       <Form onSubmit={submit}>
         {token ? (
           <Field label="New password" name="password" type="password" minLength={12} autoComplete="new-password" />

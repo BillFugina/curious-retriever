@@ -37,7 +37,7 @@ export function Invite() {
 
   if (token.length < 20) return <LinkExpired />
   if (invitation.isError) return <LoadProblem error={invitation.error} retry={() => invitation.refetch()} />
-  if (invitation.isPending || me.isPending) return <Screen title="One moment…" />
+  if (invitation.isPending || me.isPending) return <Screen place={null} title="One moment…" />
   // Used or expired. Someone already signed in as a client has nothing to renew.
   if (!invitation.data) return me.data?.role === 'client' ? <Navigate to="/" replace /> : <LinkExpired />
 
@@ -45,6 +45,7 @@ export function Invite() {
   const subject = kind === 'changes' ? 'what you’d change in your app' : 'your software project'
   return (
     <Screen
+      place="invited"
       dog="large"
       title={`${ownerName} invited you`}
       hint={`To chat with an AI agent about ${subject}, so ${ownerName} can help you make it happen. You go at your own pace, and ${ownerName} can read what you write.`}

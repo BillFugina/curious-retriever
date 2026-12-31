@@ -41,7 +41,11 @@ export function OwnerTwoFactor() {
 
   if (!setup) {
     return (
-      <Screen title="Set up your second step" hint="You need an authenticator app. Enter your password to start.">
+      <Screen
+        place="start"
+        title="Set up your second step"
+        hint="You need an authenticator app. Enter your password to start."
+      >
         <Form onSubmit={start}>
           <Field label="Password" name="password" type="password" autoComplete="current-password" />
           <ErrorNote message={error} />

@@ -137,4 +137,49 @@ describe('leaving an owner’s screen that opens at its top', () => {
     await hears(trpc.me.queryKey(), { email: 'bill@example.com', role: 'owner', twoFactorEnabled: true })
     arrived('Your projects')
   })
+
+  const app = {
+    pasted: 'An ordering page.',
+    repo: null,
+    files: [],
+    summary: { lines: [], mismatches: [] },
+    checkedAt: null,
+    shared: false,
+    canRead: true,
+    reading: false,
+    revision: 1,
+  }
+  const theApp = () => trpc.owner.app.queryKey({ id })
+  const press = (name: string) =>
+    act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === name)!.click())
+  /** A step keeps the project's heading, so it's read from its own. */
+  const atStep = (title: string) => {
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+    expect(document.activeElement?.textContent).toBe(title)
+    scrollTo.mockClear()
+  }
+
+  it('starts each step of “The app” tab at its top, under that step’s heading', async () => {
+    queryClient.setQueryData(trpc.owner.project.queryKey({ id }), {
+      ...project,
+      project: { ...project.project, kind: 'changes' },
+    } as never)
+    await open(`/projects/${id}?tab=app`)
+    // Nothing moves while it loads, or when it arrives.
+    await hears(theApp(), app)
+    expect(box.textContent).toContain('What it does today')
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    await press('Change what you gave')
+    atStep('What is there today?')
+    await press('Back to the summary')
+    atStep('What it does today')
+    await hears(theApp(), { ...app, reading: true })
+    atStep('Reading what you gave')
+    await hears(theApp(), app)
+    atStep('What it does today')
+    // The same step drawn again stays where it is.
+    await hears(theApp(), { ...app, checkedAt: new Date() })
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
 })

@@ -24,7 +24,7 @@ function SignUp() {
   const status = useQuery(trpc.trial.status.queryOptions())
   const send = useMutation(trpc.trial.signUp.mutationOptions())
 
-  if (status.isPending) return <Screen title="One moment…" />
+  if (status.isPending) return <Screen place={null} title="One moment…" />
   if (status.isError) return <LoadProblem error={status.error} retry={() => status.refetch()} />
   const { open, full, ownerName } = status.data
   const result = send.data?.result ?? (!open ? 'closed' : full ? 'full' : null)
@@ -62,7 +62,7 @@ function SignUp() {
   }
 
   return (
-    <Screen title="Try it with your own idea" action={back}>
+    <Screen place="offer" title="Try it with your own idea" action={back}>
       <ul className="flex list-disc flex-col gap-2 pl-5 leading-6">
         <li>About {TRIAL_QUESTIONS} questions, under 10 minutes.</li>
         <li>You get a one-page summary, and can ask for the full interview.</li>

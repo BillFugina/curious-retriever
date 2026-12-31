@@ -28,7 +28,7 @@ export function useStep(id: string) {
 }
 
 /** What a part says, in order: "remove the second one" depends on it. */
-const wording = (lines: Line[]) => JSON.stringify(lines.map((l) => [l.label, l.text]))
+export const wording = (lines: Line[]) => JSON.stringify(lines.map((l) => [l.label, l.text]))
 
 /** Keeps this document on the page while a form is open in it, or lets go of it. */
 export type Hold = (view: Written | null) => void
@@ -51,15 +51,12 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   const [about, setAbout] = useState<string[]>([])
   /** What just happened, for a screen reader. Null until they put the form away. */
   const [said, setSaid] = useState<string | null>(null)
-  /** How often what they sent has turned up in the document. It's then shown anew, and read from its top. */
-  const [landed, setLanded] = useState(0)
   const which = { id, version: view.version, key: part.key, seen: part.draft }
 
   // The answer can be lost on the way back, on a phone that slept, though the correction was made.
   if (sent && view.made.includes(sent.id) && text.trim() === sent.words) {
     setSent(null)
     setOpen(false)
-    setLanded(landed + 1)
     // Put away as not yet made, and now it is.
     setSaid(null)
   }
@@ -107,7 +104,6 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     setText,
     missing,
     said,
-    landed,
     /** Drops what was said on putting the form away, once that is old news. */
     forget: () => setSaid(null),
     draft: part.draft,

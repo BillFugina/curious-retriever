@@ -32,7 +32,7 @@ describe('moving on to another screen', () => {
   const show = (place: string, { loading = false, typing = false } = {}) =>
     act(async () =>
       root.render(
-        <Screen place={loading ? undefined : place} title={place}>
+        <Screen place={loading ? null : place} title={place}>
           {loading ? undefined : typing ? <textarea key={place} autoFocus /> : <p>words</p>}
         </Screen>,
       ),
@@ -92,8 +92,8 @@ describe('moving on to another screen', () => {
 
   it('counts a load problem as a screen of its own, so the page after it starts at its top', async () => {
     await act(async () => root.render(<LoadProblem error={new Error()} retry={() => {}} />))
-    await act(async () => root.render(<Screen title="One moment…" />))
-    await act(async () => root.render(<Screen title="the page" hint="words" />))
+    await act(async () => root.render(<Screen place={null} title="One moment…" />))
+    await act(async () => root.render(<Screen place="the page" title="the page" hint="words" />))
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
     expect(document.activeElement).toBe(heading())
   })

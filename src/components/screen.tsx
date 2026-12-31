@@ -29,7 +29,7 @@ export function Screen({
   beside,
   wide,
   dog,
-  place = '',
+  place,
   children,
 }: {
   /** On a laptop, room for two columns. */
@@ -45,14 +45,16 @@ export function Screen({
   above?: ReactNode
   /** The main button of a list, beside the title on a laptop and under it on a phone. */
   beside?: ReactNode
-  /** Tells apart the screens shown at one address, so that moving between them starts at the top. */
-  place?: string
+  /**
+   * Which of the screens at this address this is, so that moving between them
+   * starts at the top. Null while there's nothing to show yet.
+   */
+  place: string | null
   children?: ReactNode
 }) {
   const main = useRef<HTMLElement>(null)
   const inside = useContext(Inside)
-  // A bare title that doesn’t say which screen it is, is a page still loading.
-  useStartAtTop(!inside && (place || hint || action || children) ? place : undefined, main)
+  useStartAtTop(inside ? undefined : (place ?? undefined), main)
   const heading = title !== undefined && <Title title={title} hint={hint} />
   const page = (
     <main ref={main} className="mx-auto flex min-h-dvh w-full max-w-[1080px] flex-col px-5 pt-3 pb-6">

@@ -54,7 +54,7 @@ export function EmailLinkForm({ button, variant }: { button: string; variant?: '
 export function LinkExpired() {
   const me = useQuery(trpc.me.queryOptions())
 
-  if (me.isPending) return <Screen title="One moment…" />
+  if (me.isPending) return <Screen place={null} title="One moment…" />
   if (me.data) return <Navigate to="/" replace />
   return (
     <Screen
