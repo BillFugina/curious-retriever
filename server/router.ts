@@ -1,3 +1,4 @@
+import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import { APP_SECTION_KEYS } from './app-summary.js'
 import * as apps from './existing-app.js'
@@ -7,6 +8,7 @@ import {
   appSourcesInput,
   email,
   fileInput,
+  keptInput,
   LIMITS,
   noteInput,
   ownerName,
@@ -15,7 +17,6 @@ import {
   questionInput,
   settleInput,
   topicInput,
-  typedInput,
 } from './inputs.js'
 import * as alerts from './alerts.js'
 import { agentEvents, connectedApps, disconnectApp } from './connections.js'
@@ -173,6 +174,18 @@ const ownerRouter = router({
     .mutation(({ ctx, input }) => disconnectApp(ctx.deps.db, ctx.user.id, input.clientId)),
 })
 
+/** A step in the interview. It comes with the revision its page shows, which one from before this can't know. */
+const stepProcedure = protectedProcedure
+  .use(async ({ getRawInput, next }) => {
+    const input = await getRawInput()
+    if (typeof input === 'object' && input && 'revision' in input) return next()
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message: 'This page is from before an update. Copy anything you’ve typed, then reload it.',
+    })
+  })
+  .input(byId.extend({ revision: z.string().max(100) }))
+
 const clientRouter = router({
   projects: protectedProcedure.query(({ ctx }) => projects.clientProjects(ctx.deps.db, ctx.user.id)),
   project: protectedProcedure
@@ -182,38 +195,39 @@ const clientRouter = router({
   start: protectedProcedure
     .input(byId)
     .mutation(({ ctx, input }) => thenAlert(ctx.deps, input.id, interviews.start(ctx.deps, ctx.user.id, input.id))),
-  save: protectedProcedure
-    .input(byId.extend({ answer: answerInput }))
-    .mutation(({ ctx, input }) => interviews.save(ctx.deps, ctx.user.id, input.id, input.answer)),
-  answer: protectedProcedure
-    .input(byId.extend({ answer: answerInput }))
-    .mutation(({ ctx, input }) =>
-      thenAlert(ctx.deps, input.id, interviews.answer(ctx.deps, ctx.user.id, input.id, input.answer)),
+  keep: stepProcedure
+    .input(keptInput)
+    .mutation(({ ctx, input: { id, revision, ...typed } }) =>
+      interviews.keep(ctx.deps, ctx.user.id, id, revision, typed),
     ),
-  pause: protectedProcedure.input(byId.extend(typedInput.shape)).mutation(async ({ ctx, input: { id, ...typed } }) => {
-    const view = await interviews.pause(ctx.deps, ctx.user.id, id, typed)
+  answer: stepProcedure
+    .input(answerInput)
+    .mutation(({ ctx, input: { id, revision, ...given } }) =>
+      thenAlert(ctx.deps, id, interviews.answer(ctx.deps, ctx.user.id, id, revision, given)),
+    ),
+  pause: stepProcedure.mutation(async ({ ctx, input: { id, revision } }) => {
+    const view = await interviews.pause(ctx.deps, ctx.user.id, id, revision)
     await alerts.clientStopped(ctx.deps, id)
     return view
   }),
-  keep: protectedProcedure
-    .input(byId.extend(typedInput.shape))
-    .mutation(({ ctx, input: { id, ...typed } }) => interviews.keep(ctx.deps, ctx.user.id, id, typed)),
-  leaveOpen: protectedProcedure
-    .input(byId.extend({ question: z.number().int().positive(), sure: z.boolean() }))
-    .mutation(({ ctx, input }) =>
-      thenAlert(ctx.deps, input.id, interviews.leaveOpen(ctx.deps, ctx.user.id, input.id, input.question, input.sure)),
+  leaveOpen: stepProcedure
+    .input(z.object({ question: z.number().int().positive() }))
+    .mutation(({ ctx, input: { id, revision, question } }) =>
+      thenAlert(ctx.deps, id, interviews.leaveOpen(ctx.deps, ctx.user.id, id, revision, question)),
     ),
-  finish: protectedProcedure
-    .input(byId.extend({ setAside: z.array(z.number()).optional() }))
-    .mutation(({ ctx, input }) =>
-      thenAlert(ctx.deps, input.id, interviews.finish(ctx.deps, ctx.user.id, input.id, input.setAside)),
+  finish: stepProcedure.mutation(({ ctx, input: { id, revision } }) =>
+    thenAlert(ctx.deps, id, interviews.finish(ctx.deps, ctx.user.id, id, revision)),
+  ),
+  attach: stepProcedure
+    .input(z.object({ question: z.number().int().positive(), file: fileInput }))
+    .mutation(({ ctx, input: { id, revision, question, file } }) =>
+      interviews.attach(ctx.deps, ctx.user.id, id, revision, question, file),
     ),
-  attach: protectedProcedure
-    .input(byId.extend({ question: z.number().int().positive(), file: fileInput }))
-    .mutation(({ ctx, input }) => interviews.attach(ctx.deps, ctx.user.id, input.id, input.question, input.file)),
-  removeFile: protectedProcedure
-    .input(byId.extend({ question: z.number().int().positive(), fileId: z.uuid() }))
-    .mutation(({ ctx, input }) => interviews.removeFile(ctx.deps, ctx.user.id, input.id, input.question, input.fileId)),
+  removeFile: stepProcedure
+    .input(z.object({ fileId: z.uuid() }))
+    .mutation(({ ctx, input: { id, revision, fileId } }) =>
+      interviews.removeFile(ctx.deps, ctx.user.id, id, revision, fileId),
+    ),
   document: protectedProcedure
     .input(byId)
     .query(({ ctx, input }) => documents.clientDocument(ctx.deps, ctx.user.id, input.id)),

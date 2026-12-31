@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { ErrorNote, Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/trpc'
-import { answerText } from '../../../server/inputs'
+import { at, show } from '@/pages/client/interview-step'
 import type { AppRouter } from '../../../server/router'
 
 export type View = inferRouterOutputs<AppRouter>['client']['interview']
@@ -11,8 +11,8 @@ export type Question = Extract<View, { stage: 'question' }>
 export type Asked = Question['setAside'][number]
 
 export type Words = { draft: string; choice: string }
-/** `dropped` once they said it can be deleted, so nothing is missed if the question goes without it. */
-type Typed = Words & { question: string; dropped: boolean }
+/** `safe` once the server has it, or they said it can be deleted: nothing is missed if the question goes. */
+type Typed = Words & { question: string; safe: boolean }
 
 export const howMany = (n: number) => (n === 1 ? '1 question' : `${n} questions`)
 
@@ -35,13 +35,18 @@ export function useTyped(id: string, view: View) {
         entries.filter(([number, words]) => {
           const q = asking(view, Number(number))
           if (q) return q.draft !== words.draft || q.choice !== words.choice
-          if (view.stage !== 'question') return true
-          // It went through, though the reply got lost.
-          const text = answerText({ choice: words.choice, text: words.draft })
-          return !words.dropped && !view.latest.some((e) => e.number === Number(number) && e.answer === text)
+          return view.stage !== 'question' || !words.safe
         }),
       ),
     )
+  }
+  const markSafe = (number: number) =>
+    setTyped((all) => (all[number] ? { ...all, [number]: { ...all[number], safe: true } } : all))
+  /** Has the server store words for a question. What it returns isn't shown yet. */
+  const keep = async (number: number, { draft, choice }: Words) => {
+    const next = await api.client.keep.mutate({ ...at(id), question: number, draft, choice })
+    markSafe(number)
+    return next
   }
   const forget = (number: number) =>
     setTyped((all) => Object.fromEntries(Object.entries(all).filter(([n]) => Number(n) !== number)))
@@ -50,26 +55,19 @@ export function useTyped(id: string, view: View) {
     of: (q: Asked): Words => typed[q.number] ?? q,
     set: (q: Asked, words: Partial<Words>) => {
       const { draft, choice } = typed[q.number] ?? q
-      setTyped({ ...typed, [q.number]: { draft, choice, ...words, question: q.question, dropped: false } })
+      setTyped({ ...typed, [q.number]: { draft, choice, ...words, question: q.question, safe: false } })
     },
     forget,
     clear: () => setTyped({}),
-    drop: (number: number) =>
-      setTyped((all) => (all[number] ? { ...all, [number]: { ...all[number], dropped: true } } : all)),
-    /** What the page was still asking for, until `next` showed that it had been answered elsewhere. */
-    missed: (next: View) =>
-      next.stage === 'question' &&
-      Object.entries(typed).some(
-        ([number, { draft, choice }]) =>
-          (draft || choice) && asking(view, Number(number)) && !asking(next, Number(number)),
-      ),
-    /** Has the server keep all of it. */
+    /** They said these can be deleted. */
+    letGo: markSafe,
+    keep,
+    /** Has the server keep all of it, but for words whose question is gone. */
     save: async () => {
-      let next: View | undefined
-      for (const [number, { draft, choice }] of Object.entries(typed)) {
-        next = await api.client.keep.mutate({ id, question: Number(number), draft, choice })
+      for (const [number, words] of Object.entries(typed)) {
+        if (view.stage === 'question' && !asking(view, Number(number))) continue
+        show(id, await keep(Number(number), words))
       }
-      return next
     },
     unsaved: Object.keys(typed).length > 0,
     /** Typed for a question that has since been answered in another tab, or replaced. */

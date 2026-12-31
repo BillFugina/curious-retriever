@@ -15,8 +15,8 @@ type Step = {
   step: string
   input: unknown
   reply: (data: unknown) => Promise<void>
-  /** No reply comes, or one saying there is no such step. */
-  fail: (how?: 'missing') => Promise<void>
+  /** No reply comes, or one saying the page was out of date. */
+  fail: (how?: 'out of date') => Promise<void>
 }
 
 describe('an answer on its way', () => {
@@ -25,9 +25,10 @@ describe('an answer on its way', () => {
   let number: number
   let back: '' | 'covered'
   let reads: number
-  /** The draft the server has for the question, the answers it shows, and whether it can be reached to look. */
+  /** What the server has for the question, how often that changed, and whether it can be reached to look. */
   let draft: string
-  let latest: { number: number; answer: string }[]
+  let choice: string
+  let changes: number
   let offline: boolean
   let steps: Step[]
 
@@ -45,14 +46,14 @@ describe('an answer on its way', () => {
     why: '',
     choices: number === 1 ? ['By phone'] : [],
     draft,
-    choice: '',
+    choice,
     files: [],
     returned: false,
     recap: [],
     progress: { done: 0, total: 12, current: 'Orders' },
     back,
     setAside: [],
-    latest,
+    revision: `r${changes}`,
   })
   const data = (values: unknown[]) =>
     new Response(JSON.stringify(values.map((value) => ({ result: { data: superjson.serialize(value) } }))))
@@ -78,8 +79,9 @@ describe('an answer on its way', () => {
         fail: (how) =>
           then(() => {
             if (!how) return reject(new TypeError('Failed to fetch'))
-            const error = superjson.serialize({ message: 'No such step', code: -32004, data: { code: 'NOT_FOUND' } })
-            resolve(new Response(JSON.stringify([{ error }]), { status: 404 }))
+            const data = { code: 'PRECONDITION_FAILED' }
+            const error = superjson.serialize({ message: 'This page was out of date.', code: -32012, data })
+            resolve(new Response(JSON.stringify([{ error }]), { status: 412 }))
           }),
       })
     })
@@ -93,7 +95,8 @@ describe('an answer on its way', () => {
     back = ''
     reads = 0
     draft = ''
-    latest = []
+    choice = ''
+    changes = 0
     offline = false
     steps = []
     box = document.body.appendChild(document.createElement('div'))
@@ -138,14 +141,19 @@ describe('an answer on its way', () => {
   const last = () => steps.at(-1)!
   const saysSaved = () => box.textContent!.includes('Your answer, saved')
   const saysSending = () => box.textContent!.includes('Sending your answer…')
-  /** What `answer` was given, which should be just what `save` was. */
-  const sentAsSaved = () => {
-    const [save, answer] = steps.slice(-2)
-    expect(answer!.input).toEqual(save!.input)
-    expect(answer!.input).toMatchObject({ answer: { text: 'Mostly', choice: 'By phone', skipped: false } })
+  /** The words are stored, whatever is sent back for them. */
+  const keeps = async () => {
+    const input = last().input as { draft: string; choice: string }
+    draft = input.draft
+    choice = input.choice
+    changes++
+    await last().reply(view())
   }
   const moveOn = async () => {
     number = 2
+    draft = ''
+    choice = ''
+    changes++
     await last().reply(view())
   }
 
@@ -154,52 +162,44 @@ describe('an answer on its way', () => {
     await send()
     expect(saysSending()).toBe(true)
     expect(saysSaved()).toBe(false)
-    expect(asked()).toEqual(['client.save'])
-    expect(last().input).toEqual({
-      id,
-      answer: { question: 1, text: 'Mostly', choice: 'By phone', skipped: false, files: [] },
-    })
+    expect(steps).toMatchObject([{ step: 'client.keep' }])
+    expect(last().input).toEqual({ id, revision: 'r0', question: 1, draft: 'Mostly', choice: 'By phone' })
     // There is nothing to press again.
     expect(box.querySelector('button')).toBeNull()
 
-    await last().reply(true)
+    await keeps()
     expect(saysSaved()).toBe(true)
     expect(saysSending()).toBe(false)
-    expect(asked()).toEqual(['client.save', 'client.answer'])
+    expect(asked()).toEqual(['client.keep', 'client.answer'])
+    // It sends what was just stored, and nothing stored since.
+    expect(last().input).toEqual({ id, revision: 'r1', question: 1, skipped: false })
     await moveOn()
     expect(box.textContent).toContain('Who answers the phone?')
   })
 
-  it('isn’t called saved when the server didn’t keep it', async () => {
+  it.each([
+    ['fails', undefined, 'That didn’t send. Your answer is still here.'],
+    ['is refused', 'out of date' as const, 'This page was out of date.'],
+  ])('isn’t sent when saving it %s, and can be sent again', async (_, how, says) => {
     await press('By phone')
     await send()
-    await last().reply(false)
-    expect(asked()).toEqual(['client.save', 'client.answer'])
-    sentAsSaved()
+    await last().fail(how)
+    expect(asked()).toEqual(['client.keep'])
     expect(saysSaved()).toBe(false)
-    expect(saysSending()).toBe(true)
-  })
-
-  it('is never called saved when it fails before that, and can be sent again', async () => {
-    await press('By phone')
-    await send()
-    await last().fail()
-    expect(saysSaved()).toBe(false)
-    sentAsSaved()
-    await last().fail()
-    expect(box.textContent).toContain('That didn’t send. Your answer is still here.')
+    expect(box.textContent).toContain(says)
     expect(field().value).toBe('Mostly')
 
     await press('Try again')
-    await last().reply(true)
+    await keeps()
     await moveOn()
     expect(box.textContent).toContain('Who answers the phone?')
-    expect(asked()).toEqual(['client.save', 'client.answer', 'client.save', 'client.answer'])
+    expect(asked()).toEqual(['client.keep', 'client.keep', 'client.answer'])
   })
 
   it('keeps its words when it fails after that, and doesn’t take that try’s word for the next', async () => {
+    offline = true
     await send()
-    await last().reply(true)
+    await keeps()
     expect(saysSaved()).toBe(true)
     await last().fail()
     expect(box.textContent).toContain('That didn’t send. Your answer is still here.')
@@ -208,6 +208,15 @@ describe('an answer on its way', () => {
     await press('Try again')
     expect(saysSending()).toBe(true)
     expect(saysSaved()).toBe(false)
+    // The page couldn't look again, but it knows what became of its own words.
+    expect(last().input).toMatchObject({ revision: 'r1' })
+  })
+
+  it('stays on its way when the page was open so long that the interview has paused', async () => {
+    await send()
+    await last().reply({ ...view(), stage: 'paused' })
+    expect(saysSaved()).toBe(true)
+    expect(asked()).toEqual(['client.keep', 'client.answer'])
   })
 
   it('shows the words that went, whatever another tab keeps meanwhile', async () => {
@@ -219,7 +228,7 @@ describe('an answer on its way', () => {
     draft = 'Mostly'
     await refetch()
     await press('Next question')
-    await last().reply(true)
+    await keeps()
     draft = 'Something else'
     await refetch()
     expect(box.textContent).toContain('Mostly')
@@ -229,28 +238,17 @@ describe('an answer on its way', () => {
 
   it('doesn’t call a try saved while it waits behind another step', async () => {
     await send()
-    await last().reply(true)
+    await keeps()
     await last().fail()
     await press('I’m done with the interview')
     await press('Yes, I’m done')
     await press('Try again')
-    expect(asked()).toEqual(['client.save', 'client.answer', 'client.finish'])
+    expect(asked()).toEqual(['client.keep', 'client.answer', 'client.finish'])
     expect(saysSending()).toBe(true)
     expect(saysSaved()).toBe(false)
   })
 
-  it('is sent all the same by a server that can’t save it first', async () => {
-    await press('By phone')
-    await send()
-    await last().fail('missing')
-    expect(asked()).toEqual(['client.save', 'client.answer'])
-    sentAsSaved()
-    expect(saysSending()).toBe(true)
-    await moveOn()
-    expect(box.textContent).toContain('Who answers the phone?')
-  })
-
-  it('isn’t saved first when a question is set aside, which sends none', async () => {
+  it('isn’t called an answer, saved or sent, when the question is set aside', async () => {
     await press('By phone')
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), 'Half typed')
@@ -260,6 +258,8 @@ describe('an answer on its way', () => {
     expect(box.textContent).toContain('Setting this aside')
     expect(saysSending()).toBe(false)
     expect(saysSaved()).toBe(false)
-    expect(asked()).toEqual(['client.answer'])
+    await keeps()
+    expect(saysSaved()).toBe(false)
+    expect(last()).toMatchObject({ step: 'client.answer', input: { revision: 'r1', question: 1, skipped: true } })
   })
 })

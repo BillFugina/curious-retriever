@@ -25,14 +25,7 @@ const asked = (number: number, question: string, choices: string[] = []): Stored
   answer: '',
 })
 
-type Input = {
-  setAside?: number[]
-  sure?: boolean
-  question?: number
-  draft?: string
-  choice?: string
-  answer?: { question: number; text: string; choice: string; skipped: boolean }
-}
+type Input = { revision?: string; question?: number; draft?: string; choice?: string; skipped?: boolean }
 
 describe('a question the client sets aside', () => {
   let box: HTMLElement
@@ -49,16 +42,17 @@ describe('a question the client sets aside', () => {
   let sent: { step: string; input: Input }[]
 
   const q = (number: number) => questions.find((e) => e.number === number)!
+  /** Like the real one, it changes with anything the page shows of the questions, whoever changed it. */
+  const revision = () => JSON.stringify([stage === 'finished', back, questions])
   const view = (): View => {
     const names = { ownerName: 'Bill', clientName: 'Bob', projectName: 'Orders', kind: 'new', round: 1 } as const
     const base = { ...names, at: ++reads, trial }
     if (stage === 'finished') return { ...base, stage, closing: 'All done, Bob.' }
-    if (stage === 'paused') return { ...base, stage }
+    if (stage === 'paused') return { ...base, stage, revision: revision() }
     const aside = questions.filter((e) => e.is === 'aside')
     const shown = back ? aside.shift()! : questions.find((e) => e.is === 'open')!
-    const latest = questions.filter((e) => e.is === 'settled').map(({ number, answer }) => ({ number, answer }))
     const progress = { done: 0, total: 12, current: 'Orders' }
-    return { ...base, ...shown, stage, recap: [], progress, back, setAside: aside, latest }
+    return { ...base, ...shown, stage, revision: revision(), recap: [], progress, back, setAside: aside }
   }
   /** Once the last one is settled there is nothing more to ask. */
   const wrapUp = () => {
@@ -69,8 +63,8 @@ describe('a question the client sets aside', () => {
   const server = async (url: string, init?: RequestInit) => {
     const steps = new URL(url, 'http://localhost').pathname.split('/').pop()!.split(',')
     const step = steps[0]!
-    const no = (message: string) => {
-      const error = superjson.serialize({ message, code: -32603, data: { code: 'BAD_REQUEST' } })
+    const no = (message: string, code = 'BAD_REQUEST') => {
+      const error = superjson.serialize({ message, code: -32603, data: { code } })
       return new Response(JSON.stringify(steps.map(() => ({ error }))), { status: 400 })
     }
     const pages: Record<string, () => unknown> = {
@@ -85,23 +79,19 @@ describe('a question the client sets aside', () => {
     const input = superjson.deserialize<Input>(JSON.parse(String(init.body))[0])
     sent.push({ step, input })
     if (refused.includes(step)) return no('That didn’t work.')
-    if (step === 'client.answer') {
-      const { question, text, choice, skipped } = input.answer!
-      const mine = q(question)
-      if (mine.is === 'settled' && !skipped) return no('This question already has an answer.')
-      if (mine.is !== 'settled') {
-        if (skipped) Object.assign(mine, { is: 'aside', draft: text, choice })
-        else Object.assign(mine, { is: 'settled', answer: [choice, text].filter(Boolean).join('\n\n') })
-        wrapUp()
-      }
+    const mine = questions.find((e) => e.number === input.question && e.is !== 'settled')
+    if ((step !== 'client.start' && input.revision !== revision()) || (input.question && !mine)) {
+      return no('This page was out of date.', 'PRECONDITION_FAILED')
     }
-    if (step === 'client.leaveOpen') {
-      Object.assign(q(input.question!), { is: 'settled', answer: 'Left open' })
+    if (step === 'client.keep') Object.assign(mine!, { draft: input.draft, choice: input.choice })
+    if (step === 'client.answer' && input.skipped) mine!.is = 'aside'
+    if (step === 'client.answer' && !input.skipped) {
+      Object.assign(mine!, { is: 'settled', answer: [mine!.choice, mine!.draft].filter(Boolean).join('\n\n') })
       wrapUp()
     }
-    if (step === 'client.keep' || (step === 'client.pause' && input.draft !== undefined)) {
-      const mine = q(input.question!)
-      if (mine.is !== 'settled') Object.assign(mine, { draft: input.draft, choice: input.choice })
+    if (step === 'client.leaveOpen') {
+      Object.assign(mine!, { is: 'settled', answer: 'Left open' })
+      wrapUp()
     }
     if (step === 'client.pause') stage = 'paused'
     if (step === 'client.start') stage = 'question'
@@ -195,7 +185,10 @@ describe('a question the client sets aside', () => {
 
   it('can be opened from the list and answered, without losing the current draft', async () => {
     await oneAside()
-    expect(sent.at(-1)!.input.answer).toMatchObject({ text: 'About forty', choice: 'By phone', skipped: true })
+    expect(sent.map((s) => [s.step, s.input])).toMatchObject([
+      ['client.keep', { question: 1, draft: 'About forty', choice: 'By phone' }],
+      ['client.answer', { question: 1, skipped: true }],
+    ])
     await type('Bob does')
     await press('Set aside (1)')
     expect(box.textContent).toContain('By phone · About forty')
@@ -248,14 +241,13 @@ describe('a question the client sets aside', () => {
     expect(field().value).toBe('About forty')
     await press('I still don’t know')
     await press('Yes, leave it open')
-    expect(sent.at(-1)!.input.sure).toBe(true)
     expect(q(1).answer).toBe('Left open')
     expect(heading()).toBe('Who answers the phone?')
     expect(box.textContent).toContain('This is the last one.')
 
     // Nothing here to delete, so one press will do.
     await press('I still don’t know')
-    expect(sent.at(-1)!.input).toMatchObject({ question: 2, sure: false })
+    expect(sent.at(-1)).toMatchObject({ step: 'client.leaveOpen', input: { question: 2 } })
     expect(stage).toBe('finished')
   })
 
@@ -296,7 +288,7 @@ describe('a question the client sets aside', () => {
     await press('I’m done with the interview')
     expect(box.textContent).toContain('1 question you set aside is still waiting.')
     await press('Leave it open and finish')
-    expect(sent.at(-1)).toMatchObject({ step: 'client.finish', input: { setAside: [1] } })
+    expect(sent.at(-1)!.step).toBe('client.finish')
     expect(stage).toBe('finished')
   })
 
@@ -374,7 +366,6 @@ describe('a question the client sets aside', () => {
     await type('')
     await press('I still don’t know')
     await press('Yes, leave it open')
-    expect(sent.at(-1)!.input.sure).toBe(true)
     expect(q(1).answer).toBe('Left open')
   })
 
@@ -388,14 +379,6 @@ describe('a question the client sets aside', () => {
     await press('Back to my question')
     expect(field().value).toBe('Bob does')
     expect(box.textContent).not.toContain('isn’t saved yet')
-  })
-
-  it('goes with the names of the files on the page', async () => {
-    questions[0]!.files = [{ id: 'f', name: 'slip.csv' }]
-    await visit()
-    await type('About forty')
-    await press('Next question')
-    expect(sent.at(-1)!.input.answer).toMatchObject({ files: ['f'] })
   })
 
   it('says so when what they sent couldn’t be read', async () => {
@@ -448,6 +431,82 @@ describe('a question the client sets aside', () => {
     expect(box.textContent).toContain('About forty')
     await press('OK, hide this')
     expect(box.textContent).not.toContain('About forty')
+  })
+
+  it('says once that the page was out of date, and sends the words that are still there on the second press', async () => {
+    await visit()
+    await type('About forty')
+    Object.assign(q(1), { draft: 'About fifty', files: [{ id: 'f', name: 'slip.csv' }] })
+    await press('Next question')
+    expect(box.querySelectorAll('[role=alert]')).toHaveLength(1)
+    expect(box.querySelector('[role=alert]')!.textContent).toBe('This page was out of date.')
+    expect(field().value).toBe('About forty')
+    expect(box.textContent).toContain('slip.csv')
+    expect(q(1)).toMatchObject({ is: 'open', draft: 'About fifty' })
+    await press('Try again')
+    expect(q(1).answer).toBe('About forty')
+    expect(heading()).toBe('Who answers the phone?')
+    expect(box.querySelector('[role=alert]')).toBeNull()
+  })
+
+  it('says so on the question they are at now, when the one they pressed on is gone', async () => {
+    await visit()
+    Object.assign(q(1), { is: 'settled', answer: 'By email' })
+    await press('I’m done with the interview')
+    await press('Yes, I’m done')
+    expect(stage).toBe('question')
+    expect(heading()).toBe('Who answers the phone?')
+    expect(box.querySelector('[role=alert]')!.textContent).toBe('This page was out of date.')
+  })
+
+  it('isn’t out of date by its own doing, however fast they press', async () => {
+    await oneAside()
+    await type('Bob does')
+    let arrive = () => {}
+    const wait = new Promise<void>((resolve) => (arrive = resolve))
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.body) await wait
+      return server(url, init)
+    })
+    // Each of these has something to save, and none of the replies is back yet.
+    await press('Set aside (1)')
+    await press(/How do orders arrive/)
+    await type('About fifty')
+    await press('Back to my question')
+    await type('Bob and Sue')
+    await press('Not sure, come back to this')
+    await act(async () => {
+      arrive()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    })
+    expect(heading()).toBe('How many on a Saturday?')
+    expect(questions.slice(0, 2)).toMatchObject([
+      { is: 'aside', draft: 'About fifty' },
+      { is: 'aside', draft: 'Bob and Sue' },
+    ])
+    expect(box.querySelector('[role=alert]')).toBeNull()
+  })
+
+  it('is there again after “Continue”, with what was typed before the page noticed the break', async () => {
+    await visit()
+    await type('About forty')
+    stage = 'paused'
+    await refetch()
+    await press('Continue')
+    expect(q(1).draft).toBe('About forty')
+    expect(field().value).toBe('About forty')
+  })
+
+  it('doesn’t stand in the way of “Continue” once it is gone, and its words are shown', async () => {
+    await visit()
+    await type('About forty')
+    stage = 'paused'
+    await refetch()
+    Object.assign(q(1), { is: 'settled', answer: 'By email' })
+    await press('Continue')
+    expect(heading()).toBe('Who answers the phone?')
+    expect(box.textContent).toContain('This wasn’t sent.')
+    expect(box.textContent).toContain('About forty')
   })
 
   it('shows such words before leaving, too, and leaves on the second press', async () => {
