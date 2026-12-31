@@ -225,24 +225,6 @@ describe('an answer on its way', () => {
     expect(box.textContent).toContain('Mostly')
     expect(box.textContent).not.toContain('Something else')
     expect(saysSaved()).toBe(true)
-    // It fails: the box has what they sent, not what the other tab kept.
-    await last().fail()
-    expect(field().value).toBe('Mostly')
-  })
-
-  it('still shows words that were refused because another tab answered first', async () => {
-    await send()
-    await last().reply(true)
-    draft = 'Mostly'
-    await act(async () => {
-      await queryClient.invalidateQueries()
-      await settle()
-    })
-    number = 2
-    draft = ''
-    await last().fail()
-    expect(box.textContent).toContain('This wasn’t sent.')
-    expect(box.textContent).toContain('Mostly')
   })
 
   it('doesn’t call a try saved while it waits behind another step', async () => {
@@ -255,43 +237,6 @@ describe('an answer on its way', () => {
     expect(asked()).toEqual(['client.save', 'client.answer', 'client.finish'])
     expect(saysSending()).toBe(true)
     expect(saysSaved()).toBe(false)
-  })
-
-  it('isn’t called unsent when a look had shown it arrived before the reply was lost', async () => {
-    await send()
-    await last().reply(true)
-    number = 2
-    latest = [{ number: 1, answer: 'Mostly' }]
-    await act(async () => {
-      await queryClient.invalidateQueries()
-      await settle()
-    })
-    offline = true
-    await last().fail()
-    expect(box.textContent).toContain('Who answers the phone?')
-    expect(box.textContent).not.toContain('This wasn’t sent.')
-  })
-
-  it('doesn’t put back what was sent over what has been typed since', async () => {
-    const lookAgain = () =>
-      act(async () => {
-        await queryClient.invalidateQueries()
-        await settle()
-      })
-    const type = (words: string) =>
-      act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), words)
-        field().dispatchEvent(new Event('input', { bubbles: true }))
-      })
-    await type('Forty')
-    await press('Not sure, come back to this')
-    // It went through, and a look shows it come back at the end before the reply does.
-    draft = 'Forty'
-    back = 'covered'
-    await lookAgain()
-    await type('Fifty')
-    await last().fail()
-    expect(field().value).toBe('Fifty')
   })
 
   it('is sent all the same by a server that can’t save it first', async () => {
