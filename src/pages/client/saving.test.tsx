@@ -207,6 +207,15 @@ describe('an answer on its way', () => {
     expect(saysSaved()).toBe(false)
   })
 
+  it('gives up looking after a while, and stays neutral', async () => {
+    await send()
+    await later(32_000)
+    const had = looks
+    await later(60_000)
+    expect(looks).toBe(had)
+    expect(saysSending()).toBe(true)
+  })
+
   it('goes on as before when looking fails', async () => {
     looking = 'broken'
     await send()

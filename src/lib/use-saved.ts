@@ -7,6 +7,8 @@ type Stored = { draft: string; choice: string; answer: string | null } | null
 
 /** How long between looks, until the words turn up. */
 const LOOK_MS = 1000
+/** The words are stored early on or not at all, so it doesn't look for long. */
+const GIVE_UP_MS = 30 * 1000
 
 /**
  * Whether the server has the answer on its way, sent at `since`. Its reply only
@@ -23,7 +25,7 @@ export function useSaved(id: string, sent: Sent | undefined, since: number) {
   const look = useQuery({
     ...trpc.client.stored.queryOptions({ id, question: sent?.question ?? 0 }),
     enabled: Boolean(sent),
-    refetchInterval: (query) => (has(query.state) ? false : LOOK_MS),
+    refetchInterval: (query) => (has(query.state) || Date.now() - since > GIVE_UP_MS ? false : LOOK_MS),
     // The next look is soon enough.
     retry: false,
   })
