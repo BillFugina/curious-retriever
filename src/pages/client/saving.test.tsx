@@ -131,6 +131,12 @@ describe('an answer on its way', () => {
   const last = () => steps.at(-1)!
   const saysSaved = () => box.textContent!.includes('Your answer, saved')
   const saysSending = () => box.textContent!.includes('Sending your answer…')
+  /** What `answer` was given, which should be just what `save` was. */
+  const sentAsSaved = () => {
+    const [save, answer] = steps.slice(-2)
+    expect(answer!.input).toEqual(save!.input)
+    expect(answer!.input).toMatchObject({ answer: { text: 'Mostly', choice: 'By phone', skipped: false } })
+  }
   const moveOn = async () => {
     number = 2
     await last().reply(view())
@@ -158,17 +164,21 @@ describe('an answer on its way', () => {
   })
 
   it('isn’t called saved when the server didn’t keep it', async () => {
+    await press('By phone')
     await send()
     await last().reply(false)
     expect(asked()).toEqual(['client.save', 'client.answer'])
+    sentAsSaved()
     expect(saysSaved()).toBe(false)
     expect(saysSending()).toBe(true)
   })
 
   it('is never called saved when it fails before that, and can be sent again', async () => {
+    await press('By phone')
     await send()
     await last().fail()
     expect(saysSaved()).toBe(false)
+    sentAsSaved()
     await last().fail()
     expect(box.textContent).toContain('That didn’t send. Your answer is still here.')
     expect(field().value).toBe('Mostly')
@@ -223,9 +233,11 @@ describe('an answer on its way', () => {
   })
 
   it('is sent all the same by a server that can’t save it first', async () => {
+    await press('By phone')
     await send()
     await last().fail('missing')
     expect(asked()).toEqual(['client.save', 'client.answer'])
+    sentAsSaved()
     expect(saysSending()).toBe(true)
     await moveOn()
     expect(box.textContent).toContain('Who answers the phone?')

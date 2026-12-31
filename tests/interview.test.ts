@@ -270,6 +270,28 @@ describe.skipIf(!url)('the client’s interview', () => {
     expect(first).toMatchObject({ draft: '' })
   })
 
+  it('won’t call words saved on a question left from before the owner reopened it', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await db.update(schema.interview).set({ reopenedAt: new Date(Date.now() + 1000) })
+    expect(await bob.client.save({ id, answer: says(1, 'Left behind') })).toBe(false)
+    const [first] = await db.select().from(schema.exchange)
+    expect(first).toMatchObject({ draft: '' })
+  })
+
+  it('won’t call words saved that reached no question', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    // Stands for the project being deleted between the checks and the write: the update finds nothing.
+    await db.execute(sql`create function skip_row() returns trigger language plpgsql as 'begin return null; end'`)
+    await db.execute(sql`create trigger gone before update on exchange for each row execute function skip_row()`)
+    try {
+      expect(await bob.client.save({ id, answer: says(1, 'Nowhere to go') })).toBe(false)
+    } finally {
+      await db.execute(sql`drop function skip_row cascade`)
+    }
+  })
+
   it('keeps each interview to its own client', async () => {
     const id = await invited(BOB)
     await invited(ANN, 'Theatre seats')

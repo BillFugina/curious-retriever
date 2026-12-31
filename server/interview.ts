@@ -1071,9 +1071,11 @@ export async function save(deps: Deps, clientId: string, projectId: string, inpu
   const trial = Boolean(await trialOf(deps.db, projectId))
   return alone(deps, projectId, async (row) => {
     if (row.status !== 'open' || input.skipped) return false
-    if (!(await destination(deps, { ...project, trial }, input))) return false
-    await keepTyped(deps, projectId, { question: input.question, draft: input.text, choice: input.choice })
-    return true
+    const found = await destination(deps, { ...project, trial }, input)
+    // One left from before the owner reopened it gets replaced by `start`, words and all, so they aren't safe there.
+    if (!found || (row.reopenedAt && found.session.startedAt < row.reopenedAt)) return false
+    // The project can be deleted meanwhile, which takes no lock.
+    return keepTyped(deps, projectId, { question: input.question, draft: input.text, choice: input.choice })
   })
 }
 
@@ -1190,9 +1192,10 @@ function endsAsking(history: ModelMessage[], askId: string) {
 
 type Typed = z.infer<typeof typedInput>
 
+/** Whether it was kept: there may be no question left to keep it with. */
 async function keepTyped(deps: Deps, projectId: string, { question, draft, choice }: Typed) {
-  if (draft === undefined) return
-  await deps.db
+  if (draft === undefined) return false
+  const kept = await deps.db
     .update(exchange)
     .set({ draft, choice: choice ?? '' })
     .where(
@@ -1203,6 +1206,8 @@ async function keepTyped(deps: Deps, projectId: string, { question, draft, choic
         draft || choice !== undefined ? undefined : isNull(exchange.setAsideAt),
       ),
     )
+    .returning({ number: exchange.number })
+  return kept.length > 0
 }
 
 /** Keeps what is typed for a question while they look at another one. */
