@@ -4,7 +4,7 @@
  */
 import type { Locator, Page } from '@playwright/test'
 import { expect, heading, openInvitation, signInAsOwner, test } from './fixtures.js'
-import { beingChecked, changesToCheck, newInvitation, openTrials, readyToSign } from './seed.js'
+import { beingChecked, changesToCheck, newInvitation, readyToSign, setTrials } from './seed.js'
 import { QUESTIONS } from './stand-in.js'
 
 const scrolled = (page: Page) => page.evaluate(() => window.scrollY)
@@ -12,8 +12,9 @@ const toBottom = (page: Page) => page.evaluate(() => window.scrollTo(0, document
 
 /** The new screen starts at its top, and a screen reader starts at its heading. */
 async function arrived(page: Page, title: Locator) {
+  await expect(title).toBeVisible()
+  await expect.poll(() => scrolled(page)).toBe(0)
   await expect(title).toBeFocused()
-  expect(await scrolled(page)).toBe(0)
 }
 
 for (const viewport of [
@@ -23,6 +24,8 @@ for (const viewport of [
   test.describe(`at ${viewport.width} by ${viewport.height}`, () => {
     test.use({ viewport })
     test.beforeEach(({}, info) => test.skip(info.project.name !== 'phone', 'these set their own size'))
+    // Other tests expect them off, as they are until the owner switches them on.
+    test.afterEach(() => setTrials(false))
 
     test('each part of a document starts at its top', async ({ page }) => {
       await openInvitation(page, await beingChecked())
@@ -83,7 +86,7 @@ for (const viewport of [
     })
 
     test('a new page starts at its top, and going back keeps the place', async ({ page }) => {
-      await openTrials()
+      await setTrials(true)
       await page.goto('/example')
       const tryIt = page.getByRole('link', { name: 'Try it with your own idea' })
       await tryIt.scrollIntoViewIfNeeded()

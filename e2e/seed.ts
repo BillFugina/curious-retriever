@@ -153,11 +153,11 @@ async function written(c: Connection, seeded: Seeded, checked: number) {
   }
 }
 
-/** Lets a stranger try the app, which puts the link to it on the public pages. */
-export const openTrials = () =>
+/** Whether a stranger can try the app, which puts the link to it on the public pages. */
+export const setTrials = (open: boolean) =>
   using(async (c) => {
     const owner = await c.callerFor(OWNER.email)
-    await owner.owner.setTrialsOpen({ open: true })
+    await owner.owner.setTrialsOpen({ open })
   })
 
 /** Invited, and not opened yet. */
