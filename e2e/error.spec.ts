@@ -1,0 +1,32 @@
+import { expect, heading, picture, signInAsOwner, test } from './fixtures.js'
+import { readyToSign } from './seed.js'
+
+/** A page that can't draw what the server sent: the closest a test in a browser gets to a bug in a screen. */
+test('a page that fails shows a plain message and a way back', async ({ page, pageErrors }) => {
+  const seeded = await readyToSign()
+  await signInAsOwner(page)
+
+  // A project's name arrives as something that can't be drawn, keyed by the client's address.
+  // React's own message for that repeats the key, so the address is in the error.
+  const lists = (url: URL) => url.pathname.includes('owner.projects')
+  await page.route(lists, async (route) => {
+    const response = await route.fetch()
+    const answers = (await response.json()) as { result: { data: { json: unknown } } }[]
+    const at = new URL(route.request().url()).pathname.split('/').at(-1)!.split(',').indexOf('owner.projects')
+    answers[at]!.result.data = { json: [{ id: seeded.id, name: { [seeded.clientEmail]: true }, clientName: '' }] }
+    await route.fulfill({ response, json: answers })
+  })
+  await page.reload()
+
+  await expect(heading(page, 'Something went wrong')).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(seeded.clientEmail)
+  await expect(page.locator('body')).not.toContainText('Objects are not valid')
+  await picture(page, 'error')
+
+  await page.unroute(lists)
+  await page.getByRole('button', { name: 'Go to your start page' }).click()
+  await expect(heading(page, 'Your projects')).toBeVisible()
+
+  // The boundary caught it, so nothing was left unhandled.
+  expect(pageErrors).toEqual([])
+})
