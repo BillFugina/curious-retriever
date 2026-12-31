@@ -60,6 +60,8 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     setSent(null)
     setOpen(false)
     setLanded(landed + 1)
+    // Put away as not yet made, and now it is.
+    setSaid(null)
   }
   useEffect(() => {
     if (open) return () => hold(null)

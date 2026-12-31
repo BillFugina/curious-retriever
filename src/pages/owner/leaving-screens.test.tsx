@@ -9,6 +9,7 @@ import { queryClient, trpc } from '@/lib/trpc'
 import { Answer } from '@/pages/owner/answer'
 import { Ask } from '@/pages/owner/ask'
 import { Home } from '@/pages/home'
+import { Connect } from '@/pages/connect'
 import { Project } from '@/pages/owner/project'
 
 const id = '00000000-0000-4000-8000-000000000000'
@@ -63,6 +64,7 @@ describe('leaving an owner’s screen that opens at its top', () => {
     window.history.replaceState(null, '', path)
     const router = createBrowserRouter([
       { path: '/', element: <Home /> },
+      { path: '/connect', element: <Connect /> },
       { path: '/projects/:id', element: <Project /> },
       { path: '/projects/:id/ask', element: <Ask /> },
       { path: '/projects/:id/answer/:ref', element: <Answer /> },
@@ -115,6 +117,17 @@ describe('leaving an owner’s screen that opens at its top', () => {
     await open(`/projects/${id}/answer/f2`)
     await hears(trpc.owner.interview.queryKey({ id }), { ...interview, toSortOut: [] })
     arrived('That one is settled')
+  })
+
+  it('starts at the top when their second step turns out to be set up elsewhere', async () => {
+    const owner = { email: 'bill@example.com', role: 'owner', twoFactorEnabled: false }
+    queryClient.setQueryData(trpc.me.queryKey(), owner as never)
+    // The app is already known, so nothing is asked about it.
+    queryClient.setQueryDefaults(['oauth-public-client'], { staleTime: Infinity })
+    queryClient.setQueryData(['oauth-public-client', 'c1'], { client_name: 'Claude' })
+    await open('/connect?client_id=c1&sig=s')
+    await hears(trpc.me.queryKey(), { ...owner, twoFactorEnabled: true })
+    arrived('Let Claude work for you?')
   })
 
   it('starts at the top when they turn out to have signed in elsewhere', async () => {

@@ -160,10 +160,18 @@ function Checking({
   const step = useStep(id)
   const check = useMutation(trpc.client.checkPart.mutationOptions(step))
   const correction = useCorrection(id, view, part, hold)
-  /** How often their yes met a rewritten part, which is then shown again, from its top. */
-  const [rewritten, setRewritten] = useState(0)
+  /** A rewrite that turned up in place of what they said yes to. It's shown from its top. */
+  const [rewrite, setRewrite] = useState(0)
 
   const which = { id, version: view.version, key: part.key }
+  // However the answer to their yes went: shown, refused or lost.
+  const yes = check.variables
+  if (yes && !check.isPending && yes.revision !== part.revision && rewrite !== part.revision) {
+    // Or a button that is drawn anew would take the keyboard again.
+    correction.forget()
+    setRewrite(part.revision)
+  }
+
   const changed = part.lines.some((l) => l.changed)
   const also = view.parts.filter((p) => p.key !== part.key && !p.checked && p.lines.some((l) => l.changed))
 
@@ -188,7 +196,7 @@ function Checking({
   const settled = !correction.open && !correction.save.isPending && !check.isPending
   return (
     <Screen
-      place={`part ${part.key} ${rewritten}.${correction.landed}`}
+      place={`part ${view.version} ${part.key} ${rewrite}.${correction.landed}`}
       wide
       action={
         correction.tooLate ? (
@@ -241,27 +249,12 @@ function Checking({
               {part.checked && toOthers}
             </div>
           ) : (
-            // New buttons for a rewritten part, so the keyboard doesn’t stay on the one they pressed.
-            <div key={rewritten} className="flex flex-col gap-2">
+            // New buttons for a rewritten part, so the keyboard doesn’t stay on one of the old ones.
+            <div key={rewrite} className="flex flex-col gap-2">
               {!part.checked && (
                 <Button
                   disabled={check.isPending}
-                  onClick={() =>
-                    check.mutate(
-                      { ...which, revision: part.revision },
-                      {
-                        onSuccess: (next) => {
-                          const now = next.stage === 'written' ? next.parts.find((p) => p.key === part.key) : undefined
-                          if (now && now.revision !== part.revision) {
-                            // Or the button under it would take the keyboard again.
-                            correction.forget()
-                            setRewritten((n) => n + 1)
-                          }
-                          open(null)
-                        },
-                      },
-                    )
-                  }
+                  onClick={() => check.mutate({ ...which, revision: part.revision }, { onSuccess: () => open(null) })}
                 >
                   {check.isPending ? 'Saving…' : 'Yes, that’s right'}
                 </Button>
@@ -319,7 +312,7 @@ function AllChecked({ view, open }: { view: Written; open: (key: PartKey) => voi
   const unfinished = !signedOff && parts.some((p) => p.draft)
   return (
     <Screen
-      place="all parts"
+      place={`all parts ${view.version}`}
       dog={unfinished ? undefined : 'small'}
       title={
         signedOff

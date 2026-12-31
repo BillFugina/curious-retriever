@@ -15,6 +15,7 @@ describe('moving on to another screen', () => {
 
   beforeEach(() => {
     startOver()
+    window.history.replaceState(null, '', '/')
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.stubGlobal('scrollTo', scrollTo)
     box = document.body.appendChild(document.createElement('div'))
@@ -37,6 +38,11 @@ describe('moving on to another screen', () => {
       ),
     )
   const heading = () => box.querySelector('h1')
+  /** What the browser does on a move through its history: the address, then word of it. */
+  const goBack = (to = '/earlier') => {
+    window.history.pushState(null, '', to)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }
 
   it('leaves a page just opened as the browser has it, once it has something to show', async () => {
     await show('loading', { loading: true })
@@ -66,7 +72,7 @@ describe('moving on to another screen', () => {
     await show('first')
     await show('second')
     scrollTo.mockClear()
-    window.dispatchEvent(new PopStateEvent('popstate'))
+    goBack()
     await show('first')
     expect(scrollTo).not.toHaveBeenCalled()
 
@@ -78,7 +84,7 @@ describe('moving on to another screen', () => {
   it('forgets they went back once they press something', async () => {
     await show('first')
     scrollTo.mockClear()
-    window.dispatchEvent(new PopStateEvent('popstate'))
+    goBack()
     box.click()
     await show('second')
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
@@ -130,6 +136,37 @@ describe('moving on to another screen', () => {
     await page()
     await page()
     expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('doesn’t take a link to a spot on the page for going back', async () => {
+    await show('first')
+    scrollTo.mockClear()
+    goBack('#further-down')
+    await show('second')
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+  })
+
+  it('uses up going back on the screen it brings, though that looks like the last one', async () => {
+    await show('first')
+    scrollTo.mockClear()
+    goBack('?topic=2')
+    await show('first')
+    await show('second')
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+  })
+
+  it('leaves the keyboard on a button the new screen put it on', async () => {
+    await show('first')
+    scrollTo.mockClear()
+    await act(async () =>
+      root.render(
+        <Screen place="second" title="second">
+          <button autoFocus>Back to my question</button>
+        </Screen>,
+      ),
+    )
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+    expect(document.activeElement?.tagName).toBe('BUTTON')
   })
 
   it('leaves them in a box they are typing in', async () => {

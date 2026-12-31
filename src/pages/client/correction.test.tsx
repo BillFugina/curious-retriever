@@ -52,6 +52,8 @@ describe('a correction the client is typing', () => {
   /** Where the interview stands, for the page around the document. */
   let interview: { stage: string; round: number }
   let sent: { step: string; input: Sent }[]
+  /** An update the server is still working on. */
+  let slow: boolean
   /** Holds back the next answer, or loses it. */
   let onTheWay: (() => Promise<void>) | undefined
 
@@ -94,12 +96,19 @@ describe('a correction the client is typing', () => {
       }
       if (step === 'client.fixPart') mine.draft = input.correction
       if (refused.includes(step)) return no('That didn’t work. Try again.')
-      if (step === 'client.saveCorrection') mine.draft = input.draft.trim()
-      if (step === 'client.checkList') for (const p of document_.parts) p.checked = true
+      // Already made, there is nothing to keep.
+      if (step === 'client.saveCorrection' && !document_.made.includes(input.sent)) mine.draft = input.draft.trim()
+      if (step === 'client.checkList') {
+        const seen = (input as unknown as { parts: { key: string; revision: number }[] }).parts
+        const stale = document_.parts.some((p) => seen.find((s) => s.key === p.key)?.revision !== p.revision)
+        if (stale) return no('The list has changed. Have another look.')
+        for (const p of document_.parts) p.checked = true
+      }
       // Rewritten since it was on their screen, it stays unchecked.
       if (step === 'client.checkPart' && mine.revision === input.revision) mine.checked = true
       if (step === 'client.orderChanges') mine.lines = input.lines
-      if (step === 'client.fixPart') {
+      if (step === 'client.fixPart' && slow) document_.updating = { key: mine.key, words: input.correction }
+      if (step === 'client.fixPart' && !slow) {
         document_.made = [...document_.made, input.sent]
         fixed(mine)
       }
@@ -118,6 +127,7 @@ describe('a correction the client is typing', () => {
     interview = { stage: 'finished', round: 1 }
     sent = []
     onTheWay = undefined
+    slow = false
     startOver()
     scrollTo.mockClear()
     vi.stubGlobal('scrollTo', scrollTo)
@@ -382,6 +392,63 @@ describe('a correction the client is typing', () => {
     await press('Update this part')
     scrollTo.mockClear()
     await press('Finish this later')
+    await shows('Now right.')
+    expect(box.textContent).not.toContain('kept for later')
+    expect(button('Delete it')).toBeUndefined()
+    atTop()
+  })
+
+  it('starts a changed list at the top when their yes to the old one is refused', async () => {
+    document_ = changes()
+    document_.parts[0]!.checked = false
+    await visit()
+    fixed(document_.parts[0]!)
+    scrollTo.mockClear()
+    await press('Yes, that’s my list')
+    await shows('Now right.')
+    atTop()
+  })
+
+  it('starts a rewritten part at the top though the answer to their yes got lost', async () => {
+    await visit()
+    fixed(document_.parts[0]!)
+    scrollTo.mockClear()
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    await press('Yes, that’s right')
+    await shows('Now right.')
+    atTop()
+  })
+
+  it('starts a new version of the document at its top', async () => {
+    await visit()
+    scrollTo.mockClear()
+    document_ = { ...requirements(), version: 2, parts: [part('problem', 'A new round.')] }
+    await act(async () => queryClient.invalidateQueries())
+    await shows('A new round.')
+    atTop()
+  })
+
+  it('drops “kept for later” once a correction put away half way turns out to be made', async () => {
+    slow = true
+    let arrive = () => {}
+    const read = new Promise<void>((resolve) => (arrive = resolve))
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (!init?.body) await read
+      return server(url, init)
+    })
+    await press('Update this part')
+    await press('Finish this later')
+    await shows('What you said')
+    document_.made = [sent[0]!.input.sent]
+    document_.updating = null
+    fixed(document_.parts[0]!)
+    scrollTo.mockClear()
+    await act(async () => arrive())
+    await act(async () => queryClient.invalidateQueries())
     await shows('Now right.')
     expect(box.textContent).not.toContain('kept for later')
     atTop()
