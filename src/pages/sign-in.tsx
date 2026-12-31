@@ -58,6 +58,7 @@ export function LinkExpired() {
   if (me.data) return <Navigate to="/" replace />
   return (
     <Screen
+      place="expired"
       title="This sign-in link has expired"
       hint="Your interview is saved. We can email a fresh link to the address you were invited at."
     >

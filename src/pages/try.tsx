@@ -107,7 +107,7 @@ function Start({ token }: { token: string }) {
   }
 
   return (
-    <Screen title="Ready to try it" hint="This opens your questions on this device.">
+    <Screen place="link" title="Ready to try it" hint="This opens your questions on this device.">
       {me.data && (
         <p className="leading-6">
           You’re signed in as <strong>{me.data.email}</strong>. Opening this signs that account out here.

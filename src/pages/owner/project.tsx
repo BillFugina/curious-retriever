@@ -130,7 +130,13 @@ export function Project() {
   const line = [...who, about].join(' · ')
 
   return (
-    <Screen title={title} hint={line.charAt(0).toUpperCase() + line.slice(1)} action={allProjects} wide>
+    <Screen
+      place={`tab ${tab}`}
+      title={title}
+      hint={line.charAt(0).toUpperCase() + line.slice(1)}
+      action={allProjects}
+      wide
+    >
       <Tabs tabs={tabs} on={tab} />
       {tab === 'app' && (
         <div className="flex w-full max-w-[600px] flex-col gap-4.5">

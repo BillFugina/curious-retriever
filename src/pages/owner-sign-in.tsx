@@ -70,7 +70,13 @@ export function OwnerSignIn() {
           Continue
         </Button>
       </Form>
-      <Button variant="link" className="self-start" onClick={() => setStep(step === 'code' ? 'backup' : 'code')}>
+      {/* A new button each time, so the keyboard doesn't stay on it past the new heading and box. */}
+      <Button
+        key={step}
+        variant="link"
+        className="self-start"
+        onClick={() => setStep(step === 'code' ? 'backup' : 'code')}
+      >
         {step === 'code' ? 'Use a backup code' : 'Use my authenticator app'}
       </Button>
     </Screen>

@@ -4,7 +4,16 @@
  */
 import type { Locator, Page } from '@playwright/test'
 import { expect, heading, openInvitation, signInAsOwner, test } from './fixtures.js'
-import { beingChecked, changesToCheck, newInvitation, readyToSign, setTrials } from './seed.js'
+import {
+  beingChecked,
+  changesToCheck,
+  forgetSignIns,
+  newInvitation,
+  readyToInvite,
+  readyToSign,
+  setTrials,
+} from './seed.js'
+import { OWNER } from './settings.js'
 import { QUESTIONS } from './stand-in.js'
 
 const scrolled = (page: Page) => page.evaluate(() => window.scrollY)
@@ -99,6 +108,49 @@ for (const viewport of [
       await expect(heading(page, 'Rosa’s bakery orders')).toBeVisible()
       await expect.poll(() => scrolled(page)).toBeGreaterThan(200)
       await expect(heading(page, 'Rosa’s bakery orders')).not.toBeFocused()
+    })
+
+    test('a link to another tab opens it at its top', async ({ page }) => {
+      const seeded = await readyToInvite()
+      await signInAsOwner(page)
+      await page.getByRole('link', { name: seeded.name }).click()
+
+      const onward = page.getByRole('link', { name: 'Go to the invitation' })
+      await onward.scrollIntoViewIfNeeded()
+      expect(await scrolled(page)).toBeGreaterThan(100)
+      await onward.click()
+      await expect(page).toHaveURL(/tab=setup/)
+      await arrived(page, heading(page, seeded.name))
+
+      await page.goBack()
+      await expect(onward).toBeVisible()
+      await expect.poll(() => scrolled(page)).toBeGreaterThan(100)
+    })
+
+    test('the next step of a sign-in is read from its heading', async ({ page }) => {
+      await forgetSignIns()
+      await page.goto('/owner')
+      await page.getByLabel('Email').fill(OWNER.email)
+      await page.getByLabel('Password').fill(OWNER.password)
+      await page.getByRole('button', { name: 'Sign in' }).click()
+      await arrived(page, heading(page, 'Enter your six-digit code'))
+      await page.getByRole('button', { name: 'Use a backup code' }).click()
+      await arrived(page, heading(page, 'Enter a backup code'))
+      await page.getByRole('button', { name: 'Use my authenticator app' }).click()
+      await arrived(page, heading(page, 'Enter your six-digit code'))
+
+      await page.goto('/owner/set-password')
+      // Not the owner's, so nothing is sent, and the page says the same.
+      await page.getByLabel('Owner email').fill('someone@example.com')
+      await page.getByRole('button', { name: 'Email me a link' }).click()
+      await arrived(page, heading(page, 'Check your email'))
+    })
+
+    test('asking for a new trial link moves to the form', async ({ page }) => {
+      await setTrials(true)
+      await page.goto('/try#an-invented-token-that-opens-nothing')
+      await page.getByRole('link', { name: 'Ask for a new link' }).click()
+      await arrived(page, heading(page, 'Try it with your own idea'))
     })
 
     test('the owner’s next page starts at its top', async ({ page }) => {
