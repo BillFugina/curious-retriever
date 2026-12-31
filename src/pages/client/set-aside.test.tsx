@@ -9,6 +9,8 @@ import { startOver } from '@/lib/start-at-top'
 import { queryClient } from '@/lib/trpc'
 import { Interview } from '@/pages/client/interview'
 import type { Asked, View } from '@/pages/client/set-aside'
+import { nextAfter } from '../../../server/agent/state'
+import { TRIAL_QUESTIONS } from '../../../server/trial-limits'
 
 const id = '00000000-0000-4000-8000-000000000000'
 type Stored = Asked & { is: 'open' | 'aside' | 'settled'; answer: string }
@@ -21,6 +23,7 @@ const asked = (number: number, question: string, choices: string[] = []): Stored
   choice: '',
   files: [],
   returned: false,
+  next: 'moment',
   is: 'open',
   answer: '',
 })
@@ -51,8 +54,11 @@ describe('a question the client sets aside', () => {
     if (stage === 'paused') return { ...base, stage, revision: revision() }
     const aside = questions.filter((e) => e.is === 'aside')
     const shown = back ? aside.shift()! : questions.find((e) => e.is === 'open')!
-    const progress = { done: 0, total: 12, current: 'Orders' }
-    return { ...base, ...shown, stage, revision: revision(), recap: [], progress, back, setAside: aside }
+    const progress = trial
+      ? { done: shown.number - 1, total: TRIAL_QUESTIONS, current: '' }
+      : { done: 0, total: 12, current: 'Orders' }
+    const next = nextAfter(shown.number, { trial, back, others: aside.length })
+    return { ...base, ...shown, next, stage, revision: revision(), recap: [], progress, back, setAside: aside }
   }
   /** Once the last one is settled there is nothing more to ask. */
   const wrapUp = () => {

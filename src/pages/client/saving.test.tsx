@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryClient } from '@/lib/trpc'
 import { Interview } from '@/pages/client/interview'
 import type { View } from '@/pages/client/set-aside'
+import type { Next } from '../../../server/agent/state'
 
 const id = '00000000-0000-4000-8000-000000000000'
 /** A step the server has been asked for, and not yet replied to. */
@@ -24,6 +25,8 @@ describe('an answer on its way', () => {
   let root: Root
   let number: number
   let back: '' | 'covered'
+  let trial: boolean
+  let next: Next
   let reads: number
   /** What the server has for the question, how often that changed, and whether it can be reached to look. */
   let draft: string
@@ -40,7 +43,7 @@ describe('an answer on its way', () => {
     projectName: 'Orders',
     kind: 'new',
     round: 1,
-    trial: false,
+    trial,
     number,
     question: number === 1 ? 'How do orders arrive?' : 'Who answers the phone?',
     why: '',
@@ -49,8 +52,9 @@ describe('an answer on its way', () => {
     choice,
     files: [],
     returned: false,
+    next,
     recap: [],
-    progress: { done: 0, total: 12, current: 'Orders' },
+    progress: { done: 0, total: 12, current: trial ? '' : 'Orders' },
     back,
     setAside: [],
     revision: `r${changes}`,
@@ -93,6 +97,8 @@ describe('an answer on its way', () => {
     vi.stubGlobal('scrollTo', () => {})
     number = 1
     back = ''
+    trial = false
+    next = 'question'
     reads = 0
     draft = ''
     choice = ''
@@ -130,13 +136,18 @@ describe('an answer on its way', () => {
     })
   }
   const field = () => box.querySelector('textarea')!
-  const send = async (words = 'Mostly') => {
+  const send = async (words = 'Mostly', button = 'Next question') => {
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), words)
       field().dispatchEvent(new Event('input', { bubbles: true }))
     })
-    await press('Next question')
+    await press(button)
   }
+  const lookAgain = () =>
+    act(async () => {
+      await queryClient.invalidateQueries()
+      await settle()
+    })
   const asked = () => steps.map((s) => s.step)
   const last = () => steps.at(-1)!
   const saysSaved = () => box.textContent!.includes('Your answer, saved')
@@ -220,17 +231,12 @@ describe('an answer on its way', () => {
   })
 
   it('shows the words that went, whatever another tab keeps meanwhile', async () => {
-    const refetch = () =>
-      act(async () => {
-        await queryClient.invalidateQueries()
-        await settle()
-      })
     draft = 'Mostly'
-    await refetch()
+    await lookAgain()
     await press('Next question')
     await keeps()
     draft = 'Something else'
-    await refetch()
+    await lookAgain()
     expect(box.textContent).toContain('Mostly')
     expect(box.textContent).not.toContain('Something else')
     expect(saysSaved()).toBe(true)
@@ -261,5 +267,31 @@ describe('an answer on its way', () => {
     await keeps()
     expect(saysSaved()).toBe(false)
     expect(last()).toMatchObject({ step: 'client.answer', input: { revision: 'r1', question: 1, skipped: true } })
+  })
+
+  it('is written up when it is a trial’s last, but not if that is set aside', async () => {
+    trial = true
+    next = 'summary'
+    await lookAgain()
+    expect(box.querySelector('[role=progressbar]')!.getAttribute('aria-label')).toBe('Questions')
+    expect(box.textContent).toContain('Question 1 of 12')
+
+    // It comes straight back, so the page stays as it is meanwhile.
+    await press('Not sure, come back to this')
+    expect(box.textContent).not.toContain('Writing up what we heard…')
+    expect(field().readOnly).toBe(true)
+    await last().fail()
+
+    await send('Mostly', 'Finish')
+    expect(box.textContent).toContain('Writing up what we heard…')
+    expect(box.textContent).not.toContain('next question')
+  })
+
+  it('has the next question on its way otherwise', async () => {
+    expect(box.querySelector('[role=progressbar]')!.getAttribute('aria-label')).toBe('Topics covered')
+    expect(box.textContent).toContain('Topic 1 of 12: Orders')
+    await send()
+    expect(box.textContent).toContain('Your next question is on its way.')
+    expect(box.textContent).not.toContain('Writing up')
   })
 })

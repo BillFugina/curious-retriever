@@ -5,7 +5,7 @@ import type { z } from 'zod'
 import type { ProjectKind, ShownLine } from './app-summary.js'
 import type { Pending } from './agent/engine.js'
 import type { ModelMessage } from './agent/model.js'
-import { progress } from './agent/state.js'
+import { nextAfter, progress, type Next } from './agent/state.js'
 import { looksRight, seal } from './attachments.js'
 import { schema, together } from './db/client.js'
 import { answerText, LIMITS, TEXT_TYPES, type answerInput, type fileInput, type keptInput } from './inputs.js'
@@ -61,6 +61,7 @@ export type Asked = {
   files: { id: string; name: string }[]
   /** They answered it after setting it aside, but what they sent couldn't be read. */
   returned: boolean
+  next: Next
 }
 
 export type View = {
@@ -161,8 +162,9 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
   // One that is ending with nothing waiting was cut short, and coming back ends it.
   const asked = back ? waiting[0] : current
   if (!asked || !fresh(session)) return { ...names, stage: 'paused', revision }
+  const others = waiting.filter((q) => q !== asked)
   const { topics } = await loadTopics(deps, projectId, await topicsWanted(deps.db, projectId))
-  const shown = ({ number, question, why, choices, draft, choice, late }: Exchange): Asked => ({
+  const shown = ({ number, question, why, choices, draft, choice, late }: Exchange, next: Next): Asked => ({
     number,
     question,
     why,
@@ -171,10 +173,11 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
     choice,
     files: files.filter((f) => f.number === number).map(({ id, name }) => ({ id, name })),
     returned: late === 'returned',
+    next,
   })
   return {
     ...names,
-    ...shown(asked),
+    ...shown(asked, nextAfter(asked.number, { trial, back, others: others.length })),
     stage: 'question',
     revision,
     recap: asked.recap,
@@ -183,7 +186,8 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
       ? { done: asked.number - 1, total: TRIAL_QUESTIONS, current: '' }
       : progress(topics, asked.topicRef),
     back,
-    setAside: waiting.filter((q) => q !== asked).map(shown),
+    // One of these takes them back to where they were.
+    setAside: others.map((q) => shown(q, 'moment')),
   }
 }
 
