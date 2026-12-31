@@ -17,7 +17,7 @@ export function TrialRequests() {
           <li key={r.projectId}>
             <Link
               to={`/requests/${r.projectId}`}
-              className="flex min-h-14 flex-col gap-1 rounded-control border-2 border-ring bg-track/40 px-4 py-3 break-words outline-none focus-visible:ring-3 focus-visible:ring-ring"
+              className="flex min-h-14 flex-col gap-1 rounded-control border-2 border-ring bg-tint px-4 py-3 break-words"
             >
               <span className="text-[17px] leading-6 font-semibold">{r.name || r.email}</span>
               <span className="text-sm leading-5 text-muted-foreground">
@@ -49,7 +49,7 @@ export function PublicTrial() {
   const on = set.isPending ? set.variables.open : open
 
   return (
-    <section className="mt-2 flex flex-col gap-2.5">
+    <section className="mt-2 flex flex-col gap-2.5 rounded-control border-[1.5px] border-line bg-paper px-4 py-3.5">
       <h2 className="text-lg font-bold">Public trial</h2>
       <label className="flex min-h-11 cursor-pointer items-start gap-3">
         <input

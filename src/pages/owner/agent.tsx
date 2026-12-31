@@ -19,7 +19,7 @@ function CopyBox({ value, what }: { value: string; what: string }) {
       () => setCopied(false),
     )
   return (
-    <div className="flex flex-col items-start gap-1 rounded-control bg-track/40 px-4.5 pt-3 pb-1">
+    <div className="flex flex-col items-start gap-1 rounded-control bg-note px-4.5 pt-3 pb-1">
       <code className="text-sm leading-5 wrap-anywhere">{value}</code>
       <Button variant="link" aria-label={`Copy ${what}`} onClick={() => void copy()}>
         Copy
@@ -34,7 +34,7 @@ function CopyBox({ value, what }: { value: string; what: string }) {
 /** One of the two ways to connect: where it is saved, then what to do. */
 function Way({ title, saved, children }: { title: string; saved: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 rounded-control border-2 border-input p-4">
+    <div className="flex flex-col gap-3 rounded-control border-[1.5px] border-line bg-paper p-4">
       <div className="flex flex-col gap-1">
         <h3 className="text-lg font-bold">{title}</h3>
         <p className="leading-6 text-muted-foreground">{saved}</p>
@@ -159,7 +159,7 @@ export function Agent() {
             {apps.map((app) => (
               <li
                 key={app.clientId}
-                className="flex flex-col items-start rounded-control border-2 border-input px-4 pt-3 pb-1"
+                className="flex flex-col items-start rounded-control border-[1.5px] border-line bg-paper px-4 pt-3 pb-1"
               >
                 <span className="font-extrabold break-all">{app.name}</span>
                 <span className="text-sm leading-5 text-muted-foreground">
@@ -183,7 +183,7 @@ export function Agent() {
         <Section title="What it did">
           <ul>
             {events.map((event) => (
-              <li key={event.id} className="flex flex-col gap-0.5 border-b border-track py-2.5">
+              <li key={event.id} className="flex flex-col gap-0.5 border-b border-line py-2.5">
                 <span className="leading-6 break-words">{event.what}</span>
                 <span className="text-sm leading-5 break-words text-muted-foreground">
                   {event.projectId && (

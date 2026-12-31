@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ChangeEvent, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useParams } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
-import { ErrorNote, Screen } from '@/components/screen'
+import { ErrorNote, Screen, Title } from '@/components/screen'
+import { PendingSheet, Sheet } from '@/components/sheet'
 import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -191,7 +192,7 @@ function AppToday({ lines }: { lines: ShownLine[] }) {
             <h2 className="font-bold">{title}</h2>
             <ul className="flex flex-col">
               {some.map((line, i) => (
-                <li key={i} className="border-b border-track py-2 leading-6 break-words">
+                <li key={i} className="border-b border-line py-2 leading-6 break-words">
                   {line.text}
                 </li>
               ))}
@@ -218,7 +219,7 @@ function Waiting({
   return (
     <Screen title={last ? 'One moment…' : 'Fetching your next question…'} dog="small">
       {sending && (
-        <div className="rounded-control bg-track/40 px-4.5 py-3.5">
+        <div className="rounded-control bg-note px-4.5 py-3.5">
           <p aria-live="polite" className="text-sm text-muted-foreground">
             {saved ? 'Your answer, saved' : 'Sending your answer…'}
           </p>
@@ -226,19 +227,12 @@ function Waiting({
         </div>
       )}
       {aside && (
-        <div className="rounded-control bg-track/40 px-4.5 py-3.5">
+        <div className="rounded-control bg-note px-4.5 py-3.5">
           <p className="text-sm text-muted-foreground">Setting this aside</p>
           <p className="max-h-40 overflow-y-auto font-semibold break-words">{aside}</p>
         </div>
       )}
-      <div role="status" className="flex flex-col gap-3">
-        <p className="text-muted-foreground">
-          {last ? 'Writing up what we heard…' : 'Your next question is on its way.'}
-        </p>
-        {['w-full', 'w-11/12', 'w-3/5'].map((width) => (
-          <div key={width} className={`h-4.5 animate-pulse rounded-sm bg-track motion-reduce:animate-none ${width}`} />
-        ))}
-      </div>
+      <PendingSheet note={last ? 'Writing up what we heard…' : 'Your next question is on its way.'} />
     </Screen>
   )
 }
@@ -253,7 +247,7 @@ function Progress({ done, total, current, changes }: Question['progress'] & { ch
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={done}
-        className="h-1.5 overflow-hidden rounded-full bg-track"
+        className="h-2 overflow-hidden rounded-full bg-track"
       >
         <div className="h-full bg-ring" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
       </div>
@@ -276,7 +270,7 @@ function TrialProgress({ number }: { number: number }) {
         aria-valuemin={0}
         aria-valuemax={TRIAL_QUESTIONS}
         aria-valuenow={number - 1}
-        className="h-1.5 overflow-hidden rounded-full bg-track"
+        className="h-2 overflow-hidden rounded-full bg-track"
       >
         <div className="h-full bg-ring" style={{ width: `${((number - 1) / TRIAL_QUESTIONS) * 100}%` }} />
       </div>
@@ -493,8 +487,6 @@ function Asking({
 
   return (
     <Screen
-      title={asked.question}
-      hint={asked.why}
       action={exit}
       above={
         <>
@@ -516,7 +508,7 @@ function Asking({
           )}
           <Stranded typed={typed} />
           {!opened && view.recap.length > 0 && !again && (
-            <section className="rounded-control bg-track/40 px-4.5 py-3.5">
+            <section className="rounded-control bg-note px-4.5 py-3.5">
               <h2 className="text-sm font-bold text-muted-foreground">Where we are</h2>
               <ul className="mt-1 flex flex-col gap-1 leading-6 break-words">
                 {view.recap.map((line) => (
@@ -538,38 +530,43 @@ function Asking({
       />
       <ErrorNote message={why(leaveOpen.error) ?? problem} />
       <form noValidate className="flex flex-col gap-4.5" onSubmit={submit}>
-        {asked.choices.length > 0 && (
-          <div role="group" aria-label="Likely answers" className="flex flex-col gap-2.5">
-            {asked.choices.map((option) => (
-              <button
-                key={option}
-                type="button"
-                disabled={busy}
-                aria-pressed={choice === option}
-                onClick={() => typed.set(asked, { choice: choice === option ? '' : option })}
-                className="min-h-14 cursor-pointer rounded-control border-2 border-input px-4.5 py-3 text-left text-[17px] font-semibold break-words outline-none focus-visible:ring-3 focus-visible:ring-ring aria-pressed:border-ring aria-pressed:bg-track/60"
-              >
-                {option}
-              </button>
-            ))}
-          </div>
-        )}
-        <label className="flex flex-col gap-2">
-          <span className="text-base font-bold">{asked.choices.length ? 'Or say it your own way' : 'Your answer'}</span>
-          <Textarea
-            value={text}
-            maxLength={limit}
-            readOnly={busy}
-            aria-invalid={missing || undefined}
-            onChange={(event) => typed.set(asked, { draft: event.target.value })}
-          />
-        </label>
-        {missing && (
-          <p role="alert" className="text-sm leading-5 text-destructive">
-            Pick an answer or type one.
-          </p>
-        )}
-        {!view.trial && <Files id={id} view={view} asked={asked} busy={busy} setFiling={setFiling} />}
+        <Sheet>
+          <Title title={asked.question} hint={asked.why} />
+          {asked.choices.length > 0 && (
+            <div role="group" aria-label="Likely answers" className="flex flex-col gap-2.5">
+              {asked.choices.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={choice === option}
+                  onClick={() => typed.set(asked, { choice: choice === option ? '' : option })}
+                  className="min-h-13 cursor-pointer rounded-control border-2 border-input bg-paper px-4 py-3 text-left text-[17px] font-semibold break-words aria-pressed:border-[2.5px] aria-pressed:border-ring aria-pressed:bg-tint"
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
+          )}
+          <label className="flex flex-col gap-2">
+            <span className="text-base font-bold">
+              {asked.choices.length ? 'Or say it your own way' : 'Your answer'}
+            </span>
+            <Textarea
+              value={text}
+              maxLength={limit}
+              readOnly={busy}
+              aria-invalid={missing || undefined}
+              onChange={(event) => typed.set(asked, { draft: event.target.value })}
+            />
+          </label>
+          {missing && (
+            <p role="alert" className="text-sm leading-5 text-destructive">
+              Pick an answer or type one.
+            </p>
+          )}
+          {!view.trial && <Files id={id} view={view} asked={asked} busy={busy} setFiling={setFiling} />}
+        </Sheet>
         <Button type="submit" disabled={busy}>
           {pending
             ? 'One moment…'
@@ -638,7 +635,7 @@ function Again({
   goBack: () => void
 }) {
   return (
-    <section className="rounded-control bg-track/40 px-4.5 py-3.5 leading-6">
+    <section className="rounded-control bg-note px-4.5 py-3.5 leading-6">
       <p className="font-bold">
         {opened
           ? 'You set this aside earlier.'

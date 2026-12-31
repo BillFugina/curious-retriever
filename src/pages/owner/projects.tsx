@@ -20,6 +20,12 @@ export function Projects() {
       title="Your projects"
       hint={list.data.length ? null : 'No projects yet. Start one with your client’s email address.'}
       action={<SignOut />}
+      wide
+      beside={
+        <Button asChild>
+          <Link to="/projects/new">New project</Link>
+        </Button>
+      }
     >
       <TrialRequests />
       {list.data.length > 0 && (
@@ -30,7 +36,7 @@ export function Projects() {
               <li key={item.id}>
                 <Link
                   to={`/projects/${item.id}`}
-                  className="flex min-h-14 flex-col gap-1 rounded-control border-2 border-input px-4 py-3 break-words outline-none focus-visible:ring-3 focus-visible:ring-ring"
+                  className="flex min-h-14 flex-col gap-1 rounded-control border-[1.5px] border-line bg-paper px-4 py-3 break-words"
                 >
                   <span className="text-[17px] leading-6 font-semibold">{title}</span>
                   <span className="text-sm leading-5 text-muted-foreground">
@@ -43,10 +49,7 @@ export function Projects() {
         </ul>
       )}
       <PublicTrial />
-      <Button asChild>
-        <Link to="/projects/new">New project</Link>
-      </Button>
-      <Button variant="link" asChild>
+      <Button variant="link" className="lg:self-start" asChild>
         <Link to="/agent">Your agent</Link>
       </Button>
     </Screen>

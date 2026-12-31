@@ -55,8 +55,8 @@ export function NewProject() {
               {KINDS.map(({ kind, title, hint }) => (
                 <label
                   key={kind}
-                  className={`flex cursor-pointer items-start gap-3 rounded-control border-2 px-4 py-3 has-focus-visible:ring-3 has-focus-visible:ring-ring ${
-                    field.state.value === kind ? 'border-ring bg-track/40' : 'border-input'
+                  className={`flex cursor-pointer items-start gap-3 rounded-control border-2 px-4 py-3 has-focus-visible:outline-3 has-focus-visible:outline-offset-3 has-focus-visible:outline-ring ${
+                    field.state.value === kind ? 'border-ring bg-tint' : 'border-input bg-paper'
                   }`}
                 >
                   <input

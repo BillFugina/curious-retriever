@@ -1,3 +1,4 @@
+import { Sheet } from '@/components/sheet'
 import type { TrialSummary } from '../../server/trial-limits'
 
 /** A trial's one page, as the person who tried it and the owner both read it. */
@@ -9,11 +10,11 @@ export function SummaryCards({ summary }: { summary: TrialSummary }) {
     ['Still open', summary.open],
   ]
   return (
-    <div className="flex flex-col gap-2">
+    <Sheet>
       {cards
         .filter(([, lines]) => lines.length > 0)
         .map(([title, lines]) => (
-          <section key={title} className="rounded-control bg-track/40 px-4 py-2.5 break-words">
+          <section key={title} className="break-words">
             <h2 className="text-[13px] leading-5 font-extrabold text-link">{title}</h2>
             {lines.map((line) => (
               <p key={line} className="leading-6">
@@ -22,6 +23,6 @@ export function SummaryCards({ summary }: { summary: TrialSummary }) {
             ))}
           </section>
         ))}
-    </div>
+    </Sheet>
   )
 }

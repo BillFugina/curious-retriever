@@ -40,7 +40,10 @@ function Notes({ id, notes }: { id: string; notes: Detail['notes'] }) {
       {notes.length > 0 && (
         <ul className="flex flex-col gap-2.5">
           {notes.map((note) => (
-            <li key={note.id} className="flex flex-col gap-2 rounded-control border-2 border-input px-4 py-3">
+            <li
+              key={note.id}
+              className="flex flex-col gap-2 rounded-control border-[1.5px] border-line bg-paper px-4 py-3"
+            >
               {note.title && <h3 className="font-semibold break-words">{note.title}</h3>}
               <p className="max-h-32 overflow-y-auto leading-6 break-words whitespace-pre-wrap" tabIndex={0}>
                 {note.body}

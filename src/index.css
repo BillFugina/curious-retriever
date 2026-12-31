@@ -1,12 +1,15 @@
 @import 'tailwindcss';
-@import '@fontsource-variable/nunito';
+@import '@fontsource-variable/figtree';
 
-/* The logo's colors, under shadcn/ui's names: navy ink, cream paper and the green of the collar. Light only. */
+/*
+ * The logo's colors, under shadcn/ui's names: navy ink, cream paper and the green of the collar. Light only.
+ * The full style guide is design/final/style.md in the docs repository.
+ */
 @theme {
-  --font-sans: 'Nunito Variable', system-ui, sans-serif;
+  --font-sans: 'Figtree Variable', system-ui, sans-serif;
 
   --color-background: #fbf6ec;
-  /* Sheets on the page: what they write on. */
+  /* Sheets and cards on the page: what they write on and read back. */
   --color-paper: #ffffff;
   --color-foreground: #1c243a;
   --color-muted-foreground: #5a5c68;
@@ -14,13 +17,30 @@
   --color-primary-foreground: #ffffff;
   --color-link: #3f6b5c;
   --color-ring: #3f6b5c;
+  /* Behind what is picked or changed. */
+  --color-tint: #e8f0ec;
+  /* The rolled edge of a sheet. Decoration only. */
+  --color-tan: #f0d2a8;
+  /* Hairlines and card borders. Decoration only. */
+  --color-line: #eadfc8;
   --color-input: #7a7468;
-  --color-track: #f0d2a8;
+  /* Empty progress and loading bars. */
+  --color-track: #e9dfc9;
+  --color-note: #f6edda;
+  --color-idle: #f1e9d8;
   --color-destructive: #b42318;
   --color-destructive-surface: #fef3f2;
 
-  --radius-control: 16px;
+  --radius-control: 14px;
   --shadow-button-edge: 0 4px 0 #3f6b5c;
+  --shadow-button-pressed: 0 2px 0 #3f6b5c;
+}
+
+@layer base {
+  :focus-visible {
+    outline: 3px solid var(--color-ring);
+    outline-offset: 3px;
+  }
 }
 
 body {

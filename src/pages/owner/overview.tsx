@@ -41,7 +41,7 @@ function Bar({ done, total }: { done: number; total: number }) {
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={done}
-        className="flex h-1.5 gap-1 overflow-hidden rounded-full"
+        className="flex h-2 gap-1 overflow-hidden rounded-full"
       >
         {/* One piece a topic, until there are too many to tell apart. */}
         {total <= 24 ? (
@@ -76,7 +76,7 @@ function ToSortOut({ id, interview, who }: { id: string; interview: Interview; w
       {saved}
       <ul className="flex flex-col gap-2.5">
         {interview.toSortOut.map((item) => (
-          <li key={item.ref} className="rounded-control bg-track/40 px-4.5 pt-3 pb-1">
+          <li key={item.ref} className="rounded-control border-[1.5px] border-line bg-paper px-4 pt-3 pb-1">
             <span className="text-sm font-extrabold text-link">{label(item)}</span>
             <p className="pt-1 leading-6 break-words">{item.text}</p>
             <div className="flex flex-wrap gap-x-7">
@@ -107,7 +107,7 @@ function Records({ topic }: { topic: Topic }) {
   return (
     <ul className="flex flex-col">
       {topic.records.map((record) => (
-        <li key={record.ref} className="flex flex-col gap-0.5 border-t border-track py-2.5">
+        <li key={record.ref} className="flex flex-col gap-0.5 border-t border-line py-2.5">
           <span className="text-sm font-extrabold text-link">{label(record)}</span>
           <span className="leading-6 break-words">{record.text}</span>
         </li>
@@ -122,11 +122,11 @@ function Topics({ interview, selected }: { interview: Interview; selected?: stri
       <h2 className="text-lg font-bold">Topics</h2>
       <ul>
         {interview.topics.map((topic) => (
-          <li key={topic.ref} className="border-b border-track">
+          <li key={topic.ref} className="border-b border-line">
             <Link
               to={{ search: `?tab=interview&topic=${topic.ref}` }}
               aria-current={topic.ref === selected ? 'true' : undefined}
-              className={`flex min-h-12 scroll-mb-32 items-center justify-between gap-3 rounded-sm py-2 outline-none focus-visible:ring-3 focus-visible:ring-ring ${topic.ref === selected ? 'bg-track/40 px-3' : ''}`}
+              className={`flex min-h-12 scroll-mb-32 items-center justify-between gap-3 rounded-sm py-2 ${topic.ref === selected ? 'bg-note px-3' : ''}`}
             >
               <span className="min-w-0 leading-6 font-semibold break-words">{topic.title}</span>
               <span
@@ -209,7 +209,10 @@ export function Overview({
       <div className="flex flex-col gap-4.5">
         <Topics interview={interview} selected={shown?.ref} />
         {shown && (
-          <div ref={detail} className="flex scroll-mb-6 flex-col gap-2">
+          <div
+            ref={detail}
+            className="flex scroll-mb-6 flex-col gap-2 rounded-control border-[1.5px] border-line bg-paper px-4 py-3.5"
+          >
             <h3 className="font-bold break-words">{shown.title}, so far</h3>
             <TopicDetail id={id} topic={shown} />
           </div>

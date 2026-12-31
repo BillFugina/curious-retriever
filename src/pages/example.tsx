@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { PartLines } from '@/components/part-lines'
 import { Screen } from '@/components/screen'
+import { Sheet } from '@/components/sheet'
 import { Button } from '@/components/ui/button'
 import { trpc } from '@/lib/trpc'
 import { EXAMPLE_INTERVIEW, EXAMPLE_PARTS } from '@/pages/example-data'
@@ -21,7 +22,7 @@ export function Example() {
       title="Rosa’s bakery orders"
       hint="An invented client. Read the interview, or what came out of it."
       above={
-        <p className="self-start rounded-full bg-track px-3 py-1 text-[13px] font-extrabold">
+        <p className="self-start rounded-full bg-idle px-3 py-1 text-[13px] font-extrabold">
           Example. Nothing here is real.
         </p>
       }
@@ -31,14 +32,14 @@ export function Example() {
         </Button>
       }
     >
-      <div role="group" aria-label="What to read" className="grid grid-cols-2 border-b border-track">
+      <div role="group" aria-label="What to read" className="grid grid-cols-2 border-b border-line">
         {(Object.keys(TABS) as Tab[]).map((key) => (
           <button
             key={key}
             type="button"
             aria-pressed={key === tab}
             onClick={() => setTab(key)}
-            className="min-h-11 cursor-pointer border-b-3 border-transparent font-semibold text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring aria-pressed:border-ring aria-pressed:font-extrabold aria-pressed:text-foreground"
+            className="min-h-11 cursor-pointer border-b-3 border-transparent font-semibold text-muted-foreground aria-pressed:border-ring aria-pressed:font-extrabold aria-pressed:text-foreground"
           >
             {TABS[key]}
           </button>
@@ -48,19 +49,21 @@ export function Example() {
         {tab === 'interview' ? (
           <ul className="flex flex-col">
             {EXAMPLE_INTERVIEW.map(([question, answer]) => (
-              <li key={question} className="flex flex-col gap-1.5 border-b border-track py-3">
+              <li key={question} className="flex flex-col gap-1.5 border-b border-line py-3">
                 <h2 className="leading-6 font-extrabold">{question}</h2>
                 <p className="leading-6 text-muted-foreground">{answer}</p>
               </li>
             ))}
           </ul>
         ) : (
-          PART_KEYS.map((key) => (
-            <section key={key} className="flex flex-col gap-2">
-              <h2 className="text-lg font-bold">{partTitle(key)}</h2>
-              <PartLines lines={EXAMPLE_PARTS[key]} />
-            </section>
-          ))
+          <Sheet className="gap-6">
+            {PART_KEYS.map((key) => (
+              <section key={key} className="flex flex-col gap-2">
+                <h2 className="text-lg font-bold">{partTitle(key)}</h2>
+                <PartLines lines={EXAMPLE_PARTS[key]} />
+              </section>
+            ))}
+          </Sheet>
         )}
       </div>
       {trial.data?.open && (

@@ -65,7 +65,7 @@ export function Answer() {
       hint={`For what you know better than ${who}, or have settled with them.`}
       action={allProjects}
     >
-      <div className="rounded-control bg-track/40 px-4.5 py-3">
+      <div className="rounded-control bg-note px-4.5 py-3">
         <span className="text-sm font-extrabold text-link">
           {item.kind === 'conflict' ? 'Answers disagree' : 'Open question'}
         </span>

@@ -87,7 +87,7 @@ export type TypedWords = ReturnType<typeof useTyped>
 /** Words that have nowhere to go, to copy or let go of. */
 export function Stranded({ typed }: { typed: TypedWords }) {
   return typed.stranded.map(({ number, question, choice, draft }) => (
-    <section key={number} role="status" className="flex flex-col rounded-control bg-track/40 px-4.5 py-3.5">
+    <section key={number} role="status" className="flex flex-col rounded-control bg-note px-4.5 py-3.5">
       <h2 className="text-sm font-bold text-muted-foreground">
         This wasn’t sent. The question has moved on, maybe in another tab.
       </h2>
@@ -137,7 +137,7 @@ export function SetAsideList({
                 type="button"
                 autoFocus={i === 0}
                 onClick={() => open(q.number)}
-                className="flex min-h-14 w-full cursor-pointer flex-col gap-1 rounded-control border-2 border-input px-4.5 py-3 text-left break-words outline-none focus-visible:ring-3 focus-visible:ring-ring"
+                className="flex min-h-14 w-full cursor-pointer flex-col gap-1 rounded-control border-2 border-input bg-paper px-4 py-3 text-left break-words"
               >
                 <span className="w-full text-[17px] leading-6 font-semibold">{q.question}</span>
                 <span className="line-clamp-2 w-full text-sm leading-5 text-muted-foreground">
