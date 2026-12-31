@@ -23,9 +23,12 @@ describe('an answer on its way', () => {
   let box: HTMLElement
   let root: Root
   let number: number
+  let back: '' | 'covered'
   let reads: number
-  /** The draft the server has for the question. */
+  /** The draft the server has for the question, the answers it shows, and whether it can be reached to look. */
   let draft: string
+  let latest: { number: number; answer: string }[]
+  let offline: boolean
   let steps: Step[]
 
   const view = (): View => ({
@@ -47,9 +50,9 @@ describe('an answer on its way', () => {
     returned: false,
     recap: [],
     progress: { done: 0, total: 12, current: 'Orders' },
-    back: '',
+    back,
     setAside: [],
-    latest: [],
+    latest,
   })
   const data = (values: unknown[]) =>
     new Response(JSON.stringify(values.map((value) => ({ result: { data: superjson.serialize(value) } }))))
@@ -58,6 +61,7 @@ describe('an answer on its way', () => {
   const server = async (url: string, init?: RequestInit) => {
     const names = new URL(url, 'http://localhost').pathname.split('/').pop()!.split(',')
     if (!init?.body) {
+      if (offline) throw new TypeError('Failed to fetch')
       return data(names.map((name) => (name === 'me' ? { email: 'bob@example.com', role: 'client' } : view())))
     }
     const input = superjson.deserialize(JSON.parse(String(init.body))[0])
@@ -86,8 +90,11 @@ describe('an answer on its way', () => {
     vi.stubGlobal('fetch', server)
     vi.stubGlobal('scrollTo', () => {})
     number = 1
+    back = ''
     reads = 0
     draft = ''
+    latest = []
+    offline = false
     steps = []
     box = document.body.appendChild(document.createElement('div'))
     root = createRoot(box)
@@ -248,6 +255,43 @@ describe('an answer on its way', () => {
     expect(asked()).toEqual(['client.save', 'client.answer', 'client.finish'])
     expect(saysSending()).toBe(true)
     expect(saysSaved()).toBe(false)
+  })
+
+  it('isn’t called unsent when a look had shown it arrived before the reply was lost', async () => {
+    await send()
+    await last().reply(true)
+    number = 2
+    latest = [{ number: 1, answer: 'Mostly' }]
+    await act(async () => {
+      await queryClient.invalidateQueries()
+      await settle()
+    })
+    offline = true
+    await last().fail()
+    expect(box.textContent).toContain('Who answers the phone?')
+    expect(box.textContent).not.toContain('This wasn’t sent.')
+  })
+
+  it('doesn’t put back what was sent over what has been typed since', async () => {
+    const lookAgain = () =>
+      act(async () => {
+        await queryClient.invalidateQueries()
+        await settle()
+      })
+    const type = (words: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), words)
+        field().dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    await type('Forty')
+    await press('Not sure, come back to this')
+    // It went through, and a look shows it come back at the end before the reply does.
+    draft = 'Forty'
+    back = 'covered'
+    await lookAgain()
+    await type('Fifty')
+    await last().fail()
+    expect(field().value).toBe('Fifty')
   })
 
   it('is sent all the same by a server that can’t save it first', async () => {

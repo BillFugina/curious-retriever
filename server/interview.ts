@@ -1074,10 +1074,11 @@ export async function save(deps: Deps, clientId: string, projectId: string, inpu
     const found = await destination(deps, { ...project, trial }, input)
     if (!found) return false
     // Words are only safe where a later visit will show them. One set aside waits for it. The question on screen is
-    // replaced or passed over if it is from another session or from before a reopening, or the interview is ending.
+    // replaced or passed over if it is from another session or from before a reopening, or the interview is ending,
+    // or a trial has no money left to go on with.
     const { question, session } = found
     const old = question.sessionId !== session.id || (row.reopenedAt && session.startedAt < row.reopenedAt)
-    if (!question.setAsideAt && (old || row.ending)) return false
+    if (!question.setAsideAt && (old || row.ending || (trial && (await spentUp(deps, row, trial))))) return false
     // The project can be deleted meanwhile, which takes no lock.
     return keepTyped(deps, projectId, { question: input.question, draft: input.text, choice: input.choice })
   })

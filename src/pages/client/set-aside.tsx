@@ -19,6 +19,12 @@ export const howMany = (n: number) => (n === 1 ? '1 question' : `${n} questions`
 const asking = (view: View, number: number) =>
   view.stage === 'question' ? [view, ...view.setAside].find((q) => q.number === number) : undefined
 
+/** It went through, though the reply got lost. */
+const arrived = (view: Question, number: number, { choice, draft }: Words) => {
+  const text = answerText({ choice, text: draft })
+  return view.latest.some((e) => e.number === number && e.answer === text)
+}
+
 /**
  * What the client has typed and picked here that the server doesn't have, by
  * question, so looking at another one loses nothing. It outlives the question's
@@ -36,9 +42,7 @@ export function useTyped(id: string, view: View) {
           const q = asking(view, Number(number))
           if (q) return q.draft !== words.draft || q.choice !== words.choice
           if (view.stage !== 'question') return true
-          // It went through, though the reply got lost.
-          const text = answerText({ choice: words.choice, text: words.draft })
-          return !words.dropped && !view.latest.some((e) => e.number === Number(number) && e.answer === text)
+          return !words.dropped && !arrived(view, Number(number), words)
         }),
       ),
     )
@@ -53,9 +57,14 @@ export function useTyped(id: string, view: View) {
       setTyped({ ...typed, [q.number]: { draft, choice, ...words, question: q.question, dropped: false } })
     },
     forget,
-    /** What was sent and may not have arrived, back where it was. Safe to call from a screen since left. */
+    /**
+     * What was sent and may not have arrived, back where it was, unless something
+     * has been typed there since. Safe to call from a screen since left.
+     */
     restore: (q: Asked, words: Words) =>
-      setTyped((all) => ({ ...all, [q.number]: { ...words, question: q.question, dropped: false } })),
+      setTyped((all) =>
+        all[q.number] ? all : { ...all, [q.number]: { ...words, question: q.question, dropped: false } },
+      ),
     clear: () => setTyped({}),
     drop: (number: number) =>
       setTyped((all) => (all[number] ? { ...all, [number]: { ...all[number], dropped: true } } : all)),
@@ -80,7 +89,8 @@ export function useTyped(id: string, view: View) {
       view.stage === 'question'
         ? Object.entries(typed)
             .map(([number, words]) => ({ ...words, number: Number(number) }))
-            .filter((w) => (w.draft || w.choice) && !asking(view, w.number))
+            // Put back after the view that shows it arrived, it isn't stranded.
+            .filter((w) => (w.draft || w.choice) && !asking(view, w.number) && !arrived(view, w.number, w))
         : [],
   }
 }

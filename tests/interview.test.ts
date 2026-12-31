@@ -303,7 +303,19 @@ describe.skipIf(!url)('the client’s interview', () => {
     await bob.client.pause({ id, question: 2, draft: '' })
     script.say(reply([ask('Where do orders go?')]))
     await bob.client.start({ id })
+    await bob.client.keep({ id, question: 3, draft: 'On the newest', choice: '' })
     expect(await bob.client.save({ id, answer: says(1, 'By post') })).toBe(true)
+    const rows = await db.select().from(schema.exchange).orderBy(schema.exchange.number)
+    expect(rows[0]).toMatchObject({ draft: 'By post', answer: null })
+    expect(rows[2]).toMatchObject({ draft: 'On the newest', answer: null })
+  })
+
+  it('won’t call words saved in a trial with no money to go on with', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await db.insert(schema.trial).values({ emailHash: 'x', projectId: id })
+    await db.update(schema.interview).set({ costMicros: 100e6 })
+    expect(await bob.client.save({ id, answer: says(1, 'Too dear') })).toBe(false)
   })
 
   it('won’t call words saved that reached no question', async () => {
