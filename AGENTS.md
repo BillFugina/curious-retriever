@@ -4,6 +4,6 @@ The plan, findings and design files are in the private [curious-retriever-docs](
 
 To get a copy, run `git clone https://github.com/BillFugina/curious-retriever-docs` outside this repo. If you can't reach it, ask the owner.
 
-Test account details stay in the owner's Google Drive, in `Documents/curious-retriever-docs/private/`. The other files in that folder are old copies.
+Test account notes are in that repository's `private/` folder. The copies in the owner's Google Drive, under `Documents/curious-retriever-docs`, are out of date.
 
 This repo is public: don't copy test account details, credentials or client details into it.
