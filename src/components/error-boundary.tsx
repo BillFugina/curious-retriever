@@ -7,10 +7,10 @@ import { Button } from '@/components/ui/button'
  * nothing about what failed or what was on the page, which may be private.
  */
 export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false, detail: '' }
+  state = { failed: false }
 
-  static getDerivedStateFromError(error: Error) {
-    return { failed: true, detail: error.message }
+  static getDerivedStateFromError() {
+    return { failed: true }
   }
 
   componentDidMount() {
@@ -30,7 +30,6 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     if (!this.state.failed) return this.props.children
     return (
       <Screen dog="small" title="Something went wrong" hint="Anything you saved is safe.">
-        <p className="break-all">{this.state.detail}</p>
         <Button onClick={() => window.location.reload()}>Try again</Button>
         {/* A full load, so nothing is carried over from the page that failed. */}
         <Button variant="link" onClick={() => window.location.assign('/')}>
