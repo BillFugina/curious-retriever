@@ -314,7 +314,10 @@ describe.skipIf(!url)('the client’s interview', () => {
     const id = await invited(BOB)
     const { bob } = await started(id)
     await db.insert(schema.trial).values({ emailHash: 'x', projectId: id })
-    await db.update(schema.interview).set({ costMicros: 100e6 })
+    // A dollar is a trial's limit, and well under a project's.
+    await db.update(schema.interview).set({ costMicros: 0.99e6 })
+    expect(await bob.client.save({ id, answer: says(1, 'Just in time') })).toBe(true)
+    await db.update(schema.interview).set({ costMicros: 1e6 })
     expect(await bob.client.save({ id, answer: says(1, 'Too dear') })).toBe(false)
   })
 
