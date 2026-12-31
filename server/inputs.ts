@@ -133,9 +133,9 @@ export const answerInput = z
   .object({
     /** Which question this answers, so a second press can't answer the next one. */
     question: z.number().int().positive(),
-    text: z.string().trim().max(LIMITS.answer, `Keep it under ${LIMITS.answer} characters.`),
+    text: z.string().max(LIMITS.answer, `Keep it under ${LIMITS.answer} characters.`),
     choice: z.string().max(200),
     /** Sets the question aside instead, with what was typed and picked kept as it stands. */
     skipped: z.boolean(),
   })
-  .refine((a) => a.skipped || a.text || a.choice, { message: 'Pick an answer or type one.', path: ['text'] })
+  .refine((a) => a.skipped || a.text.trim() || a.choice, { message: 'Pick an answer or type one.', path: ['text'] })

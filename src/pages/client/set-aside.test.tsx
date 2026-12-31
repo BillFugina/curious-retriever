@@ -25,6 +25,8 @@ const asked = (number: number, question: string, choices: string[] = []): Stored
 })
 
 type Input = {
+  setAside?: number[]
+  sure?: boolean
   question?: number
   draft?: string
   choice?: string
@@ -242,12 +244,14 @@ describe('a question the client sets aside', () => {
     expect(field().value).toBe('About forty')
     await press('I still don’t know')
     await press('Yes, leave it open')
+    expect(sent.at(-1)!.input.sure).toBe(true)
     expect(q(1).answer).toBe('Left open')
     expect(heading()).toBe('Who answers the phone?')
     expect(box.textContent).toContain('This is the last one.')
 
     // Nothing here to delete, so one press will do.
     await press('I still don’t know')
+    expect(sent.at(-1)!.input).toMatchObject({ question: 2, sure: false })
     expect(stage).toBe('finished')
   })
 
@@ -273,7 +277,7 @@ describe('a question the client sets aside', () => {
     await press('I’m done with the interview')
     expect(box.textContent).toContain('1 question you set aside is still waiting.')
     await press('Leave it open and finish')
-    expect(sent.at(-1)!.step).toBe('client.finish')
+    expect(sent.at(-1)).toMatchObject({ step: 'client.finish', input: { setAside: [1] } })
     expect(stage).toBe('finished')
   })
 
@@ -285,6 +289,40 @@ describe('a question the client sets aside', () => {
     expect(button('Leave it open and finish')).toBeDefined()
     await press('Go back to it')
     expect(field().value).toBe('About forty')
+  })
+
+  it('can’t be changed or sent while it is being saved or a file is on its way', async () => {
+    let arrive = () => {}
+    const slow = () => {
+      const wait = new Promise<void>((resolve) => (arrive = resolve))
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (init?.body) await wait
+        return server(url, init)
+      })
+    }
+    const arrives = () =>
+      act(async () => {
+        arrive()
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      })
+    const locked = () => [field().readOnly, button('By phone')!.disabled, button('Next question')!.disabled]
+    await visit()
+    await type('About forty')
+    slow()
+    const input = box.querySelector<HTMLInputElement>('input[type=file]')!
+    Object.defineProperty(input, 'files', { value: [new File(['flour'], 'slip.csv')], configurable: true })
+    await act(async () => void input.dispatchEvent(new Event('change', { bubbles: true })))
+    // Already while the file is being read here, before it is sent.
+    expect(locked()).toEqual([true, true, true])
+    await vi.waitFor(() => act(async () => expect(box.textContent).toContain('Attaching…')))
+    await arrives()
+    await vi.waitFor(() => act(async () => expect(locked()).toEqual([false, false, false])))
+
+    slow()
+    await press('Save and exit')
+    expect(locked()).toEqual([true, true, true])
+    await arrives()
+    expect(heading()).toBe('Your answers are saved')
   })
 
   it('says so when what they sent couldn’t be read', async () => {

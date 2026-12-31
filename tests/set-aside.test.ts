@@ -114,6 +114,8 @@ describe.skipIf(!url)('a question the client sets aside', () => {
     expect(lastSent()).toContain('they set this question aside')
     // The option is in the question the interviewer asked, but not that it was picked.
     for (const word of ['About forty', 'slip.csv', 'flour']) expect(allSent()).not.toContain(word)
+    const heard = script.requests.at(-1)!.messages.filter((m) => m.role === 'user')
+    expect(JSON.stringify(heard)).not.toContain('By phone')
     expect((await exchanges())[0]).toMatchObject({ answer: null, answeredAt: null })
 
     const transcript = await owner.owner.transcript({ id })
@@ -224,7 +226,7 @@ describe.skipIf(!url)('a question the client sets aside', () => {
     })
   })
 
-  it('is told to a new session, whose interviewer doesn’t ask it again', async () => {
+  it('is told to a new session, with the rule not to ask it again', async () => {
     const { id, bob } = await started()
     script.say(reply([ask('Who answers the phone?')]))
     await bob.client.answer({ id, answer: aside(1, 'About forty') })
@@ -236,6 +238,7 @@ describe.skipIf(!url)('a question the client sets aside', () => {
     expect(await bob.client.start({ id })).toMatchObject({ number: 4, setAside: [{ number: 1, draft: 'About forty' }] })
     expect(lastSent()).toMatch(/set_aside.{0,80}How do orders arrive\?.*came_back_to.{0,80}Who answers the phone\?/)
     expect(lastSent()).not.toContain('About forty')
+    expect(JSON.stringify(script.requests.at(-1)!.system)).toContain('don’t ask it again, even in other words')
   })
 
   it('works for someone partway through when the instructions change', async () => {
@@ -306,7 +309,7 @@ describe.skipIf(!url)('a question the client sets aside', () => {
     })
     expect(script.requests).toHaveLength(4)
     script.say(reply([done()]), nothingMore())
-    expect(await bob.client.leaveOpen({ id, question: 2 })).toMatchObject({
+    expect(await bob.client.leaveOpen({ id, question: 2, sure: true })).toMatchObject({
       stage: 'finished',
       closing: 'All done, Bob.',
     })
@@ -339,15 +342,15 @@ describe.skipIf(!url)('a question the client sets aside', () => {
     await bob.client.attach({ id, question: 1, file: csv('slip.csv', 'flour') })
     script.say(reply([ask('Who answers the phone?')]))
     await bob.client.answer({ id, answer: aside(1, 'About forty') })
-    await bob.client.leaveOpen({ id, question: 1 })
+    await bob.client.leaveOpen({ id, question: 1, sure: true })
     // Once, however often it's pressed.
-    expect(await bob.client.leaveOpen({ id, question: 1 })).toMatchObject({ number: 2, setAside: [] })
+    expect(await bob.client.leaveOpen({ id, question: 1, sure: true })).toMatchObject({ number: 2, setAside: [] })
     expect(await items()).toMatchObject([{ kind: 'question', text: 'How do orders arrive?', closed: false }])
     expect((await exchanges())[0]).toMatchObject({ answer: 'Not sure. Left open.', draft: '' })
     expect(await db.select().from(schema.attachment)).toEqual([])
     expect(JSON.stringify(await owner.owner.transcript({ id }))).not.toMatch(/About forty|slip/)
     // The question on screen isn't set aside, so there is nothing to leave open.
-    await bob.client.leaveOpen({ id, question: 2 })
+    await bob.client.leaveOpen({ id, question: 2, sure: true })
     expect((await exchanges())[1]).toMatchObject({ answer: null })
 
     script.say(reply([ask('When?')]))
@@ -467,6 +470,121 @@ describe.skipIf(!url)('a question the client sets aside', () => {
     expect((await exchanges())[0]).toMatchObject({ answer: 'By phone' })
   })
 
+  describe('in two tabs', () => {
+    it('is refused with other words once set aside, answered or replaced, so the page can keep them', async () => {
+      const { id, bob } = await started()
+      script.say(reply([ask('Who answers the phone?')]))
+      await bob.client.answer({ id, answer: aside(1, 'Forty ') })
+      // The same again is a second press, and a blank one is an older page.
+      await bob.client.answer({ id, answer: aside(1, 'Forty ') })
+      await bob.client.answer({ id, answer: aside(1) })
+      await expect(bob.client.answer({ id, answer: aside(1, 'Fifty') })).rejects.toThrow('already set this question')
+      expect((await exchanges())[0]).toMatchObject({ draft: 'Forty ' })
+      await bob.client.answer({ id, answer: says(1, ' Forty\n') })
+      expect((await exchanges())[0]).toMatchObject({ answer: 'Forty' })
+      await bob.client.answer({ id, answer: aside(1) })
+      await expect(bob.client.answer({ id, answer: aside(1, 'Fifty') })).rejects.toThrow('already has an answer')
+      // Nothing typed, so the next visit asks something else in its place.
+      await bob.client.pause({ id, question: 2, draft: '' })
+      script.say(reply([ask('When?')]))
+      await bob.client.start({ id })
+      expect(await bob.client.answer({ id, answer: aside(2) })).toMatchObject({ number: 3 })
+      await expect(bob.client.answer({ id, answer: says(2, 'I do') })).rejects.toThrow('moved on')
+    })
+
+    it('isn’t deleted by someone who didn’t know what was there', async () => {
+      const { id, bob } = await started()
+      script.say(reply([ask('Who answers the phone?')]))
+      await bob.client.answer({ id, answer: aside(1) })
+      await bob.client.attach({ id, question: 1, file: csv('slip.csv', 'flour') })
+      await expect(bob.client.leaveOpen({ id, question: 1, sure: false })).rejects.toThrow('more here than you saw')
+      await expect(bob.client.finish({ id, setAside: [] })).rejects.toThrow('set something aside since')
+      expect(await bob.client.interview({ id })).toMatchObject({ setAside: [{ files: [{ name: 'slip.csv' }] }] })
+      expect(await bob.client.finish({ id, setAside: [1] })).toMatchObject({ stage: 'finished' })
+    })
+
+    it('tells an older page, which can only set it aside again, to reload', async () => {
+      const setup = await started()
+      await atTheEnd(setup)
+      const again = setup.bob.client.answer({ id: setup.id, answer: aside(1) })
+      await expect(again).rejects.toThrow('Reload this page')
+      expect((await exchanges())[0]).toMatchObject({ answer: null, draft: 'About forty' })
+    })
+  })
+
+  describe('when the server is cut off partway', () => {
+    /** Runs `step` up to the statement that would break `rule`. */
+    const cutOff = async (table: string, rule: string, step: () => Promise<unknown>) => {
+      await db.execute(sql.raw(`alter table ${table} add constraint cut_off check (${rule}) not valid`))
+      try {
+        await expect(step()).rejects.toThrow()
+      } finally {
+        await db.execute(sql.raw(`alter table ${table} drop constraint cut_off`))
+      }
+      await db.update(schema.interview).set({ busyUntil: null })
+    }
+
+    it.each([
+      ['answered', says(1, 'About forty'), { answer: 'About forty' }],
+      ['set aside', aside(1, 'About forty'), { answer: null, draft: 'About forty' }],
+    ])('is still %s when that happens as a new session opens', async (_, answer, kept) => {
+      const { id, bob } = await started()
+      await db.update(schema.interviewSession).set({ version: 'before' })
+      script.say(reply([ask('Who answers the phone?')]))
+      await cutOff('interview_message', 'seq < 0', () => bob.client.answer({ id, answer }))
+      script.say(reply([ask('Who answers the phone?')]))
+      expect(await bob.client.start({ id })).toMatchObject({ number: 2, question: 'Who answers the phone?' })
+      expect((await exchanges())[0]).toMatchObject(kept)
+      expect((await exchanges())[0]!.setAsideAt === null).toBe(kept.answer !== null)
+    })
+
+    it('doesn’t go on asking someone who had finished', async () => {
+      const setup = await started()
+      const { id, bob } = setup
+      await atTheEnd(setup)
+      await cutOff('interview', "status <> 'finished'", () => bob.client.finish({ id, setAside: [1] }))
+      const calls = script.requests.length
+      expect(await bob.client.start({ id })).toMatchObject({ stage: 'finished' })
+      expect(script.requests).toHaveLength(calls)
+    })
+  })
+
+  it('gives back only the answers a file could have spoiled, and lets the reviewer read what replaces them', async () => {
+    const { id, bob } = await started()
+    script.say(reply([ask('Who answers the phone?')]))
+    await bob.client.answer({ id, answer: aside(1) })
+    script.say(reply([ask('When?')]))
+    await bob.client.answer({ id, answer: aside(2) })
+    await bob.client.attach({ id, question: 2, file: csv('slip.csv', 'flour') })
+    await bob.client.answer({ id, answer: says(1, 'By phone') })
+    await bob.client.answer({ id, answer: says(2, 'I do') })
+    await db.update(schema.interview).set({ reviewedAnswers: 2 })
+    // The file can't be opened with a new secret.
+    const later = await callerFor(BOB, { BETTER_AUTH_SECRET: 'y'.repeat(40) })
+    await expect(later.client.answer({ id, answer: says(3, 'Mornings') })).rejects.toThrow('set aside again')
+    expect(await exchanges()).toMatchObject([
+      { answer: 'By phone', late: 'unread' },
+      { answer: null, late: 'returned', draft: 'I do' },
+      { answer: null, draft: 'Mornings' },
+    ])
+    expect(await interview()).toMatchObject({ reviewedAnswers: 1 })
+  })
+
+  it('hands over late files in the order of their questions', async () => {
+    const { id, bob } = await started()
+    script.say(reply([ask('Who answers the phone?')]))
+    await bob.client.answer({ id, answer: aside(1) })
+    script.say(reply([ask('When?')]))
+    await bob.client.answer({ id, answer: aside(2) })
+    await bob.client.attach({ id, question: 2, file: csv('b.csv', 'second') })
+    await bob.client.attach({ id, question: 1, file: csv('a.csv', 'first') })
+    await bob.client.answer({ id, answer: says(2, 'I do') })
+    await bob.client.answer({ id, answer: says(1, 'By phone') })
+    script.say(reply([ask('Where?')]))
+    await bob.client.answer({ id, answer: says(3, 'Mornings') })
+    expect(lastSent()).toMatch(/"data":"first".*"data":"second"/)
+  })
+
   it('isn’t shown as the question on screen when the step was cut short before the next one', async () => {
     const { id, bob } = await started()
     await db.update(schema.exchange).set({ setAsideAt: new Date(), draft: 'Hm' })
@@ -516,7 +634,7 @@ describe.skipIf(!url)('a question the client sets aside', () => {
       setAside: [{ number: 1, files: [] }],
     })
     await expect(owner.client.keep({ id, question: 1, draft: 'Mine now' })).rejects.toThrow('isn’t here')
-    await expect(owner.client.leaveOpen({ id, question: 1 })).rejects.toThrow('isn’t here')
+    await expect(owner.client.leaveOpen({ id, question: 1, sure: true })).rejects.toThrow('isn’t here')
     await expect(owner.client.answer({ id, answer: says(1, 'Mine now') })).rejects.toThrow('isn’t here')
     expect((await exchanges())[0]).toMatchObject({ draft: 'About forty', answer: null })
   })
@@ -527,7 +645,7 @@ describe.skipIf(!url)('a question the client sets aside', () => {
     await bob.client.answer({ id, answer: aside(1, 'About forty') })
     await db.update(schema.interview).set({ busyUntil: new Date(Date.now() + 60_000) })
     await expect(bob.client.answer({ id, answer: says(1, 'Forty') })).rejects.toThrow('Still working')
-    await expect(bob.client.leaveOpen({ id, question: 1 })).rejects.toThrow('Still working')
+    await expect(bob.client.leaveOpen({ id, question: 1, sure: true })).rejects.toThrow('Still working')
     expect((await exchanges())[0]).toMatchObject({ draft: 'About forty', answer: null })
   })
 
@@ -614,9 +732,28 @@ describe.skipIf(!url)('a question the client sets aside', () => {
       })
       expect((await exchanges()).at(-1)).toMatchObject({ answer: 'Yes', draft: '' })
       script.say(summary())
-      expect(await bob.client.leaveOpen({ id, question: 1 })).toMatchObject({ stage: 'finished' })
+      expect(await bob.client.leaveOpen({ id, question: 1, sure: true })).toMatchObject({ stage: 'finished' })
       // Left open, it isn't one of their answers.
       expect(await bob.trial.view({ id })).toMatchObject({ stage: 'ready', answers: TRIAL_QUESTIONS - 1 })
+    })
+
+    it('takes the answer that comes in as the money runs out', async () => {
+      const { id, bob } = await trying()
+      await db.update(schema.interview).set({ costMicros: 1_000_000 })
+      expect(await bob.client.answer({ id, answer: says(1, 'By phone') })).toMatchObject({ stage: 'budget' })
+      script.say(summary())
+      await bob.client.finish({ id, setAside: [] })
+      expect(await bob.trial.view({ id })).toMatchObject({ stage: 'ready', answers: 1 })
+    })
+
+    it('takes its last answer though the money has run out', async () => {
+      const setup = await trying()
+      const { id, bob } = setup
+      await upToTheLast(setup, 1)
+      await db.update(schema.interview).set({ costMicros: 1_000_000 })
+      script.say(summary())
+      expect(await bob.client.answer({ id, answer: says(TRIAL_QUESTIONS, 'Yes') })).toMatchObject({ stage: 'finished' })
+      expect((await exchanges()).at(-1)).toMatchObject({ answer: 'Yes' })
     })
 
     it('has nothing to sum up when everything was left open', async () => {

@@ -106,7 +106,7 @@ function Stage({ id, view: now }: { id: string; view: View }) {
     return (
       <Screen title="That’s as far as this try goes" hint="Your answers are saved." action={<SignOut />}>
         <ErrorNote message={why(finish.error)} />
-        <Button disabled={finish.isPending} onClick={() => finish.mutate({ id })}>
+        <Button disabled={finish.isPending} onClick={() => finish.mutate({ id, setAside: [] })}>
           {finish.isPending ? 'Writing it up…' : 'See what we heard'}
         </Button>
       </Screen>
@@ -274,6 +274,9 @@ function TrialProgress({ number }: { number: number }) {
   )
 }
 
+/** Every question still set aside, counting the one on screen if it is. */
+const waiting = ({ back, number, setAside }: Question) => [...(back ? [number] : []), ...setAside.map((q) => q.number)]
+
 /** The question on screen, and the way to those set aside. */
 function Questions({ id, view, typed }: { id: string; view: Question; typed: TypedWords }) {
   const step = useStep(id)
@@ -319,12 +322,12 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
 
   // They asked to stop, so going through these is up to them.
   if (back === 'stopped' && !finishing) {
-    const n = setAside.length + 1
+    const n = waiting(view).length
     return (
       <Screen title="Before you finish" hint={`You set aside ${howMany(n)} to come back to.`} action={exit}>
         <ErrorNote message={problem} />
         <Button onClick={goThrough}>{n === 1 ? 'Go back to it' : 'Go through them'}</Button>
-        <LeaveOpen id={id} n={n} />
+        <LeaveOpen id={id} view={view} />
       </Screen>
     )
   }
@@ -339,7 +342,7 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
         action={exit}
       >
         <ErrorNote message={problem} />
-        <Finish id={id} />
+        <Finish id={id} view={view} />
         <Button variant="link" onClick={() => setFinishing(false)}>
           Keep going with the questions
         </Button>
@@ -355,6 +358,7 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
       typed={typed}
       exit={exit}
       problem={problem}
+      leaving={pause.isPending}
       showList={() => go('list')}
       goBack={() => {
         setFinishing(false)
@@ -373,6 +377,7 @@ function Asking({
   typed,
   exit,
   problem,
+  leaving,
   showList,
   goBack,
   goThrough,
@@ -384,6 +389,8 @@ function Asking({
   typed: TypedWords
   exit: ReactNode
   problem?: string
+  /** Being saved, so nothing more can be typed that wouldn't be. */
+  leaving: boolean
   showList: () => void
   goBack: () => void
   goThrough: () => void
@@ -422,7 +429,7 @@ function Asking({
   }
   const giveUp = () => {
     typed.sending(number)
-    leaveOpen.mutate({ id, question: number })
+    leaveOpen.mutate({ id, question: number, sure })
   }
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -431,6 +438,9 @@ function Asking({
 
   const setting = answer.variables?.answer.skipped
   const pending = answer.isPending || leaveOpen.isPending
+  /** Until a file is in, or off, it isn't settled what would be sent. */
+  const [filing, setFiling] = useState(false)
+  const busy = pending || leaving || filing
   // The next question has to be thought of, or the trial written up. Otherwise it only takes a moment.
   const wait = again
     ? !opened && !others && (view.trial || view.back === 'covered')
@@ -493,6 +503,7 @@ function Asking({
               <button
                 key={option}
                 type="button"
+                disabled={busy}
                 aria-pressed={choice === option}
                 onClick={() => typed.set(asked, { choice: choice === option ? '' : option })}
                 className="min-h-14 cursor-pointer rounded-control border-2 border-input px-4.5 py-3 text-left text-[17px] font-semibold break-words outline-none focus-visible:ring-3 focus-visible:ring-ring aria-pressed:border-ring aria-pressed:bg-track/60"
@@ -507,7 +518,7 @@ function Asking({
           <Textarea
             value={text}
             maxLength={limit}
-            readOnly={pending}
+            readOnly={busy}
             aria-invalid={missing || undefined}
             onChange={(event) => typed.set(asked, { draft: event.target.value })}
           />
@@ -517,8 +528,8 @@ function Asking({
             Pick an answer or type one.
           </p>
         )}
-        {!view.trial && <Files id={id} view={view} asked={asked} />}
-        <Button type="submit" disabled={pending}>
+        {!view.trial && <Files id={id} view={view} asked={asked} busy={busy} setFiling={setFiling} />}
+        <Button type="submit" disabled={busy}>
           {pending
             ? 'One moment…'
             : answer.isError && !setting
@@ -530,7 +541,7 @@ function Asking({
                   : 'Next question'}
         </Button>
         {!again && (
-          <Button type="button" variant="link" disabled={pending} onClick={() => send(true)}>
+          <Button type="button" variant="link" disabled={busy} onClick={() => send(true)}>
             Not sure, come back to this
           </Button>
         )}
@@ -538,7 +549,7 @@ function Asking({
           <Button
             type="button"
             variant="link"
-            disabled={pending}
+            disabled={busy}
             // Only what would be deleted needs a second press.
             onClick={() => (choice || text.trim() || asked.files.length ? setSure(true) : giveUp())}
           >
@@ -554,7 +565,7 @@ function Asking({
                 variant="link"
                 className="text-destructive"
                 autoFocus
-                disabled={pending}
+                disabled={busy}
                 onClick={giveUp}
               >
                 Yes, leave it open
@@ -605,21 +616,37 @@ function Again({
   )
 }
 
-function Files({ id, view, asked }: { id: string; view: Question; asked: Asked }) {
+function Files({
+  id,
+  view,
+  asked,
+  busy,
+  setFiling,
+}: {
+  id: string
+  view: Question
+  asked: Asked
+  busy: boolean
+  setFiling: (now: boolean) => void
+}) {
   const step = useStep(id)
   const attach = useMutation(trpc.client.attach.mutationOptions(step))
   const changes = view.kind === 'changes'
   const remove = useMutation(trpc.client.removeFile.mutationOptions(step))
   const [problem, setProblem] = useState<string | null>(null)
 
+  const onSettled = () => setFiling(false)
+
   const pick = async (event: ChangeEvent<HTMLInputElement>) => {
     const picked = event.target.files?.[0]
     event.target.value = ''
     if (!picked) return
     setProblem(null)
+    setFiling(true)
     const read = await readPicked(picked)
-    if ('problem' in read) return setProblem(read.problem)
-    attach.mutate({ id, question: asked.number, file: read.file })
+    if ('file' in read) return attach.mutate({ id, question: asked.number, file: read.file }, { onSettled })
+    setFiling(false)
+    setProblem(read.problem)
   }
 
   return (
@@ -631,8 +658,11 @@ function Files({ id, view, asked }: { id: string; view: Question; asked: Asked }
             type="button"
             variant="link"
             aria-label={`Remove ${file.name}`}
-            disabled={remove.isPending}
-            onClick={() => remove.mutate({ id, question: asked.number, fileId: file.id })}
+            disabled={busy}
+            onClick={() => {
+              setFiling(true)
+              remove.mutate({ id, question: asked.number, fileId: file.id }, { onSettled })
+            }}
           >
             Remove
           </Button>
@@ -651,7 +681,7 @@ function Files({ id, view, asked }: { id: string; view: Question; asked: Asked }
           type="file"
           className="sr-only"
           accept={ACCEPTED_FILES}
-          disabled={attach.isPending}
+          disabled={busy}
           onChange={(event) => void pick(event)}
         />
       </label>
@@ -663,14 +693,18 @@ function Files({ id, view, asked }: { id: string; view: Question; asked: Asked }
 /** Ends it. Whatever is still set aside goes on record as open. */
 function Finish({
   id,
+  view,
   children = 'Finish the interview',
   ...button
-}: { id: string } & Pick<ComponentProps<typeof Button>, 'variant' | 'className' | 'autoFocus' | 'children'>) {
+}: { id: string; view: Question } & Pick<
+  ComponentProps<typeof Button>,
+  'variant' | 'className' | 'autoFocus' | 'children'
+>) {
   const finish = useMutation(trpc.client.finish.mutationOptions(useStep(id)))
   return (
     <>
       <ErrorNote message={why(finish.error)} />
-      <Button {...button} disabled={finish.isPending} onClick={() => finish.mutate({ id })}>
+      <Button {...button} disabled={finish.isPending} onClick={() => finish.mutate({ id, setAside: waiting(view) })}>
         {finish.isPending ? 'One moment…' : children}
       </Button>
     </>
@@ -678,10 +712,11 @@ function Finish({
 }
 
 /** Finishing without going back to what they set aside. */
-function LeaveOpen({ id, n }: { id: string; n: number }) {
+function LeaveOpen({ id, view }: { id: string; view: Question }) {
+  const n = waiting(view).length
   return (
     <>
-      <Finish id={id} variant="link" className="text-destructive">
+      <Finish id={id} view={view} variant="link" className="text-destructive">
         {n === 1 ? 'Leave it open and finish' : 'Leave them open and finish'}
       </Finish>
       <p className="text-center text-sm leading-5 text-muted-foreground">
@@ -695,8 +730,7 @@ function LeaveOpen({ id, n }: { id: string; n: number }) {
 function FinishEarly({ id, view, goThrough }: { id: string; view: Question; goThrough: () => void }) {
   const { trial, ownerName, back } = view
   const [asked, setAsked] = useState(false)
-  /** Still set aside, counting the one on screen if it is. */
-  const n = view.setAside.length + (back ? 1 : 0)
+  const n = waiting(view).length
   const keepGoing = (
     <Button variant="link" onClick={() => setAsked(false)}>
       Keep going
@@ -715,7 +749,7 @@ function FinishEarly({ id, view, goThrough }: { id: string; view: Question; goTh
               {n === 1 ? 'Go back to it first' : 'Go through them first'}
             </Button>
           )}
-          <LeaveOpen id={id} n={n} />
+          <LeaveOpen id={id} view={view} />
           {keepGoing}
         </>
       ) : asked ? (
@@ -726,7 +760,7 @@ function FinishEarly({ id, view, goThrough }: { id: string; view: Question; goTh
               : `End the interview? There are no more questions after this. You’ll check what we wrote before ${ownerName} does.`}
           </p>
           <span className="flex gap-4">
-            <Finish id={id} variant="link" className="text-destructive" autoFocus>
+            <Finish id={id} view={view} variant="link" className="text-destructive" autoFocus>
               Yes, I’m done
             </Finish>
             {keepGoing}

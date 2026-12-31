@@ -84,8 +84,11 @@ describe('the test bench', () => {
     const told = script.requests.map((r) => JSON.stringify(r.messages))
     expect(told[1]).toContain('set this question aside')
     expect(told.find((t) => t.includes('set_aside'))).toContain('How do orders arrive?')
-    expect(told.at(-2)).toContain('came_back_to')
-    expect(told.at(-2)).toContain('About What goes wrong most?')
+    const brief = script.requests.at(-2)!.messages.at(-1)!.content as string
+    expect(JSON.parse(brief.slice(0, brief.lastIndexOf('}') + 1)).came_back_to).toMatchObject([
+      { question: 'How do orders arrive?', answer: 'About How do orders arrive?' },
+      { question: 'What goes wrong most?', answer: 'About What goes wrong most?' },
+    ])
     expect(report(standIn, result, null, '')).toContain('| Set aside, then answered at the end | 2 |')
   })
 
@@ -101,6 +104,27 @@ describe('the test bench', () => {
       budgetUsd: 0.001,
     })
     expect(result).toMatchObject({ finished: false, stopped: 'it reached the $0.001 budget' })
+  })
+
+  it('isn’t finished, and spends no more, when its budget goes before they come back', async () => {
+    const script = scripted()
+    script.say(
+      reply([ask('How do orders arrive?')]),
+      reply([...marks, call('finish_interview', { closing: 'Thanks, Rosa.' })]),
+    )
+    let heard = 0
+    const result = await runBench({
+      interviewer: script.model,
+      client: async () => ({ text: `x${++heard}`, costUsd: 0 }),
+      standIn: await bakery(),
+      firstSession: 8,
+      setAside: [1],
+      maxQuestions: 10,
+      // One call costs 0.006.
+      budgetUsd: 0.01,
+    })
+    expect(result).toMatchObject({ finished: false, stopped: 'it reached the $0.01 budget' })
+    expect(heard).toBe(0)
   })
 
   it('spots a question that asks two things', () => {

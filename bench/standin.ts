@@ -165,6 +165,12 @@ export async function runBench(options: Options): Promise<Result> {
     apply(await runTurn(interviewer, { history, message, state, review }))
   }
 
+  const spent = () => {
+    if (costUsd < options.budgetUsd) return false
+    stopped = `it reached the $${options.budgetUsd} budget`
+    return true
+  }
+
   const hear = async (current: Ask, exchange: Omit<Exchange, 'answer'>) => {
     const said = await client(current, transcript)
     costUsd += said.costUsd
@@ -182,10 +188,7 @@ export async function runBench(options: Options): Promise<Result> {
         stopped = `it reached ${options.maxQuestions} questions`
         break
       }
-      if (costUsd >= options.budgetUsd) {
-        stopped = `it reached the $${options.budgetUsd} budget`
-        break
-      }
+      if (spent()) break
       const current: Ask = ask
       const { topicRef, recap, question, why, choices } = current
       const exchange = { number: ++asked, session, recap, question, why, choices }
@@ -205,11 +208,14 @@ export async function runBench(options: Options): Promise<Result> {
       if (ask && session === 1 && asked === options.firstSession) await open()
       // A client who asked to stop leaves them open.
       if (ask || !waiting.length || turn.stopped) continue
+      // It isn't finished until these are gone through.
+      closing = ''
       const cameBack: Exchange[] = []
       for (const { topicRef, ...earlier } of waiting.splice(0)) {
+        if (spent()) break
         cameBack.push(await hear({ topicRef, ...earlier }, { ...earlier, cameBack: true }))
       }
-      await open(cameBack)
+      if (!spent()) await open(cameBack)
     }
   } catch (error) {
     stopped = error instanceof Error ? error.message : String(error)
