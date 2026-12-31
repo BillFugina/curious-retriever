@@ -62,7 +62,7 @@ export function OwnerSignIn() {
   }
 
   return (
-    <Screen title={step === 'code' ? 'Enter your six-digit code' : 'Enter a backup code'}>
+    <Screen place={step} title={step === 'code' ? 'Enter your six-digit code' : 'Enter a backup code'}>
       <Form key={step} onSubmit={verify}>
         <Field label="Code" name="code" autoComplete="one-time-code" inputMode={step === 'code' ? 'numeric' : 'text'} />
         <ErrorNote message={error} />

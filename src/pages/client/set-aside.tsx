@@ -118,6 +118,7 @@ export function SetAsideList({
 }) {
   return (
     <Screen
+      place="set aside"
       title="Set aside"
       hint="We’ll come back to these before the end. You can also answer one now."
       action={

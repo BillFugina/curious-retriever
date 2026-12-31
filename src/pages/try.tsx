@@ -32,6 +32,7 @@ function SignUp() {
   if (result === 'closed' || result === 'full') {
     return (
       <Screen
+        place={result}
         title={result === 'full' ? 'No more tries today' : 'Trials are closed right now'}
         hint={result === 'full' ? 'Come back tomorrow.' : 'You can still see an example of what it does.'}
         action={back}
@@ -45,6 +46,7 @@ function SignUp() {
   if (result === 'sent') {
     return (
       <Screen
+        place={result}
         title="Check your email"
         hint={`A message is on its way to ${send.variables?.email}. A link to start works once and lasts ${TRIAL_LINK_MINUTES} minutes.`}
         action={back}

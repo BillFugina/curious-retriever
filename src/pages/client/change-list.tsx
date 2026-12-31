@@ -219,6 +219,8 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
   const order = useMutation(trpc.client.orderChanges.mutationOptions(step))
   const check = useMutation(trpc.client.checkList.mutationOptions(step))
   const [said, setSaid] = useState('')
+  /** Each time they confirm it, the screen changes under them and is read from its top. */
+  const [confirmed, setConfirmed] = useState(0)
 
   const changes = view.parts.find((p) => p.key === 'changes')!
   const correction = useCorrection(id, view, changes, hold)
@@ -248,6 +250,7 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
 
   return (
     <Screen
+      place={`list ${confirmed}`}
       action={
         signedOff || (checked && !correction.open) ? (
           <SignOut />
@@ -314,11 +317,10 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
             <Button
               disabled={order.isPending || check.isPending}
               onClick={() =>
-                check.mutate({
-                  id,
-                  version: view.version,
-                  parts: view.parts.map(({ key, revision }) => ({ key, revision })),
-                })
+                check.mutate(
+                  { id, version: view.version, parts: view.parts.map(({ key, revision }) => ({ key, revision })) },
+                  { onSuccess: () => setConfirmed((n) => n + 1) },
+                )
               }
             >
               {check.isPending ? 'Saving…' : 'Yes, that’s my list'}

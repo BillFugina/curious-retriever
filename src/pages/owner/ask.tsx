@@ -7,7 +7,6 @@ import { LoadProblem } from '@/components/load-problem'
 import { Remove } from '@/components/remove'
 import { ErrorNote, Screen, Section } from '@/components/screen'
 import { Button } from '@/components/ui/button'
-import { useStartAtTop } from '@/lib/start-at-top'
 import { submitting } from '@/lib/submitting'
 import { trpc } from '@/lib/trpc'
 import type { AskAbout, Interview } from '@/pages/owner/overview'
@@ -30,7 +29,6 @@ export function Ask() {
   const add = useMutation(trpc.owner.addQuestion.mutationOptions({ onSuccess }))
   const remove = useMutation(trpc.owner.removeQuestion.mutationOptions({ onSuccess }))
   const [added, setAdded] = useState(false)
-  useStartAtTop()
 
   const form = useForm({
     defaultValues: { text: about.text ?? '', topic: about.topic ?? '' },

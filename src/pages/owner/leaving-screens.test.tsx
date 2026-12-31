@@ -2,8 +2,9 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { createMemoryRouter, RouterProvider } from 'react-router'
+import { createBrowserRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { startOver } from '@/lib/start-at-top'
 import { queryClient, trpc } from '@/lib/trpc'
 import { Answer } from '@/pages/owner/answer'
 import { Ask } from '@/pages/owner/ask'
@@ -38,6 +39,7 @@ describe('leaving an owner’s screen that opens at its top', () => {
   const scrollTo = vi.fn(() => Promise.resolve())
 
   beforeEach(() => {
+    startOver()
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.stubGlobal('fetch', () => new Promise(() => {}))
     vi.stubGlobal('scrollTo', scrollTo)
@@ -55,15 +57,14 @@ describe('leaving an owner’s screen that opens at its top', () => {
     vi.unstubAllGlobals()
   })
 
+  /** Opens the page there, with the addresses of a real browser. */
   async function open(path: string) {
-    const router = createMemoryRouter(
-      [
-        { path: '/projects/:id', element: <Project /> },
-        { path: '/projects/:id/ask', element: <Ask /> },
-        { path: '/projects/:id/answer/:ref', element: <Answer /> },
-      ],
-      { initialEntries: [path] },
-    )
+    window.history.replaceState(null, '', path)
+    const router = createBrowserRouter([
+      { path: '/projects/:id', element: <Project /> },
+      { path: '/projects/:id/ask', element: <Ask /> },
+      { path: '/projects/:id/answer/:ref', element: <Answer /> },
+    ])
     await act(async () =>
       root.render(
         <QueryClientProvider client={queryClient}>
@@ -79,7 +80,8 @@ describe('leaving an owner’s screen that opens at its top', () => {
     ['asking something', `/projects/${id}/ask`, 'Ask Rosa something'],
     ['answering it yourself', `/projects/${id}/answer/f2`, 'Answer it yourself'],
   ])('goes back to the interview from %s', async (_, path, title) => {
-    const go = await open(path)
+    const go = await open(`/projects/${id}?tab=interview`)
+    await go(path)
     expect(box.querySelector('h1')?.textContent).toBe(title)
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
 
@@ -92,6 +94,6 @@ describe('leaving an owner’s screen that opens at its top', () => {
     const go = await open(`/projects/${id}?tab=interview&topic=t1`)
     await go(`/projects/${id}?tab=interview&topic=t2`)
     expect(box.querySelector('h1')?.textContent).toBe('Pickup times')
-    expect(scrollTo).toHaveBeenCalledTimes(2)
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
   })
 })

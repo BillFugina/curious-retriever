@@ -69,7 +69,7 @@ export function Review({
   }
   if (view.stage !== 'written') {
     return (
-      <Screen dog="small" title="That’s everything" hint={closing} action={<SignOut />}>
+      <Screen place={view.stage} dog="small" title="That’s everything" hint={closing} action={<SignOut />}>
         {view.stage === 'unwritten' ? (
           <>
             <p className="leading-6">
@@ -93,7 +93,7 @@ export function Review({
   }
   if (left) {
     return (
-      <Screen title="Your checks are saved" hint="Come back whenever you like." action={<SignOut />}>
+      <Screen place="left" title="Your checks are saved" hint="Come back whenever you like." action={<SignOut />}>
         <Button onClick={() => setLeft(false)}>Continue</Button>
       </Screen>
     )
@@ -186,6 +186,7 @@ function Checking({
   const settled = !correction.open && !correction.save.isPending && !check.isPending
   return (
     <Screen
+      place={`part ${part.key}`}
       wide
       action={
         correction.tooLate ? (
@@ -300,6 +301,7 @@ function AllChecked({ view, open }: { view: Written; open: (key: PartKey) => voi
   const unfinished = !signedOff && parts.some((p) => p.draft)
   return (
     <Screen
+      place="all parts"
       dog={unfinished ? undefined : 'small'}
       title={
         signedOff

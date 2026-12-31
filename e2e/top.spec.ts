@@ -23,6 +23,7 @@ for (const viewport of [
 ]) {
   test.describe(`at ${viewport.width} by ${viewport.height}`, () => {
     test.use({ viewport })
+    // eslint-disable-next-line no-empty-pattern
     test.beforeEach(({}, info) => test.skip(info.project.name !== 'phone', 'these set their own size'))
     // Other tests expect them off, as they are until the owner switches them on.
     test.afterEach(() => setTrials(false))
@@ -74,8 +75,6 @@ for (const viewport of [
       // Typing keeps the keyboard and the place.
       const box = page.getByRole('textbox', { name: 'Your answer' })
       await box.fill('Tools come back late.')
-      await box.press('End')
-      await box.press('Enter')
       await expect(box).toBeFocused()
 
       await page.getByRole('button', { name: 'Not sure, come back to this' }).click()

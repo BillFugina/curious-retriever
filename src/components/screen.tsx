@@ -1,7 +1,8 @@
-import { useId, type ComponentProps, type FormEvent, type ReactNode } from 'react'
+import { useId, useRef, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import lockup from '@/assets/name-beside.svg'
 import retriever from '@/assets/retriever.svg'
 import { Input } from '@/components/ui/input'
+import { useStartAtTop } from '@/lib/start-at-top'
 import { cn } from '@/lib/utils'
 
 /** A screen's heading and the plain explanation under it. */
@@ -25,6 +26,7 @@ export function Screen({
   beside,
   wide,
   dog,
+  place = '',
   children,
 }: {
   /** On a laptop, room for two columns. */
@@ -40,11 +42,16 @@ export function Screen({
   above?: ReactNode
   /** The main button of a list, beside the title on a laptop and under it on a phone. */
   beside?: ReactNode
+  /** Tells apart the screens shown at one address, so that moving between them starts at the top. */
+  place?: string
   children?: ReactNode
 }) {
+  const main = useRef<HTMLElement>(null)
+  // A bare title is a page still loading.
+  useStartAtTop(hint || action || children ? place : undefined, main)
   const heading = title !== undefined && <Title title={title} hint={hint} />
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-[1080px] flex-col px-5 pt-3 pb-6">
+    <main ref={main} className="mx-auto flex min-h-dvh w-full max-w-[1080px] flex-col px-5 pt-3 pb-6">
       {/* The logo is one picture, so the dog and the name keep their sizes to each other everywhere. */}
       <header className="flex min-h-12 items-center justify-between gap-3.5 lg:min-h-32">
         <img

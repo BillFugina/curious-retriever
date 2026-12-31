@@ -5,7 +5,6 @@ import { TextAreaField } from '@/components/form-fields'
 import { LoadProblem } from '@/components/load-problem'
 import { ErrorNote, Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
-import { useStartAtTop } from '@/lib/start-at-top'
 import { submitting } from '@/lib/submitting'
 import { trpc } from '@/lib/trpc'
 import { settleInput } from '../../../server/inputs'
@@ -22,7 +21,6 @@ export function Answer() {
       onSuccess: (next) => queries.setQueryData(trpc.owner.interview.queryKey({ id }), next),
     }),
   )
-  useStartAtTop()
 
   const back = `/projects/${id}?tab=interview`
   const form = useForm({

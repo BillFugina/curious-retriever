@@ -6,7 +6,6 @@ import { Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { ago } from '@/lib/ago'
 import { invitationStatus, projectLabels } from '@/lib/project-status'
-import { useStartAtTop } from '@/lib/start-at-top'
 import { trpc } from '@/lib/trpc'
 import { useWide } from '@/lib/use-wide'
 import { ExistingApp } from '@/pages/owner/existing-app'
@@ -65,9 +64,9 @@ function TopicScreen({
   project: string
   action: ReactNode
 }) {
-  useStartAtTop(topic.ref)
   return (
     <Screen
+      place={`topic ${topic.ref}`}
       title={topic.title}
       hint={[topic.yours && 'You asked for this topic', statusOf(topic, interview)].filter(Boolean).join(' · ')}
       action={action}
