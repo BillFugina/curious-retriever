@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { and, eq, exists, inArray, isNull, or, sql } from 'drizzle-orm'
 import { reviseDocument, writeDocument, type Source } from './agent/writer.js'
 import type { Model } from './agent/model.js'
-import { schema } from './db/client.js'
+import { schema, together } from './db/client.js'
 import type { Fixing } from './db/schema.js'
 import { documentVersion, latestDocument, settled, versionsOf, type StoredDocument } from './document-store.js'
 import {
@@ -117,29 +117,33 @@ async function writeVersion(deps: Deps, projectId: string) {
     const { parts, records, app } = await draft({ ...deps, model }, projectId, before)
     const version = row.round
     const keys = keysFor(app ? 'changes' : 'new')
-    // Parts first: the version exists once its own row does.
-    await deps.db
-      .insert(prdPart)
-      .values(keys.map((key) => ({ projectId, version, key, lines: parts[key] ?? [] })))
-      .onConflictDoNothing()
-    // What the client hadn't finished when the interview was opened again is still theirs to finish. The
-    // database moves it, so their words can't turn up in an error the owner reads, and no copy is left
-    // behind that they couldn't delete.
-    const kept = deps.db
-      .select({ drafts: prd.drafts })
-      .from(prd)
-      .where(thisVersion(projectId, before?.version ?? 0))
-    const moved = deps.db.$with('moved').as(
-      deps.db
-        .update(prd)
-        .set({ drafts: {}, fixing: null })
+    // The parts, the version and the unfinished words are stored together or not at all, so a
+    // version can't show the text of an attempt that failed.
+    await together(deps.db, (tx) => {
+      // What the client hadn't finished when the interview was opened again is still theirs to finish. The
+      // database moves it, so their words can't turn up in an error the owner reads, and no copy is left
+      // behind that they couldn't delete.
+      const kept = tx
+        .select({ drafts: prd.drafts })
+        .from(prd)
         .where(thisVersion(projectId, before?.version ?? 0))
-        .returning({ version: prd.version }),
-    )
-    await deps.db
-      .with(moved)
-      .insert(prd)
-      .values({ projectId, version, records, app, drafts: sql`coalesce((${kept}), '{}'::jsonb)` })
+      const moved = tx.$with('moved').as(
+        tx
+          .update(prd)
+          .set({ drafts: {}, fixing: null })
+          .where(thisVersion(projectId, before?.version ?? 0))
+          .returning({ version: prd.version }),
+      )
+      return [
+        // Parts with no version were left by a write that failed before the two were stored together.
+        tx.delete(prdPart).where(and(eq(prdPart.projectId, projectId), eq(prdPart.version, version))),
+        tx.insert(prdPart).values(keys.map((key) => ({ projectId, version, key, lines: parts[key] ?? [] }))),
+        tx
+          .with(moved)
+          .insert(prd)
+          .values({ projectId, version, records, app, drafts: sql`coalesce((${kept}), '{}'::jsonb)` }),
+      ]
+    })
   })
 }
 
