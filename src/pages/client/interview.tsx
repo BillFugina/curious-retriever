@@ -284,6 +284,8 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
   const [look, setLook] = useState<'now' | 'list' | number>('now')
   /** They said they're done, and are going through what they set aside first. */
   const [finishing, setFinishing] = useState(false)
+  /** They want to finish without them, and are told what that deletes. */
+  const [leaving, setLeaving] = useState(false)
   const keep = useMutation({
     ...step,
     // The question on screen, so a failure is forgotten once they are past it.
@@ -336,7 +338,13 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
       <Screen title="Before you finish" hint={`You set aside ${howMany(n)} to come back to.`} action={exit}>
         <ErrorNote message={problem} />
         <Button onClick={goThrough}>{n === 1 ? 'Go back to it' : 'Go through them'}</Button>
-        <LeaveOpen id={id} view={view} />
+        {leaving ? (
+          <LeaveOpen id={id} view={view} />
+        ) : (
+          <Button variant="link" onClick={() => setLeaving(true)}>
+            Finish without {n === 1 ? 'it' : 'them'}
+          </Button>
+        )}
       </Screen>
     )
   }
@@ -413,10 +421,6 @@ function Asking({
       typed.forget(number)
       step.onSuccess(next)
     },
-    onError: (error: unknown) => {
-      typed.failed(number, error)
-      step.onError()
-    },
   }
   const answer = useMutation(trpc.client.answer.mutationOptions(settled))
   const leaveOpen = useMutation(trpc.client.leaveOpen.mutationOptions(settled))
@@ -433,13 +437,12 @@ function Asking({
   const send = (skipped: boolean) => {
     if (!skipped && !choice && !text.trim()) return setMissing(true)
     setMissing(false)
-    typed.sending(number)
     answer.mutate({ id, answer: { question: number, text, choice, skipped, files: asked.files.map((f) => f.id) } })
   }
   /** Here or as last saved. */
   const somethingHere = choice || text || asked.choice || asked.draft || asked.files.length > 0
   const giveUp = () => {
-    typed.sending(number)
+    typed.drop(number)
     leaveOpen.mutate({ id, question: number, sure })
   }
   const submit = (event: FormEvent) => {
@@ -469,7 +472,7 @@ function Asking({
       above={
         <>
           {again ? (
-            <Again asked={asked} opened={opened} others={others} goBack={goBack} />
+            <Again asked={asked} opened={opened} others={others} busy={busy} goBack={goBack} />
           ) : (
             <div className="flex flex-col">
               {view.trial ? (
@@ -598,11 +601,13 @@ function Again({
   asked,
   opened,
   others,
+  busy,
   goBack,
 }: {
   asked: Asked
   opened: boolean
   others: number
+  busy: boolean
   goBack: () => void
 }) {
   return (
@@ -619,7 +624,7 @@ function Again({
         </p>
       )}
       {opened && (
-        <Button variant="link" className="px-0" autoFocus onClick={goBack}>
+        <Button variant="link" className="px-0" autoFocus disabled={busy} onClick={goBack}>
           Back to my question
         </Button>
       )}

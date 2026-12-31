@@ -2,7 +2,8 @@ import type { inferRouterOutputs } from '@trpc/server'
 import { useState } from 'react'
 import { ErrorNote, Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
-import { api, errorCode } from '@/lib/trpc'
+import { api } from '@/lib/trpc'
+import { answerText } from '../../../server/inputs'
 import type { AppRouter } from '../../../server/router'
 
 export type View = inferRouterOutputs<AppRouter>['client']['interview']
@@ -10,8 +11,8 @@ export type Question = Extract<View, { stage: 'question' }>
 export type Asked = Question['setAside'][number]
 
 export type Words = { draft: string; choice: string }
-/** `sent` once it has gone off and nothing has said otherwise, so it may have arrived. */
-type Typed = Words & { question: string; sent: boolean }
+/** `dropped` once they said it can be deleted, so nothing is missed if the question goes without it. */
+type Typed = Words & { question: string; dropped: boolean }
 
 export const howMany = (n: number) => (n === 1 ? '1 question' : `${n} questions`)
 
@@ -34,14 +35,14 @@ export function useTyped(id: string, view: View) {
         entries.filter(([number, words]) => {
           const q = asking(view, Number(number))
           if (q) return q.draft !== words.draft || q.choice !== words.choice
-          // It went through, though the answer to it got lost.
-          return view.stage !== 'question' || !words.sent
+          if (view.stage !== 'question') return true
+          // It went through, though the reply got lost.
+          const text = answerText({ choice: words.choice, text: words.draft })
+          return !words.dropped && !view.latest.some((e) => e.number === Number(number) && e.answer === text)
         }),
       ),
     )
   }
-  const change = (number: number, words: (now: Typed) => Typed) =>
-    setTyped((all) => (all[number] ? { ...all, [number]: words(all[number]) } : all))
   const forget = (number: number) =>
     setTyped((all) => Object.fromEntries(Object.entries(all).filter(([n]) => Number(n) !== number)))
 
@@ -49,16 +50,12 @@ export function useTyped(id: string, view: View) {
     of: (q: Asked): Words => typed[q.number] ?? q,
     set: (q: Asked, words: Partial<Words>) => {
       const { draft, choice } = typed[q.number] ?? q
-      setTyped({ ...typed, [q.number]: { draft, choice, ...words, question: q.question, sent: false } })
+      setTyped({ ...typed, [q.number]: { draft, choice, ...words, question: q.question, dropped: false } })
     },
     forget,
     clear: () => setTyped({}),
-    sending: (number: number) => change(number, (words) => ({ ...words, sent: true })),
-    /** A plain refusal means it wasn't taken. After any other failure it may have been. */
-    failed: (number: number, error: unknown) => {
-      const code = errorCode(error)
-      if (code && code !== 'INTERNAL_SERVER_ERROR') change(number, (words) => ({ ...words, sent: false }))
-    },
+    drop: (number: number) =>
+      setTyped((all) => (all[number] ? { ...all, [number]: { ...all[number], dropped: true } } : all)),
     /** What the page was still asking for, until `next` showed that it had been answered elsewhere. */
     missed: (next: View) =>
       next.stage === 'question' &&

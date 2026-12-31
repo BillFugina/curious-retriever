@@ -55,8 +55,9 @@ describe('a question the client sets aside', () => {
     if (stage === 'paused') return { ...base, stage }
     const aside = questions.filter((e) => e.is === 'aside')
     const shown = back ? aside.shift()! : questions.find((e) => e.is === 'open')!
+    const latest = questions.filter((e) => e.is === 'settled').map(({ number, answer }) => ({ number, answer }))
     const progress = { done: 0, total: 12, current: 'Orders' }
-    return { ...base, ...shown, stage, recap: [], progress, back, setAside: aside }
+    return { ...base, ...shown, stage, recap: [], progress, back, setAside: aside, latest }
   }
   /** Once the last one is settled there is nothing more to ask. */
   const wrapUp = () => {
@@ -89,7 +90,7 @@ describe('a question the client sets aside', () => {
       if (mine.is === 'settled' && !skipped) return no('This question already has an answer.')
       if (mine.is !== 'settled') {
         if (skipped) Object.assign(mine, { is: 'aside', draft: text, choice })
-        else Object.assign(mine, { is: 'settled', answer: [choice, text].filter(Boolean).join(': ') })
+        else Object.assign(mine, { is: 'settled', answer: [choice, text].filter(Boolean).join('\n\n') })
         wrapUp()
       }
     }
@@ -212,7 +213,7 @@ describe('a question the client sets aside', () => {
     await press('Set aside (1)')
     await press(/How do orders arrive/)
     await press('Send answer')
-    expect(q(1).answer).toBe('By phone: About fifty')
+    expect(q(1).answer).toBe('By phone\n\nAbout fifty')
     expect(heading()).toBe('Who answers the phone?')
     expect(field().value).toBe('Bob does')
     expect(button(/Set aside/)).toBeUndefined()
@@ -286,6 +287,9 @@ describe('a question the client sets aside', () => {
     back = 'stopped'
     await refetch()
     expect(heading()).toBe('Before you finish')
+    // Two presses, the second told what it deletes.
+    await press('Finish without it')
+    expect(box.textContent).toContain('Anything you typed or attached for it is deleted, not sent.')
     expect(button('Leave it open and finish')).toBeDefined()
     await press('Go back to it')
     expect(field().value).toBe('About forty')
@@ -323,6 +327,25 @@ describe('a question the client sets aside', () => {
     expect(locked()).toEqual([true, true, true])
     await arrives()
     expect(heading()).toBe('Your answers are saved')
+  })
+
+  it('can’t be left while its answer is being sent, so nothing newer is typed over it', async () => {
+    await oneAside()
+    await press('Set aside (1)')
+    await press(/How do orders arrive/)
+    let arrive = () => {}
+    const wait = new Promise<void>((resolve) => (arrive = resolve))
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      await wait
+      return server(url, init)
+    })
+    await press('Send answer')
+    expect(button('Back to my question')!.disabled).toBe(true)
+    await act(async () => {
+      arrive()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    expect(heading()).toBe('Who answers the phone?')
   })
 
   it('can be left open after its words are taken out here, once they say so', async () => {
@@ -428,7 +451,7 @@ describe('a question the client sets aside', () => {
     await press(/How do orders arrive/)
     await type('About fifty')
     await press('Send answer')
-    expect(q(1).answer).toBe('By phone: About fifty')
+    expect(q(1).answer).toBe('By phone\n\nAbout fifty')
     expect(heading()).toBe('Who answers the phone?')
     expect(box.textContent).not.toContain('This wasn’t sent.')
     await type('Bob does')
@@ -440,6 +463,20 @@ describe('a question the client sets aside', () => {
     await press('Yes, leave it open')
     expect(q(2).answer).toBe('Left open')
     expect(box.textContent).not.toContain('This wasn’t sent.')
+  })
+
+  it('shows words that never arrived, though the question was answered elsewhere meanwhile', async () => {
+    await visit()
+    await type('About forty')
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+    await press('Next question')
+    expect(box.textContent).toContain('That didn’t reach us.')
+    Object.assign(q(1), { is: 'settled', answer: 'About fifty' })
+    vi.stubGlobal('fetch', server)
+    await refetch()
+    expect(heading()).toBe('Who answers the phone?')
+    expect(box.textContent).toContain('This wasn’t sent.')
+    expect(box.textContent).toContain('About forty')
   })
 
   it('goes back to their question when the open one is settled in another tab', async () => {

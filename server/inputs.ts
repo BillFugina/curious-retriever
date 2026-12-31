@@ -141,3 +141,7 @@ export const answerInput = z
     files: z.array(z.string()).optional(),
   })
   .refine((a) => a.skipped || a.text.trim() || a.choice, { message: 'Pick an answer or type one.', path: ['text'] })
+
+/** An answer as it is stored and read: the option picked, then what was typed. */
+export const answerText = ({ choice, text }: { choice: string; text: string }) =>
+  [choice, text.trim()].filter(Boolean).join('\n\n')
