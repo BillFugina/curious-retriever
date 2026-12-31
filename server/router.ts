@@ -182,6 +182,9 @@ const clientRouter = router({
   start: protectedProcedure
     .input(byId)
     .mutation(({ ctx, input }) => thenAlert(ctx.deps, input.id, interviews.start(ctx.deps, ctx.user.id, input.id))),
+  save: protectedProcedure
+    .input(byId.extend({ answer: answerInput }))
+    .mutation(({ ctx, input }) => interviews.save(ctx.deps, ctx.user.id, input.id, input.answer)),
   answer: protectedProcedure
     .input(byId.extend({ answer: answerInput }))
     .mutation(({ ctx, input }) =>
@@ -195,9 +198,6 @@ const clientRouter = router({
   keep: protectedProcedure
     .input(byId.extend(typedInput.shape))
     .mutation(({ ctx, input: { id, ...typed } }) => interviews.keep(ctx.deps, ctx.user.id, id, typed)),
-  save: protectedProcedure
-    .input(byId.extend(typedInput.shape).required())
-    .mutation(({ ctx, input: { id, ...typed } }) => interviews.save(ctx.deps, ctx.user.id, id, typed)),
   leaveOpen: protectedProcedure
     .input(byId.extend({ question: z.number().int().positive(), sure: z.boolean() }))
     .mutation(({ ctx, input }) =>

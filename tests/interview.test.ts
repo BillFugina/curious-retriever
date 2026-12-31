@@ -217,33 +217,57 @@ describe.skipIf(!url)('the client’s interview', () => {
   it('stores the words first, so the page can call them saved', async () => {
     const id = await invited(BOB)
     const { bob } = await started(id)
-    expect(await bob.client.save({ id, question: 1, draft: 'Mostly', choice: 'Phone' })).toBe(true)
+    const mostly = { question: 1, text: 'Mostly', choice: 'Phone', skipped: false, files: [] }
+    expect(await bob.client.save({ id, answer: mostly })).toBe(true)
     const [kept] = await db.select().from(schema.exchange)
     expect(kept).toMatchObject({ draft: 'Mostly', choice: 'Phone', answer: null })
     expect(script.requests).toHaveLength(1)
 
     script.say(reply([ask('Who answers?')]))
-    await bob.client.answer({ id, answer: { question: 1, text: 'Mostly', choice: 'Phone', skipped: false } })
+    await bob.client.answer({ id, answer: mostly })
     // A second press: it has its answer, which saving again mustn't touch.
-    expect(await bob.client.save({ id, question: 1, draft: 'Other', choice: '' })).toBe(false)
+    expect(await bob.client.save({ id, answer: mostly })).toBe(false)
+    await expect(bob.client.save({ id, answer: says(1, 'Other') })).rejects.toThrow('already has an answer')
     const [first] = await db.select().from(schema.exchange).orderBy(schema.exchange.number)
     expect(first).toMatchObject({ draft: '', answer: 'Phone\n\nMostly' })
 
     // Ended in another tab, with a question still unanswered: nothing would ever read it.
     await bob.client.finish({ id })
-    expect(await bob.client.save({ id, question: 2, draft: 'Too late', choice: '' })).toBe(false)
+    expect(await bob.client.save({ id, answer: says(2, 'Too late') })).toBe(false)
   })
 
   it('won’t save over the words of a turn that is under way', async () => {
     const id = await invited(BOB)
     const { bob } = await started(id)
-    await bob.client.save({ id, question: 1, draft: 'From the first tab', choice: '' })
+    await bob.client.save({ id, answer: says(1, 'From the first tab') })
     await db.update(schema.interview).set({ busyUntil: new Date(Date.now() + 60_000) })
-    await expect(bob.client.save({ id, question: 1, draft: 'From the second', choice: '' })).rejects.toThrow(
-      'Still working',
-    )
+    await expect(bob.client.save({ id, answer: says(1, 'From the second') })).rejects.toThrow('Still working')
     const [kept] = await db.select().from(schema.exchange)
     expect(kept).toMatchObject({ draft: 'From the first tab' })
+  })
+
+  it('won’t save from a tab that hasn’t seen a file added since', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    const file = { name: 'form.txt', type: 'text/plain' as const, data: Buffer.from('a form').toString('base64') }
+    await bob.client.attach({ id, question: 1, file })
+    await bob.client.pause({ id, question: 1, draft: 'From the newer tab', choice: '' })
+    await expect(bob.client.save({ id, answer: { ...says(1, 'From the older'), files: [] } })).rejects.toThrow(
+      'files here have changed',
+    )
+    const [kept] = await db.select().from(schema.exchange)
+    expect(kept).toMatchObject({ draft: 'From the newer tab' })
+  })
+
+  it('won’t call words saved on a question that has been replaced', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    await bob.client.pause({ id, question: 1, draft: '' })
+    script.say(reply([ask('Where do orders go?')]))
+    await bob.client.start({ id })
+    await expect(bob.client.save({ id, answer: says(1, 'Left behind') })).rejects.toThrow('moved on')
+    const [first] = await db.select().from(schema.exchange).orderBy(schema.exchange.number)
+    expect(first).toMatchObject({ draft: '' })
   })
 
   it('keeps each interview to its own client', async () => {
@@ -254,7 +278,7 @@ describe.skipIf(!url)('the client’s interview', () => {
     await expect(ann.client.interview({ id })).rejects.toThrow('isn’t here')
     await expect(ann.client.answer({ id, answer: says(1, 'Mine now') })).rejects.toThrow('isn’t here')
     await expect(ann.client.pause({ id, question: 1, draft: '' })).rejects.toThrow('isn’t here')
-    await expect(ann.client.save({ id, question: 1, draft: 'Mine', choice: '' })).rejects.toThrow('isn’t here')
+    await expect(ann.client.save({ id, answer: says(1, 'Mine') })).rejects.toThrow('isn’t here')
     await expect(ann.client.finish({ id })).rejects.toThrow('isn’t here')
   })
 

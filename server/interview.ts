@@ -1023,36 +1023,69 @@ export function start(deps: Deps, clientId: string, projectId: string) {
   })
 }
 
+/**
+ * Where an answer is to go, or null when there is nothing to do: a second
+ * press, or one set off by a page left behind. Throws what stands in the way,
+ * before anything is written, so `save` and `answer` turn away the same ones.
+ */
+async function destination(deps: Deps, project: Project, input: z.infer<typeof answerInput>) {
+  const { session, asked } = await latest(deps, project.id)
+  const [question] = await deps.db.select().from(exchange).where(theQuestion(project.id, input.question))
+  if (!session || !asked || !question) return null
+  const text = answerText(input)
+  if (question.answer !== null) {
+    // A second press: show where things are instead. Other words, from a tab left behind, mustn't vanish unsaid.
+    if (text === question.answer || (input.skipped && !text)) return null
+    throw refuse('This question already has an answer, maybe from another tab.')
+  }
+  if (!input.skipped && project.trial && text.length > TRIAL_ANSWER_LIMIT) {
+    throw refuse(`Keep it under ${TRIAL_ANSWER_LIMIT} characters.`)
+  }
+  // Sending takes the files along, so they have to be the ones on the page.
+  if (!input.skipped) {
+    const files = await filesFor(deps, project.id, [question])
+    const seen = input.files
+    if (seen && (seen.length !== files.length || files.some((f) => !seen.includes(f.id)))) {
+      throw refuse('The files here have changed, maybe in another tab. Look again first.')
+    }
+    // An older page can't show what was added once it was set aside.
+    if (!seen && question.setAsideAt && files.length) {
+      throw refuse('There’s a file with this question. Reload this page to see it before you send.')
+    }
+  }
+  // Replaced by a later one.
+  if (!question.setAsideAt && question.number !== asked.number) {
+    if (text) throw refuse('That question has moved on.')
+    return null
+  }
+  return { session, asked, question, text }
+}
+
+/**
+ * The first half of sending an answer: stores the words, so the page can say
+ * they're saved while `answer` thinks of the next question. Under the lock, so
+ * another tab can't write over them while a turn is under way. Whether it did.
+ */
+export async function save(deps: Deps, clientId: string, projectId: string, input: z.infer<typeof answerInput>) {
+  const project = await clientProject(deps.db, clientId, projectId)
+  const trial = Boolean(await trialOf(deps.db, projectId))
+  return alone(deps, projectId, async (row) => {
+    if (row.status !== 'open' || input.skipped) return false
+    if (!(await destination(deps, { ...project, trial }, input))) return false
+    await keepTyped(deps, projectId, { question: input.question, draft: input.text, choice: input.choice })
+    return true
+  })
+}
+
 export function answer(deps: Deps, clientId: string, projectId: string, input: z.infer<typeof answerInput>) {
   return turnFor(deps, clientId, projectId, async (deps, project, row, spent) => {
-    const { session, asked } = await latest(deps, projectId)
-    const [question] = await deps.db.select().from(exchange).where(theQuestion(projectId, input.question))
-    if (!session || !asked || !question) return
-    const text = answerText(input)
-    if (question.answer !== null) {
-      // A second press: show where things are instead. Other words, from a tab left behind, mustn't vanish unsaid.
-      if (text === question.answer || (input.skipped && !text)) return
-      throw refuse('This question already has an answer, maybe from another tab.')
-    }
-    if (!input.skipped && project.trial && text.length > TRIAL_ANSWER_LIMIT) {
-      throw refuse(`Keep it under ${TRIAL_ANSWER_LIMIT} characters.`)
-    }
+    const found = await destination(deps, project, input)
+    if (!found) return
+    const { session, asked, question, text } = found
     // A page from before questions could be set aside doesn't say which files it shows. When it skips, it sends blanks.
     const { draft, choice } = question
     const typed =
       input.skipped && !input.files && !text ? { draft, choice } : { draft: input.text, choice: input.choice }
-    // Sending takes the files along, so they have to be the ones on the page.
-    if (!input.skipped) {
-      const files = await filesFor(deps, projectId, [question])
-      const seen = input.files
-      if (seen && (seen.length !== files.length || files.some((f) => !seen.includes(f.id)))) {
-        throw refuse('The files here have changed, maybe in another tab. Look again first.')
-      }
-      // An older page can't show what was added once it was set aside.
-      if (!seen && question.setAsideAt && files.length) {
-        throw refuse('There’s a file with this question. Reload this page to see it before you send.')
-      }
-    }
     if (question.setAsideAt) {
       if (input.skipped) {
         // Only a page from before questions could be set aside offers this for one that has come back.
@@ -1069,11 +1102,6 @@ export function answer(deps: Deps, clientId: string, projectId: string, input: z
         .set({ ...typed, answer: text, answeredAt: new Date(), setAsideAt: null, late: 'unread' })
         .where(theQuestion(projectId, question.number))
       return wrapUp(deps, project, row, spent)
-    }
-    // Replaced by a later one.
-    if (question.number !== asked.number) {
-      if (text) throw refuse('That question has moved on.')
-      return
     }
     // The last question of a trial needs no next one, so this is kept without a call. Nor does one from a tab still
     // showing it when they had said they were done, but that was cut short.
@@ -1162,10 +1190,9 @@ function endsAsking(history: ModelMessage[], askId: string) {
 
 type Typed = z.infer<typeof typedInput>
 
-/** Whether it was kept: not for a question that has its answer. */
 async function keepTyped(deps: Deps, projectId: string, { question, draft, choice }: Typed) {
-  if (draft === undefined) return false
-  const kept = await deps.db
+  if (draft === undefined) return
+  await deps.db
     .update(exchange)
     .set({ draft, choice: choice ?? '' })
     .where(
@@ -1176,8 +1203,6 @@ async function keepTyped(deps: Deps, projectId: string, { question, draft, choic
         draft || choice !== undefined ? undefined : isNull(exchange.setAsideAt),
       ),
     )
-    .returning({ number: exchange.number })
-  return kept.length > 0
 }
 
 /** Keeps what is typed for a question while they look at another one. */
@@ -1185,16 +1210,6 @@ export async function keep(deps: Deps, clientId: string, projectId: string, type
   await clientProject(deps.db, clientId, projectId)
   await keepTyped(deps, projectId, typed)
   return view(deps, clientId, projectId)
-}
-
-/**
- * The first half of sending an answer: stores the words, so the page can say
- * they're saved while `answer` thinks of the next question. Under the lock, so
- * another tab can't write over them while a turn is under way.
- */
-export async function save(deps: Deps, clientId: string, projectId: string, typed: Typed) {
-  await clientProject(deps.db, clientId, projectId)
-  return alone(deps, projectId, async (row) => row.status === 'open' && keepTyped(deps, projectId, typed))
 }
 
 /** Save and exit: what's typed is kept, and the next visit opens with a recap. */

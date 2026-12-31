@@ -435,15 +435,14 @@ function Asking({
       step.onSuccess(next)
     },
   }
-  /** The server has the words on their way. */
-  const [saved, setSaved] = useState(false)
+  type Sending = Parameters<typeof api.client.answer.mutate>[0]
+  /** The last one the server said it had stored. */
+  const [stored, setStored] = useState<Sending>()
   const answer = useMutation({
     ...settled,
-    mutationFn: async (input: Parameters<typeof api.client.answer.mutate>[0]) => {
-      setSaved(false)
-      const { question, text, choice, skipped } = input.answer
+    mutationFn: async (input: Sending) => {
       // Stored first, so it can be called saved through the long part. Without that, it goes all the same.
-      if (!skipped) setSaved(await api.client.save.mutate({ id, question, draft: text, choice }).catch(() => false))
+      if (!input.answer.skipped && (await api.client.save.mutate(input).catch(() => false))) setStored(input)
       return api.client.answer.mutate(input)
     },
   })
@@ -485,8 +484,11 @@ function Asking({
     : !view.trial || number < TRIAL_QUESTIONS || (last && !setting)
   if (pending && wait) {
     if (answer.isPending && setting) return <Waiting aside={asked.question} />
-    const sending = answer.isPending ? [choice, text].filter(Boolean).join('\n') : undefined
-    return <Waiting last={last} sending={sending} saved={saved} />
+    // What went, whatever this page or another has put in the box since.
+    const sent = answer.isPending ? answer.variables.answer : undefined
+    const sending = sent && [sent.choice, sent.text].filter(Boolean).join('\n')
+    // That very one: a try still waiting its turn has had no word yet.
+    return <Waiting last={last} sending={sending} saved={answer.isPending && stored === answer.variables} />
   }
 
   return (

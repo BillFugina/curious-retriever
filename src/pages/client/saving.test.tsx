@@ -24,6 +24,8 @@ describe('an answer on its way', () => {
   let root: Root
   let number: number
   let reads: number
+  /** The draft the server has for the question. */
+  let draft: string
   let steps: Step[]
 
   const view = (): View => ({
@@ -39,7 +41,7 @@ describe('an answer on its way', () => {
     question: number === 1 ? 'How do orders arrive?' : 'Who answers the phone?',
     why: '',
     choices: number === 1 ? ['By phone'] : [],
-    draft: '',
+    draft,
     choice: '',
     files: [],
     returned: false,
@@ -85,6 +87,7 @@ describe('an answer on its way', () => {
     vi.stubGlobal('scrollTo', () => {})
     number = 1
     reads = 0
+    draft = ''
     steps = []
     box = document.body.appendChild(document.createElement('div'))
     root = createRoot(box)
@@ -139,7 +142,10 @@ describe('an answer on its way', () => {
     expect(saysSending()).toBe(true)
     expect(saysSaved()).toBe(false)
     expect(asked()).toEqual(['client.save'])
-    expect(last().input).toEqual({ id, question: 1, draft: 'Mostly', choice: 'By phone' })
+    expect(last().input).toEqual({
+      id,
+      answer: { question: 1, text: 'Mostly', choice: 'By phone', skipped: false, files: [] },
+    })
     // There is nothing to press again.
     expect(box.querySelector('button')).toBeNull()
 
@@ -187,6 +193,35 @@ describe('an answer on its way', () => {
     expect(saysSaved()).toBe(false)
   })
 
+  it('shows the words that went, whatever another tab keeps meanwhile', async () => {
+    const refetch = () =>
+      act(async () => {
+        await queryClient.invalidateQueries()
+        await settle()
+      })
+    draft = 'Mostly'
+    await refetch()
+    await press('Next question')
+    await last().reply(true)
+    draft = 'Something else'
+    await refetch()
+    expect(box.textContent).toContain('Mostly')
+    expect(box.textContent).not.toContain('Something else')
+    expect(saysSaved()).toBe(true)
+  })
+
+  it('doesn’t call a try saved while it waits behind another step', async () => {
+    await send()
+    await last().reply(true)
+    await last().fail()
+    await press('I’m done with the interview')
+    await press('Yes, I’m done')
+    await press('Try again')
+    expect(asked()).toEqual(['client.save', 'client.answer', 'client.finish'])
+    expect(saysSending()).toBe(true)
+    expect(saysSaved()).toBe(false)
+  })
+
   it('is sent all the same by a server that can’t save it first', async () => {
     await send()
     await last().fail('missing')
@@ -197,8 +232,15 @@ describe('an answer on its way', () => {
   })
 
   it('isn’t saved first when a question is set aside, which sends none', async () => {
+    await press('By phone')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field(), 'Half typed')
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+    })
     await press('Not sure, come back to this')
     expect(box.textContent).toContain('Setting this aside')
+    expect(saysSending()).toBe(false)
+    expect(saysSaved()).toBe(false)
     expect(asked()).toEqual(['client.answer'])
   })
 })
