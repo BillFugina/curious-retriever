@@ -389,7 +389,7 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
     question,
     why,
     choices,
-    draft: draft && '',
+    draft,
     choice,
     files: files.filter((f) => f.number === number).map(({ id, name }) => ({ id, name })),
     returned: late === 'returned',
