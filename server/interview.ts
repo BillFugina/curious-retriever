@@ -1072,8 +1072,12 @@ export async function save(deps: Deps, clientId: string, projectId: string, inpu
   return alone(deps, projectId, async (row) => {
     if (row.status !== 'open' || input.skipped) return false
     const found = await destination(deps, { ...project, trial }, input)
-    // One left from before the owner reopened it gets replaced by `start`, words and all, so they aren't safe there.
-    if (!found || (row.reopenedAt && found.session.startedAt < row.reopenedAt)) return false
+    if (!found) return false
+    // Words are only safe where a later visit will show them. One set aside waits for it. The question on screen is
+    // replaced or passed over if it is from another session or from before a reopening, or the interview is ending.
+    const { question, session } = found
+    const old = question.sessionId !== session.id || (row.reopenedAt && session.startedAt < row.reopenedAt)
+    if (!question.setAsideAt && (old || row.ending)) return false
     // The project can be deleted meanwhile, which takes no lock.
     return keepTyped(deps, projectId, { question: input.question, draft: input.text, choice: input.choice })
   })

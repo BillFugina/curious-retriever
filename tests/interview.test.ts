@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
@@ -277,6 +278,32 @@ describe.skipIf(!url)('the client’s interview', () => {
     expect(await bob.client.save({ id, answer: says(1, 'Left behind') })).toBe(false)
     const [first] = await db.select().from(schema.exchange)
     expect(first).toMatchObject({ draft: '' })
+  })
+
+  it('won’t call words saved on a question the next visit wouldn’t show', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    // A finish cut short: coming back ends it.
+    await db.update(schema.interview).set({ ending: 'stopped' })
+    expect(await bob.client.save({ id, answer: says(1, 'Too late') })).toBe(false)
+    await db.update(schema.interview).set({ ending: '' })
+    // A start cut short after opening its session, before its question.
+    const [session] = await sessions()
+    await db.insert(schema.interviewSession).values({ ...session!, id: randomUUID(), number: 2 })
+    expect(await bob.client.save({ id, answer: says(1, 'Left behind') })).toBe(false)
+    const [first] = await db.select().from(schema.exchange)
+    expect(first).toMatchObject({ draft: '' })
+  })
+
+  it('calls words saved on a question set aside, however long ago it was asked', async () => {
+    const id = await invited(BOB)
+    const { bob } = await started(id)
+    script.say(reply([ask('Who answers?')]))
+    await bob.client.answer({ id, answer: { question: 1, text: '', choice: '', skipped: true } })
+    await bob.client.pause({ id, question: 2, draft: '' })
+    script.say(reply([ask('Where do orders go?')]))
+    await bob.client.start({ id })
+    expect(await bob.client.save({ id, answer: says(1, 'By post') })).toBe(true)
   })
 
   it('won’t call words saved that reached no question', async () => {

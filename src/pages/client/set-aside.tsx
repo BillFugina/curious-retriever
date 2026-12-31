@@ -53,6 +53,9 @@ export function useTyped(id: string, view: View) {
       setTyped({ ...typed, [q.number]: { draft, choice, ...words, question: q.question, dropped: false } })
     },
     forget,
+    /** What was sent and may not have arrived, back where it was. Safe to call from a screen since left. */
+    restore: (q: Asked, words: Words) =>
+      setTyped((all) => ({ ...all, [q.number]: { ...words, question: q.question, dropped: false } })),
     clear: () => setTyped({}),
     drop: (number: number) =>
       setTyped((all) => (all[number] ? { ...all, [number]: { ...all[number], dropped: true } } : all)),

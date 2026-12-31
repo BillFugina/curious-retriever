@@ -218,6 +218,24 @@ describe('an answer on its way', () => {
     expect(box.textContent).toContain('Mostly')
     expect(box.textContent).not.toContain('Something else')
     expect(saysSaved()).toBe(true)
+    // It fails: the box has what they sent, not what the other tab kept.
+    await last().fail()
+    expect(field().value).toBe('Mostly')
+  })
+
+  it('still shows words that were refused because another tab answered first', async () => {
+    await send()
+    await last().reply(true)
+    draft = 'Mostly'
+    await act(async () => {
+      await queryClient.invalidateQueries()
+      await settle()
+    })
+    number = 2
+    draft = ''
+    await last().fail()
+    expect(box.textContent).toContain('This wasn’t sent.')
+    expect(box.textContent).toContain('Mostly')
   })
 
   it('doesn’t call a try saved while it waits behind another step', async () => {

@@ -440,6 +440,11 @@ function Asking({
   const [stored, setStored] = useState<Sending>()
   const answer = useMutation({
     ...settled,
+    // A look since it went may have let go of the words here, and another tab written others in their place.
+    onError: (_, { answer: sent }) => {
+      if (sent.text || sent.choice) typed.restore(asked, { draft: sent.text, choice: sent.choice })
+      step.onError()
+    },
     mutationFn: async (input: Sending) => {
       // Stored first, so it can be called saved through the long part. Without that, it goes all the same.
       if (!input.answer.skipped && (await api.client.save.mutate(input).catch(() => false))) setStored(input)
