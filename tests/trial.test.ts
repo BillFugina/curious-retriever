@@ -1,31 +1,21 @@
-import { eq, sql } from 'drizzle-orm'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import pg from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { ensureAccounts } from '../server/accounts.js'
+import { eq } from 'drizzle-orm'
+import { beforeEach, expect, it } from 'vitest'
 import { dailyRun } from '../server/alerts.js'
 import { createAuth } from '../server/auth.js'
-import { schema, type Db } from '../server/db/client.js'
+import { schema } from '../server/db/client.js'
 import type { Email } from '../server/email/email.js'
-import { parseEnv } from '../server/env.js'
 import { appRouter } from '../server/router.js'
 import { TRIAL_QUESTIONS } from '../server/trial-limits.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
+import { OWNER, withDatabase } from './database.js'
 import { ask, call, reply, scripted } from './scripted.js'
 
-const url = process.env.DATABASE_URL
 const ORIGIN = 'http://localhost:5173'
-const OWNER = 'owner@example.com'
 const SAM = 'sam@example.com'
 const DAY = 24 * 60 * 60 * 1000
 
-// Needs Postgres, like the sign-in tests.
-describe.skipIf(!url)('the public trial', () => {
-  const pool = new pg.Pool({ connectionString: url })
-  const db = drizzle({ client: pool, schema }) as unknown as Db
-  const base = { DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER, ANTHROPIC_API_KEY: 'test' }
-  const env = parseEnv(base)
+withDatabase('the public trial', ({ db, env: base }) => {
+  const env = { ...base, ANTHROPIC_API_KEY: 'test' }
   const sent: Email[] = []
   let failEmail = false
   /** Runs while an email is going out, so a test can slip something in before it fails. */
@@ -107,21 +97,13 @@ describe.skipIf(!url)('the public trial', () => {
   }
   const to = (address: string) => sent.filter((m) => m.to === address)
 
-  beforeAll(async () => {
-    await migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' })
-  })
   beforeEach(async () => {
-    await db.execute(
-      sql`truncate "user", verification, rate_limit, project, trial, trial_link, trial_spend, setting cascade`,
-    )
-    await ensureAccounts(db, { OWNER_EMAIL: OWNER })
     await db.update(schema.user).set({ name: 'Bill' }).where(eq(schema.user.email, OWNER))
     sent.length = 0
     failEmail = false
     duringSend = undefined
     script = scripted()
   })
-  afterAll(() => pool.end())
 
   it('is off until the owner turns it on', async () => {
     expect(await stranger().trial.status()).toMatchObject({ open: false, ownerName: 'Bill' })

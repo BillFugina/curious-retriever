@@ -1,20 +1,14 @@
 import { sql } from 'drizzle-orm'
-import { drizzle } from 'drizzle-orm/node-postgres'
-import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { createHmac } from 'node:crypto'
-import pg from 'pg'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { ensureAccounts } from '../server/accounts.js'
 import { createAuth } from '../server/auth.js'
-import { schema, type Db } from '../server/db/client.js'
 import type { Email } from '../server/email/email.js'
-import { parseEnv } from '../server/env.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type Context, type SessionUser } from '../server/trpc.js'
+import { OWNER, withDatabase } from './database.js'
 
-const url = process.env.DATABASE_URL
 const ORIGIN = 'http://localhost:5173'
-const OWNER = 'owner@example.com'
 const CLIENT = 'client@example.com'
 const PASSWORD = 'a long enough passphrase'
 
@@ -30,12 +24,8 @@ function totp(base32: string): string {
   return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0')
 }
 
-// Needs Postgres. CI always has it; locally, set DATABASE_URL to a throwaway database.
-describe.skipIf(!url)('sign-in', () => {
-  const pool = new pg.Pool({ connectionString: url })
-  const db = drizzle({ client: pool, schema }) as unknown as Db
+withDatabase('sign-in', ({ db, env }) => {
   const sent: Email[] = []
-  const env = parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER })
   const auth = createAuth({ db, env, email: { send: async (e) => void sent.push(e) } })
 
   const post = (path: string, body: unknown, cookie = '') =>
@@ -58,15 +48,10 @@ describe.skipIf(!url)('sign-in', () => {
   const askForLink = (email: string) =>
     post('/sign-in/magic-link', { email, callbackURL: '/', errorCallbackURL: '/link-expired' })
 
-  beforeAll(async () => {
-    await migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' })
-  })
   beforeEach(async () => {
-    await db.execute(sql`truncate "user", verification, rate_limit cascade`)
     await ensureAccounts(db, { OWNER_EMAIL: OWNER, TEST_CLIENT_EMAIL: CLIENT })
     sent.length = 0
   })
-  afterAll(() => pool.end())
 
   it('signs an invited client in by emailed link, once', async () => {
     expect((await askForLink(CLIENT)).status).toBe(200)

@@ -1,29 +1,6 @@
-/**
- * Where the browser tests run. They erase every table, so the database has to
- * be on this computer and named as one that can be thrown away.
- */
+import { throwaway } from '../tests/throwaway.js'
 
-function throwaway(): string {
-  const url = process.env.E2E_DATABASE_URL
-  if (!url) throw new Error('Set E2E_DATABASE_URL to a throwaway Postgres database. The browser tests erase it.')
-  const { protocol, hostname, pathname, searchParams } = new URL(url)
-  // The driver reads other kinds of address differently from this.
-  if (protocol !== 'postgres:' && protocol !== 'postgresql:') {
-    throw new Error('E2E_DATABASE_URL must start with postgres://. The browser tests erase it.')
-  }
-  if (!['localhost', '127.0.0.1', '[::1]'].includes(hostname)) {
-    throw new Error(`E2E_DATABASE_URL must be on this computer, not ${hostname}. The browser tests erase it.`)
-  }
-  // The driver takes these over the address above.
-  if (searchParams.has('host') || searchParams.has('hostaddr')) {
-    throw new Error('E2E_DATABASE_URL can’t name its host in a parameter. The browser tests erase it.')
-  }
-  // A developer's own database is on this computer too.
-  if (!/browser|e2e/.test(pathname)) {
-    throw new Error('Name the database in E2E_DATABASE_URL with "browser" or "e2e". The browser tests erase it.')
-  }
-  return url
-}
+/** Where the browser tests run. They erase every table, so only a throwaway database will do. */
 
 export const APP_PORT = 4173
 export const API_PORT = 3101
@@ -37,7 +14,7 @@ export const OWNER = { email: 'owner@example.com', password: 'a password only th
  * own reaches a test: no real database, no email and no paid model.
  */
 export const serverEnv = () => ({
-  DATABASE_URL: throwaway(),
+  DATABASE_URL: throwaway('E2E_DATABASE_URL', ['browser', 'e2e']),
   BETTER_AUTH_SECRET: 'browser-tests-only-not-a-real-secret',
   BETTER_AUTH_URL: APP_URL,
   OWNER_EMAIL: OWNER.email,
