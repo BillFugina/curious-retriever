@@ -39,8 +39,10 @@ test('a page that fails shows a plain message and a way back', async ({ page, pa
   await page.getByRole('link', { name: seeded.name }).click()
   await expect(heading(page, 'Something went wrong')).toBeVisible()
 
-  // Trying again stays where they were.
+  // Trying again stays where they were. The page it replaces says the same, so wait for the new one.
+  const reloaded = page.waitForEvent('load')
   await page.getByRole('button', { name: 'Try again' }).click()
+  await reloaded
   await expect(heading(page, 'Something went wrong')).toBeVisible()
   await expect(page).toHaveURL(`/projects/${seeded.id}`)
 
