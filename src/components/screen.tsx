@@ -1,4 +1,4 @@
-import { useId, useRef, type ComponentProps, type FormEvent, type ReactNode } from 'react'
+import { createContext, useContext, useId, useRef, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import lockup from '@/assets/name-beside.svg'
 import retriever from '@/assets/retriever.svg'
 import { Input } from '@/components/ui/input'
@@ -16,6 +16,9 @@ export function Title({ title, hint }: { title: string; hint?: ReactNode }) {
     </div>
   )
 }
+
+/** Set inside a screen. A load problem within a page is drawn as a screen too, and only the outer one is watched. */
+const Inside = createContext(false)
 
 /** One centered column under the logo, phone first: a title, a plain explanation, then what to do. */
 export function Screen({
@@ -47,10 +50,11 @@ export function Screen({
   children?: ReactNode
 }) {
   const main = useRef<HTMLElement>(null)
+  const inside = useContext(Inside)
   // A bare title is a page still loading.
-  useStartAtTop(hint || action || children ? place : undefined, main)
+  useStartAtTop(!inside && (hint || action || children) ? place : undefined, main)
   const heading = title !== undefined && <Title title={title} hint={hint} />
-  return (
+  const page = (
     <main ref={main} className="mx-auto flex min-h-dvh w-full max-w-[1080px] flex-col px-5 pt-3 pb-6">
       {/* The logo is one picture, so the dog and the name keep their sizes to each other everywhere. */}
       <header className="flex min-h-12 items-center justify-between gap-3.5 lg:min-h-32">
@@ -94,6 +98,7 @@ export function Screen({
       </div>
     </main>
   )
+  return <Inside value>{page}</Inside>
 }
 
 /** A titled group within a long screen. */

@@ -160,6 +160,8 @@ function Checking({
   const step = useStep(id)
   const check = useMutation(trpc.client.checkPart.mutationOptions(step))
   const correction = useCorrection(id, view, part, hold)
+  /** How often their yes met a rewritten part, which is then shown again, from its top. */
+  const [rewritten, setRewritten] = useState(0)
 
   const which = { id, version: view.version, key: part.key }
   const changed = part.lines.some((l) => l.changed)
@@ -186,7 +188,7 @@ function Checking({
   const settled = !correction.open && !correction.save.isPending && !check.isPending
   return (
     <Screen
-      place={`part ${part.key}`}
+      place={`part ${part.key} ${rewritten}.${correction.landed}`}
       wide
       action={
         correction.tooLate ? (
@@ -239,11 +241,23 @@ function Checking({
               {part.checked && toOthers}
             </div>
           ) : (
-            <div className="flex flex-col gap-2">
+            // New buttons for a rewritten part, so the keyboard doesn’t stay on the one they pressed.
+            <div key={rewritten} className="flex flex-col gap-2">
               {!part.checked && (
                 <Button
                   disabled={check.isPending}
-                  onClick={() => check.mutate({ ...which, revision: part.revision }, { onSuccess: () => open(null) })}
+                  onClick={() =>
+                    check.mutate(
+                      { ...which, revision: part.revision },
+                      {
+                        onSuccess: (next) => {
+                          const now = next.stage === 'written' ? next.parts.find((p) => p.key === part.key) : undefined
+                          if (now && now.revision !== part.revision) setRewritten((n) => n + 1)
+                          open(null)
+                        },
+                      },
+                    )
+                  }
                 >
                   {check.isPending ? 'Saving…' : 'Yes, that’s right'}
                 </Button>

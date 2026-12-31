@@ -72,7 +72,7 @@ export function OwnerSignIn() {
       </Form>
       {/* A new button each time, so the keyboard doesn't stay on it past the new heading and box. */}
       <Button
-        key={step}
+        key={`switch-${step}`}
         variant="link"
         className="self-start"
         onClick={() => setStep(step === 'code' ? 'backup' : 'code')}

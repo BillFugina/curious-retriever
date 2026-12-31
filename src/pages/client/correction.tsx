@@ -51,12 +51,15 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
   const [about, setAbout] = useState<string[]>([])
   /** What just happened, for a screen reader. Null until they put the form away. */
   const [said, setSaid] = useState<string | null>(null)
+  /** How often what they sent has turned up in the document. It's then shown anew, and read from its top. */
+  const [landed, setLanded] = useState(0)
   const which = { id, version: view.version, key: part.key, seen: part.draft }
 
   // The answer can be lost on the way back, on a phone that slept, though the correction was made.
   if (sent && view.made.includes(sent.id) && text.trim() === sent.words) {
     setSent(null)
     setOpen(false)
+    setLanded(landed + 1)
   }
   useEffect(() => {
     if (open) return () => hold(null)
@@ -102,6 +105,7 @@ export function useCorrection(id: string, view: Written, part: Written['parts'][
     setText,
     missing,
     said,
+    landed,
     draft: part.draft,
     /** Words kept from another tab, which sending these would replace. */
     other: part.draft !== known && part.draft !== text.trim() ? part.draft : '',

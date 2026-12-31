@@ -106,7 +106,8 @@ for (const viewport of [
 
       await page.goBack()
       await expect(heading(page, 'Rosa’s bakery orders')).toBeVisible()
-      await expect.poll(() => scrolled(page)).toBeGreaterThan(200)
+      // Within 5 px of where they were.
+      await expect.poll(() => scrolled(page)).toBeCloseTo(before, -1)
       await expect(heading(page, 'Rosa’s bakery orders')).not.toBeFocused()
     })
 
@@ -117,14 +118,15 @@ for (const viewport of [
 
       const onward = page.getByRole('link', { name: 'Go to the invitation' })
       await onward.scrollIntoViewIfNeeded()
-      expect(await scrolled(page)).toBeGreaterThan(100)
+      const before = await scrolled(page)
+      expect(before).toBeGreaterThan(100)
       await onward.click()
       await expect(page).toHaveURL(/tab=setup/)
       await arrived(page, heading(page, seeded.name))
 
       await page.goBack()
       await expect(onward).toBeVisible()
-      await expect.poll(() => scrolled(page)).toBeGreaterThan(100)
+      await expect.poll(() => scrolled(page)).toBeCloseTo(before, -1)
     })
 
     test('the next step of a sign-in is read from its heading', async ({ page }) => {
@@ -136,8 +138,10 @@ for (const viewport of [
       await arrived(page, heading(page, 'Enter your six-digit code'))
       await page.getByRole('button', { name: 'Use a backup code' }).click()
       await arrived(page, heading(page, 'Enter a backup code'))
+      await expect(page.getByLabel('Code')).toHaveCount(1)
       await page.getByRole('button', { name: 'Use my authenticator app' }).click()
       await arrived(page, heading(page, 'Enter your six-digit code'))
+      await expect(page.getByLabel('Code')).toHaveCount(1)
 
       await page.goto('/owner/set-password')
       // Not the owner's, so nothing is sent, and the page says the same.

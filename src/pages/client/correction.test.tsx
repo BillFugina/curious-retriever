@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import superjson from 'superjson'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { startOver } from '@/lib/start-at-top'
 import { queryClient } from '@/lib/trpc'
 import { Interview } from '@/pages/client/interview'
 import { Review } from '@/pages/client/review'
@@ -42,6 +43,7 @@ type Sent = {
 describe('a correction the client is typing', () => {
   let box: HTMLElement
   let root: Root
+  const scrollTo = vi.fn()
   /** The document as the server has it, and what the server says no to. */
   let document_: ReturnType<typeof requirements>
   let refused: string[]
@@ -93,6 +95,8 @@ describe('a correction the client is typing', () => {
       if (step === 'client.fixPart') mine.draft = input.correction
       if (refused.includes(step)) return no('That didn’t work. Try again.')
       if (step === 'client.saveCorrection') mine.draft = input.draft.trim()
+      // Rewritten since it was on their screen, it stays unchecked.
+      if (step === 'client.checkPart' && mine.revision === input.revision) mine.checked = true
       if (step === 'client.orderChanges') mine.lines = input.lines
       if (step === 'client.fixPart') {
         document_.made = [...document_.made, input.sent]
@@ -113,6 +117,9 @@ describe('a correction the client is typing', () => {
     interview = { stage: 'finished', round: 1 }
     sent = []
     onTheWay = undefined
+    startOver()
+    scrollTo.mockClear()
+    vi.stubGlobal('scrollTo', scrollTo)
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     vi.stubGlobal('fetch', server)
     box = document.body.appendChild(document.createElement('div'))
@@ -151,7 +158,8 @@ describe('a correction the client is typing', () => {
     await act(async () => {
       found.click()
       // The answer has to come within the same act: React can lose an update that falls between two.
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      // The first time a heading is given the keyboard here takes about 10 ms by itself.
+      await new Promise((resolve) => setTimeout(resolve, 50))
     })
   }
   const shows = (words: string) => vi.waitFor(() => act(async () => expect(box.textContent).toContain(words)))
@@ -297,6 +305,41 @@ describe('a correction the client is typing', () => {
     expect(field()).toBeNull()
     expect(box.textContent).not.toContain('Failed to fetch')
     expect(button('Yes, that’s right')).toBeDefined()
+  })
+
+  const atTop = () => {
+    expect(scrollTo).toHaveBeenCalledWith(0, 0)
+    expect(document.activeElement).toBe(box.querySelector('h1'))
+  }
+
+  it('starts at the top when a lost answer turns out to have been made, after the form came back', async () => {
+    let arrive = () => {}
+    const read = new Promise<void>((resolve) => (arrive = resolve))
+    await visit()
+    await press('Something’s wrong or missing')
+    await type('Cakes too')
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    // The page can't be read again until the form is back.
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (!init?.body) await read
+      return server(url, init)
+    })
+    await press('Update this part')
+    expect(field().value).toBe('Cakes too')
+    scrollTo.mockClear()
+    await act(async () => arrive())
+    await shows('Now right.')
+    expect(field()).toBeNull()
+    atTop()
+  })
+
+  it('starts at the top when their yes met a part that had been rewritten', async () => {
+    await visit()
+    fixed(document_.parts[0]!)
+    scrollTo.mockClear()
+    await press('Yes, that’s right')
+    await shows('Now right.')
+    atTop()
   })
 
   it('keeps what was typed after a failed update, though another tab finished that one', async () => {

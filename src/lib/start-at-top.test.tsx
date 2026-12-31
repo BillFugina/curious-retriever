@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LoadProblem } from '@/components/load-problem'
 import { Screen } from '@/components/screen'
 import { startOver } from '@/lib/start-at-top'
 
@@ -70,6 +71,28 @@ describe('moving on to another screen', () => {
     box.click()
     await show('second')
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+  })
+
+  it('counts a load problem as a screen of its own, so the page after it starts at its top', async () => {
+    await act(async () => root.render(<LoadProblem error={new Error()} retry={() => {}} />))
+    await act(async () => root.render(<Screen title="One moment…" />))
+    await act(async () => root.render(<Screen title="the page" hint="words" />))
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+    expect(document.activeElement).toBe(heading())
+  })
+
+  it('stays put when a load problem shown inside a page is drawn again', async () => {
+    const page = () =>
+      act(async () =>
+        root.render(
+          <Screen place="tab" title="the project" hint="words">
+            <LoadProblem error={new Error()} retry={() => {}} />
+          </Screen>,
+        ),
+      )
+    await page()
+    await page()
+    expect(scrollTo).not.toHaveBeenCalled()
   })
 
   it('leaves them in a box they are typing in', async () => {

@@ -250,7 +250,7 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
 
   return (
     <Screen
-      place={`list ${confirmed}`}
+      place={`list ${confirmed}.${correction.landed}`}
       action={
         signedOff || (checked && !correction.open) ? (
           <SignOut />
