@@ -5,7 +5,7 @@ import { APP_LINES, CODE, PASTED, type AppSection, type AppSummary } from './app
 import { contentBlock, looksRight, seal, unseal } from './attachments.js'
 import { schema, type Db } from './db/client.js'
 import { LIMITS, type fileInput } from './inputs.js'
-import { alone, budgetOf, interviewRow, spend } from './interview.js'
+import { alone, budgetOf, interviewRow, spend } from './interview-store.js'
 import { ownProject, type Deps } from './projects.js'
 import { readRepo, RepoProblem } from './repo.js'
 import type { z } from 'zod'

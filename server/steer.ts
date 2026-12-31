@@ -5,7 +5,7 @@ import { progress, startingTopics, type Item, type Topic } from './agent/state.j
 import { unseal } from './attachments.js'
 import { schema } from './db/client.js'
 import { LIMITS, type questionInput, type settleInput } from './inputs.js'
-import { alone, interviewRow, loadState, saveState } from './interview.js'
+import { alone, interviewRow, loadState, saveState } from './interview-store.js'
 import { agentContext, ownProject, type Deps } from './projects.js'
 
 /** What the owner sees of an interview, and how they steer it. */
