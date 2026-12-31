@@ -1,7 +1,7 @@
 import { TRPCError } from '@trpc/server'
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, not, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, max, not, or, sql } from 'drizzle-orm'
 import { isRequired, type State } from './agent/state.js'
-import { schema } from './db/client.js'
+import { schema, together, type Db, type Write } from './db/client.js'
 import { agentContext, clientProject, type Deps } from './projects.js'
 import { addTrialSpend, monthSpentUsd, trialBudgetOf, trialMonthlyOf, trialOf } from './trial-store.js'
 
@@ -23,9 +23,10 @@ export type Project = Awaited<ReturnType<typeof clientProject>> & { trial?: bool
 export type Row = typeof interview.$inferSelect
 export type Session = typeof interviewSession.$inferSelect
 export type Exchange = typeof exchange.$inferSelect
+export type Context = Awaited<ReturnType<typeof agentContext>>
 
 /** Whether there is no money left for another call: the project's own, or for a trial, the month's for all trials. */
-export async function spentUp(deps: Deps, row: Row, trial: boolean) {
+export async function spentUp(deps: Deps, row: Row, trial?: boolean) {
   if (!trial) return row.costMicros >= budgetOf(deps) * 1e6
   return row.costMicros >= trialBudgetOf(deps.env) * 1e6 || (await monthSpentUsd(deps.db)) >= trialMonthlyOf(deps.env)
 }
@@ -35,6 +36,11 @@ export async function interviewRow(deps: Deps, projectId: string): Promise<Row |
   return row
 }
 
+/**
+ * The newest session, and the questions that still matter: the newest one,
+ * those set aside that are still waiting, and the answers to such questions
+ * that the interviewer hasn't read yet. In the order they were asked.
+ */
 export async function latest(deps: Deps, projectId: string) {
   const [session] = await deps.db
     .select()
@@ -42,13 +48,24 @@ export async function latest(deps: Deps, projectId: string) {
     .where(eq(interviewSession.projectId, projectId))
     .orderBy(desc(interviewSession.number))
     .limit(1)
-  const [asked] = await deps.db
-    .select()
+  const newest = deps.db
+    .select({ number: max(exchange.number) })
     .from(exchange)
     .where(eq(exchange.projectId, projectId))
-    .orderBy(desc(exchange.number))
-    .limit(1)
-  return { session, asked }
+  const isWaiting = and(isNotNull(exchange.setAsideAt), isNull(exchange.answer))
+  const found = await deps.db
+    .select()
+    .from(exchange)
+    .where(
+      and(eq(exchange.projectId, projectId), or(eq(exchange.number, newest), isWaiting, eq(exchange.late, 'unread'))),
+    )
+    .orderBy(asc(exchange.number))
+  return {
+    session,
+    asked: found.at(-1),
+    waiting: found.filter((e) => e.setAsideAt && e.answer === null),
+    unread: found.filter((e) => e.late === 'unread' && e.answer !== null),
+  }
 }
 
 export const theQuestion = (projectId: string, number: number) =>
@@ -61,14 +78,6 @@ export const theQuestions = (projectId: string, some: { number: number }[]) =>
       some.map((e) => e.number),
     ),
   )
-
-/** The questions the client set aside that are still waiting, in the order they were asked. */
-export const waitingAside = (deps: Deps, projectId: string) =>
-  deps.db
-    .select()
-    .from(exchange)
-    .where(and(eq(exchange.projectId, projectId), isNotNull(exchange.setAsideAt), isNull(exchange.answer)))
-    .orderBy(asc(exchange.number))
 
 export const filesFor = async (deps: Deps, projectId: string, some: { number: number }[]) =>
   some.length
@@ -107,21 +116,28 @@ export async function sentFiles(deps: Deps, projectId: string, answering?: numbe
   return sent.map((f) => f.name)
 }
 
-export async function loadState(deps: Deps, project: Project): Promise<State> {
-  const { topics: ownerTopics } = await agentContext(deps.db, project.id)
+/** The topics as they stand for an owner who has asked for these, and which of them that brought back. */
+export async function loadTopics(deps: Deps, projectId: string, ownerTopics: string[]) {
   const stored = await deps.db
     .select({ ref: interviewTopic.ref, title: interviewTopic.title, status: interviewTopic.status })
     .from(interviewTopic)
-    .where(eq(interviewTopic.projectId, project.id))
+    .where(eq(interviewTopic.projectId, projectId))
     .orderBy(asc(interviewTopic.position))
-  // The owner can ask for a topic after it was skipped. Then it's back, and the reason no longer holds.
   const back = new Set<string>()
   const topics = stored.map((t) => {
     const required = isRequired(t.title, ownerTopics)
+    // The owner can ask for a topic after it was skipped. Then it's back, and the reason no longer holds.
     if (!required || t.status !== 'skipped') return { ...t, required }
     back.add(t.ref)
     return { ...t, required, status: 'todo' as const }
   })
+  return { topics, back }
+}
+
+/** What is on record. It goes by the project's context, for whoever has loaded that already. */
+export async function loadState(deps: Deps, project: Project, context?: Context): Promise<State> {
+  const { topics: ownerTopics } = context ?? (await agentContext(deps.db, project.id))
+  const { topics, back } = await loadTopics(deps, project.id, ownerTopics)
   const rows = await deps.db
     .select({
       ref: interviewItem.ref,
@@ -134,67 +150,63 @@ export async function loadState(deps: Deps, project: Project): Promise<State> {
     .from(interviewItem)
     .where(eq(interviewItem.projectId, project.id))
     .orderBy(asc(interviewItem.position))
-  const items = rows.map((i) => (i.kind === 'skipped' && back.has(i.topicRef ?? '') ? { ...i, closed: true } : i))
+  const items = rows.map((i) => (i.kind === 'skipped' && back.has(i.topicRef) ? { ...i, closed: true } : i))
   return { clientName: project.clientName, projectName: project.name, topics, items }
 }
 
-/** The topics and records, to be stored along with something else in one statement. */
-export function stateWrites(deps: Deps, projectId: string, { topics, items }: State) {
-  const writes = []
+/** Puts it all on record, to be stored along with something else. */
+export function stateWrites(tx: Db, projectId: string, { topics, items, clientName, projectName }: State): Write[] {
+  const { project } = schema
+  const writes: Write[] = [
+    // Fills a name the owner left blank, and never replaces one.
+    tx
+      .update(project)
+      .set({
+        clientName: sql`coalesce(nullif(${project.clientName}, ''), ${clientName})`,
+        name: sql`coalesce(nullif(${project.name}, ''), ${projectName})`,
+      })
+      .where(eq(project.id, projectId)),
+  ]
   if (topics.length) {
     const rows = topics.map(({ ref, title, status }, position) => ({ ref, title, status, projectId, position }))
     writes.push(
-      deps.db.$with('topics').as(
-        deps.db
-          .insert(interviewTopic)
-          .values(rows)
-          .onConflictDoUpdate({
-            target: [interviewTopic.projectId, interviewTopic.ref],
-            set: { status: sql`excluded.status` },
-          })
-          .returning({ ref: interviewTopic.ref }),
-      ),
+      tx
+        .insert(interviewTopic)
+        .values(rows)
+        .onConflictDoUpdate({
+          target: [interviewTopic.projectId, interviewTopic.ref],
+          set: { status: sql`excluded.status` },
+        }),
     )
   }
   if (items.length) {
     writes.push(
-      deps.db.$with('items').as(
-        deps.db
-          .insert(interviewItem)
-          .values(items.map((i, position) => ({ ...i, projectId, position })))
-          .onConflictDoUpdate({
-            target: [interviewItem.projectId, interviewItem.ref],
-            set: { kind: sql`excluded.kind`, closed: sql`excluded.closed` },
-          })
-          .returning({ ref: interviewItem.ref }),
-      ),
+      tx
+        .insert(interviewItem)
+        .values(items.map((i, position) => ({ ...i, projectId, position })))
+        .onConflictDoUpdate({
+          target: [interviewItem.projectId, interviewItem.ref],
+          set: { kind: sql`excluded.kind`, closed: sql`excluded.closed` },
+        }),
     )
   }
   return writes
 }
 
-export async function saveState(deps: Deps, projectId: string, state: State) {
-  // Fills a name the owner left blank, and never replaces one.
-  const { project } = schema
-  await deps.db
-    .with(...stateWrites(deps, projectId, state))
-    .update(project)
-    .set({
-      clientName: sql`coalesce(nullif(${project.clientName}, ''), ${state.clientName})`,
-      name: sql`coalesce(nullif(${project.name}, ''), ${state.projectName})`,
-    })
-    .where(eq(project.id, projectId))
-}
+export const saveState = (deps: Deps, projectId: string, state: State) =>
+  together(deps.db, (tx) => stateWrites(tx, projectId, state))
 
 /** Runs `work` alone: a second call for the same project is turned away until this one ends. */
 export async function alone<T>(deps: Deps, projectId: string, work: (row: Row) => Promise<T>): Promise<T> {
-  await deps.db.insert(interview).values({ projectId }).onConflictDoNothing()
+  const busyUntil = new Date(Date.now() + BUSY_MS)
   const [row] = await deps.db
-    .update(interview)
-    .set({ busyUntil: new Date(Date.now() + BUSY_MS) })
-    .where(
-      and(eq(interview.projectId, projectId), or(isNull(interview.busyUntil), lt(interview.busyUntil, new Date()))),
-    )
+    .insert(interview)
+    .values({ projectId, busyUntil })
+    .onConflictDoUpdate({
+      target: interview.projectId,
+      set: { busyUntil },
+      setWhere: or(isNull(interview.busyUntil), lt(interview.busyUntil, new Date())),
+    })
     .returning()
   if (!row) throw new TRPCError({ code: 'CONFLICT', message: 'Still working on your last step. Give it a moment.' })
   try {

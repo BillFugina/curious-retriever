@@ -87,6 +87,14 @@ export function leaveFollowUpsOpen(state: State) {
   for (const item of waitingFollowUps(state)) item.kind = 'question'
 }
 
+/** For questions nobody could answer. Past the record limit too: dropped, the owner would never hear of them. */
+export function recordAsOpen(state: State, questions: { topicRef: string; question: string }[]) {
+  for (const { topicRef, question } of questions) {
+    const ref = `f${state.items.length + 1}`
+    state.items.push({ ref, topicRef, kind: 'question', text: question, priority: '', closed: false })
+  }
+}
+
 /** Every project covers these, whatever the owner adds. Together they're the quality bar. */
 export const STANDARD_TOPICS = [
   'The problem today, with real numbers',

@@ -27,6 +27,11 @@ interface TestDatabase {
   env: Env
   /** For a test that needs a connection of its own. */
   pool: pg.Pool
+  /**
+   * Calls `see` with every statement just before it is sent, until the test is over. When it throws, the statement
+   * isn't sent, as when the server is cut off there. The start and end of a transaction don't count.
+   */
+  watch: (see: (statement: string) => void) => void
 }
 
 /**
@@ -42,9 +47,14 @@ export function withDatabase(name: string, suite: (database: TestDatabase) => vo
   const url = throwaway('TEST_DATABASE_URL', ['test'])
   describe(name, () => {
     const pool = new pg.Pool({ connectionString: url })
-    const db = drizzle({ client: pool, schema }) as unknown as Db
+    let see: ((statement: string) => void) | undefined
+    const logQuery = (statement: string) => {
+      if (!/^(begin|commit|rollback)/.test(statement)) see?.(statement)
+    }
+    const db = drizzle({ client: pool, schema, logger: { logQuery } }) as unknown as Db
     beforeAll(() => migrate(drizzle({ client: pool }), { migrationsFolder: 'drizzle' }))
     beforeEach(async () => {
+      see = undefined
       await db.execute(sql.raw(`truncate ${emptied}`))
       await ensureAccounts(db, { OWNER_EMAIL: OWNER })
     })
@@ -52,6 +62,7 @@ export function withDatabase(name: string, suite: (database: TestDatabase) => vo
     suite({
       db,
       pool,
+      watch: (next) => (see = next),
       env: parseEnv({ DATABASE_URL: url, BETTER_AUTH_SECRET: 'x'.repeat(40), OWNER_EMAIL: OWNER }),
     })
   })

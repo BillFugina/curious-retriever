@@ -3,35 +3,45 @@ import { TRPCError } from '@trpc/server'
 import { and, asc, count, eq, isNull, sum } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { ProjectKind, ShownLine } from './app-summary.js'
-import { versionOf, type Pending } from './agent/engine.js'
+import type { Pending } from './agent/engine.js'
 import type { ModelMessage } from './agent/model.js'
-import { progress, startingTopics, TOPIC_LIMIT } from './agent/state.js'
+import { progress } from './agent/state.js'
 import { looksRight, seal } from './attachments.js'
-import { schema } from './db/client.js'
+import { schema, together } from './db/client.js'
 import { answerText, LIMITS, TEXT_TYPES, type answerInput, type fileInput, type keptInput } from './inputs.js'
 import {
   alone,
   filesFor,
   interviewRow,
   latest,
-  loadState,
+  loadTopics,
   refuse,
   spentUp,
   theQuestion,
-  waitingAside,
   type Exchange,
   type Project,
   type Row,
   type Session,
 } from './interview-store.js'
-import { CLOSING, end, recordAsOpen, settled, systemFor, takeTurn, wrapUp, type Said } from './interview-turn.js'
-import { agentContext, checkedApp, clientProject, type Deps } from './projects.js'
-import { TRIAL_ANSWER_LIMIT, TRIAL_QUESTIONS, TRIAL_TOPICS } from './trial-limits.js'
+import {
+  CLOSING,
+  end,
+  leaveQuestionOpen,
+  load,
+  settled,
+  takeTurn,
+  versionFor,
+  wrapUp,
+  type Here,
+  type Said,
+} from './interview-turn.js'
+import { checkedApp, clientProject, topicsWanted, type Deps } from './projects.js'
+import { TRIAL_ANSWER_LIMIT, TRIAL_QUESTIONS } from './trial-limits.js'
 import { trialOf } from './trial-store.js'
 
 /** The interview as the client drives it: start, answer, leave, come back, finish. */
 
-const { interview, interviewSession, interviewMessage, interviewTopic, exchange, attachment } = schema
+const { interview, interviewSession, interviewMessage, exchange, attachment } = schema
 
 /** After this long, coming back starts a new session, with a recap. */
 export const IDLE_MS = 4 * 60 * 60 * 1000
@@ -98,11 +108,11 @@ const isOpen = (asked: Exchange) => asked.answer === null && !asked.setAsideAt
  * else. It is worked out rather than counted, so no change can forget to.
  */
 async function standing(deps: Deps, projectId: string, row: Row) {
-  const { session, asked } = await latest(deps, projectId)
+  const found = await latest(deps, projectId)
+  const { session, asked, waiting } = found
   const old = row.reopenedAt && session && session.startedAt < row.reopenedAt
   const theirs = asked && isOpen(asked) && asked.sessionId === session?.id && !old && !row.ending
   const current = theirs ? asked : undefined
-  const waiting = await waitingAside(deps, projectId)
   const open = current ? [current, ...waiting] : waiting
   const files = await filesFor(deps, projectId, open)
   const shown = open.map((q) => [
@@ -117,7 +127,7 @@ async function standing(deps: Deps, projectId: string, row: Row) {
     .update(JSON.stringify([row.status, row.round, row.ending, shown]))
     .digest('hex')
     .slice(0, 16)
-  return { session, current, waiting, open, files, revision }
+  return { ...found, current, open, files, revision }
 }
 
 export async function view(deps: Deps, clientId: string, projectId: string): Promise<View> {
@@ -149,9 +159,9 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
   if (spent && !back && !row.ending) return { ...names, stage: 'budget', revision }
   if (!session) return intro()
   // One that is ending with nothing waiting was cut short, and coming back ends it.
-  const asked = back ? waiting.shift() : current
+  const asked = back ? waiting[0] : current
   if (!asked || !fresh(session)) return { ...names, stage: 'paused', revision }
-  const state = await loadState(deps, project)
+  const { topics } = await loadTopics(deps, projectId, await topicsWanted(deps.db, projectId))
   const shown = ({ number, question, why, choices, draft, choice, late }: Exchange): Asked => ({
     number,
     question,
@@ -171,9 +181,9 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
     // A trial counts questions, since that is what it has a set number of.
     progress: trial
       ? { done: asked.number - 1, total: TRIAL_QUESTIONS, current: '' }
-      : progress(state.topics, asked.topicRef),
+      : progress(topics, asked.topicRef),
     back,
-    setAside: waiting.map(shown),
+    setAside: waiting.filter((q) => q !== asked).map(shown),
   }
 }
 
@@ -185,31 +195,6 @@ export async function view(deps: Deps, clientId: string, projectId: string): Pro
 function onlyAsideLeft(row: Row, trial: boolean, spent: boolean, waiting: unknown[]): Row['ending'] {
   if (!waiting.length) return ''
   return row.ending || (trial && spent ? 'stopped' : '')
-}
-
-/** The first time, the whole list. Later, any topic the owner has added since. */
-async function addOwnersTopics(deps: Deps, projectId: string, trial: boolean, kind: ProjectKind) {
-  const { topics } = await agentContext(deps.db, projectId)
-  const existing = await deps.db
-    .select({ title: interviewTopic.title })
-    .from(interviewTopic)
-    .where(eq(interviewTopic.projectId, projectId))
-  const have = new Set(existing.map((t) => t.title))
-  const added = existing.length
-    ? topics
-        .filter((title) => !have.has(title))
-        .slice(0, TOPIC_LIMIT - existing.length)
-        .map((title, i) => ({ ref: `t${existing.length + i + 1}`, title, status: 'todo' as const }))
-    : trial
-      ? TRIAL_TOPICS.map((title, i) => ({ ref: `t${i + 1}`, title, status: 'todo' as const }))
-      : startingTopics(topics, kind)
-  if (!added.length) return
-  await deps.db
-    .insert(interviewTopic)
-    .values(
-      added.map(({ ref, title, status }, i) => ({ ref, title, status, projectId, position: existing.length + i })),
-    )
-    .onConflictDoNothing()
 }
 
 /** A step that wasn't taken. The page keeps what was typed, and looks again. */
@@ -224,8 +209,6 @@ async function theirProject(deps: Deps, clientId: string, projectId: string): Pr
   return { ...project, trial: Boolean(await trialOf(deps.db, projectId)) }
 }
 
-type Here = Awaited<ReturnType<typeof standing>> & { project: Project; row: Row }
-
 /**
  * The one way the client changes anything, apart from starting: alone, and only
  * from a page that shows where things stand. From any other, nothing is done.
@@ -235,7 +218,7 @@ async function fromPage(
   clientId: string,
   projectId: string,
   revision: string,
-  work: (here: Here) => Promise<unknown>,
+  work: (here: Here & Awaited<ReturnType<typeof standing>>) => Promise<unknown>,
 ) {
   const project = await theirProject(deps, clientId, projectId)
   await alone(deps, projectId, async (row) => {
@@ -252,21 +235,15 @@ function withModel(deps: Deps) {
   return { ...deps, model }
 }
 
-/** Before anything that can lead to a turn. Whether there is no money for one. */
-async function beforeTurn(deps: Deps, project: Project, row: Row) {
-  const trial = Boolean(project.trial)
-  await addOwnersTopics(deps, project.id, trial, project.kind)
-  return spentUp(deps, row, trial)
-}
-
 /** Opens the first session, or a new one for someone coming back. It only shows where things stand, so any page can. */
 export async function start(anyDeps: Deps, clientId: string, projectId: string) {
   const deps = withModel(anyDeps)
   const project = await theirProject(deps, clientId, projectId)
   await alone(deps, projectId, async (row) => {
     if (row.status === 'finished') return
-    const spent = await beforeTurn(deps, project, row)
-    const { session, current, waiting, files } = await standing(deps, projectId, row)
+    const spent = await spentUp(deps, row, project.trial)
+    const now = await standing(deps, projectId, row)
+    const { session, current, waiting, files } = now
     const again = () =>
       deps.db
         .update(interviewSession)
@@ -280,9 +257,8 @@ export async function start(anyDeps: Deps, clientId: string, projectId: string) 
     if (row.ending) return wrapUp(deps, project, row, spent, true)
     if (spent) return
     // Already at a question, under the same instructions: nothing to do.
-    const context = await agentContext(deps.db, projectId)
-    const version = versionOf(deps.model, context, systemFor(project))
-    if (current && fresh(session!) && session!.version === version) return
+    const here = await load(deps, { ...now, project, row })
+    if (current && fresh(session!) && session!.version === versionFor(deps.model, here)) return
     // Something typed or attached belongs to the question it was for, so that one comes back as it was.
     // In a trial it always does, so leaving and coming back doesn't use up a question.
     const begun = current && (current.draft || current.choice || files.some((f) => f.number === current.number))
@@ -290,7 +266,7 @@ export async function start(anyDeps: Deps, clientId: string, projectId: string) 
       await again()
       return
     }
-    await takeTurn(deps, project)
+    await takeTurn(deps, here)
   })
   return view(deps, clientId, projectId)
 }
@@ -315,7 +291,8 @@ export function answer(
   { question: number, skipped }: z.infer<typeof answerInput>,
 ) {
   const deps = withModel(anyDeps)
-  return fromPage(deps, clientId, projectId, revision, async ({ project, row, session, open, files }) => {
+  return fromPage(deps, clientId, projectId, revision, async (now) => {
+    const { project, row, session, open, files } = now
     const question = open.find((q) => q.number === number)
     // It is set aside already, or was never asked.
     if (!session || !question || (skipped && question.setAsideAt)) throw outOfDate()
@@ -324,7 +301,7 @@ export function answer(
     if (!skipped && project.trial && text.length > TRIAL_ANSWER_LIMIT) {
       throw refuse(`Keep it under ${TRIAL_ANSWER_LIMIT} characters.`)
     }
-    const spent = await beforeTurn(deps, project, row)
+    const spent = await spentUp(deps, row, project.trial)
     const said: Said = skipped
       ? { answer: null }
       : { answer: text, files: files.filter((f) => f.number === question.number) }
@@ -340,17 +317,11 @@ export function answer(
     // The last question of a trial needs no next one, so this is kept without a call.
     if (project.trial && question.number >= TRIAL_QUESTIONS) {
       const ending = { ending: 'covered' as const, closing: TRIAL_CLOSING }
-      const over = deps.db
-        .$with('over')
-        .as(
-          deps.db
-            .update(interview)
-            .set(ending)
-            .where(eq(interview.projectId, projectId))
-            .returning({ projectId: interview.projectId }),
-        )
-      // One statement: with the last question gone and no end in sight, it would ask a ninth.
-      await deps.db.with(over).update(exchange).set(settled(said.answer)).where(theQuestion(projectId, question.number))
+      // Together: with the last question gone and no end in sight, it would ask a ninth.
+      await together(deps.db, (tx) => [
+        tx.update(exchange).set(settled(said.answer)).where(theQuestion(projectId, question.number)),
+        tx.update(interview).set(ending).where(eq(interview.projectId, projectId)),
+      ])
       return wrapUp(deps, project, { ...row, ...ending }, spent)
     }
     const settle = () =>
@@ -369,18 +340,18 @@ export function answer(
     const history = rows.map((r) => r.payload as ModelMessage)
     const pending = session.pending as (Pending & { number: number }) | null
 
-    const context = await agentContext(deps.db, projectId)
+    const here = await load(deps, now)
     // Carry on in the same session only if its history can take this answer.
     const carryOn =
       fresh(session) &&
-      session.version === versionOf(deps.model, context, systemFor(project)) &&
+      session.version === versionFor(deps.model, here) &&
       session.answers < SESSION_ANSWERS &&
       pending?.number === question.number &&
       endsAsking(history, pending.askId)
 
     const { askId, results } = pending ?? { askId: '', results: [] }
     try {
-      await takeTurn(deps, project, said, carryOn ? { session, history, pending: { askId, results } } : undefined)
+      await takeTurn(deps, here, said, carryOn ? { session, history, pending: { askId, results } } : undefined)
     } catch (error) {
       // A trial whose money went on that sums up what it has, and this is part of it.
       if (!project.trial || !(await spentUp(deps, (await interviewRow(deps, projectId))!, true))) throw error
@@ -401,12 +372,12 @@ function endsAsking(history: ModelMessage[], askId: string) {
  */
 export function leaveOpen(anyDeps: Deps, clientId: string, projectId: string, revision: string, number: number) {
   const deps = withModel(anyDeps)
-  return fromPage(deps, clientId, projectId, revision, async ({ project, row, waiting }) => {
+  return fromPage(deps, clientId, projectId, revision, async (here) => {
+    const { project, row, waiting } = here
     const question = waiting.find((q) => q.number === number)
     if (!question) throw outOfDate()
-    const spent = await beforeTurn(deps, project, row)
-    await recordAsOpen(deps, project, [question])
-    await wrapUp(deps, project, row, spent)
+    await leaveQuestionOpen(deps, here, question)
+    await wrapUp(deps, project, row, await spentUp(deps, row, project.trial))
   })
 }
 
@@ -422,7 +393,7 @@ export function pause(deps: Deps, clientId: string, projectId: string, revision:
 
 /** The client says they're done. What wasn't covered stays open. No model call, so it always works. */
 export function finish(deps: Deps, clientId: string, projectId: string, revision: string) {
-  return fromPage(deps, clientId, projectId, revision, ({ project }) => end(deps, project, CLOSING))
+  return fromPage(deps, clientId, projectId, revision, (here) => end(deps, here, CLOSING))
 }
 
 export async function attach(

@@ -35,14 +35,10 @@ function exchanges(deps: Deps, projectId: string) {
 async function load(deps: Deps, ownerId: string, projectId: string) {
   const project = await ownProject(deps.db, ownerId, projectId)
   const row = await interviewRow(deps, projectId)
-  const { topics: ownerTopics } = await agentContext(deps.db, projectId)
-  const state = await loadState(deps, {
-    id: project.id,
-    name: project.name,
-    kind: project.kind,
-    clientName: project.clientName,
-    ownerName: '',
-  })
+  const context = await agentContext(deps.db, projectId)
+  const ownerTopics = context.topics
+  const { id, name, kind, clientName } = project
+  const state = await loadState(deps, { id, name, kind, clientName, ownerName: '' }, context)
   // Before the start this is the list the interview will begin with.
   const stored: Topic[] = state.topics.length ? state.topics : startingTopics(ownerTopics, project.kind)
   const have = new Set(stored.map((t) => t.title))

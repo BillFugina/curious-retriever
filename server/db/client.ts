@@ -1,5 +1,6 @@
 import { neon } from '@neondatabase/serverless'
-import { drizzle as drizzleNeonHttp } from 'drizzle-orm/neon-http'
+import type { BatchItem } from 'drizzle-orm/batch'
+import { drizzle as drizzleNeonHttp, type NeonHttpDatabase } from 'drizzle-orm/neon-http'
 import { drizzle as drizzleNodePg } from 'drizzle-orm/node-postgres'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import pg from 'pg'
@@ -13,6 +14,23 @@ export function createDb(url: string): Db {
     return drizzleNeonHttp({ client: neon(url), schema }) as unknown as Db
   }
   return drizzleNodePg({ client: new pg.Pool({ connectionString: url, max: 5 }), schema }) as unknown as Db
+}
+
+export type Write = BatchItem<'pg'>
+
+/**
+ * Stores several writes together or not at all. They are all made up first:
+ * Neon's HTTP driver sends a transaction as one request, so none can depend on
+ * what another one returns.
+ */
+export async function together(db: Db, writes: (tx: Db) => Write[]): Promise<void> {
+  if ('batch' in db) {
+    await (db as unknown as NeonHttpDatabase<typeof schema>).batch(writes(db) as [Write, ...Write[]])
+  } else {
+    await db.transaction(async (tx) => {
+      for (const write of writes(tx)) await write
+    })
+  }
 }
 
 let cached: Db | undefined

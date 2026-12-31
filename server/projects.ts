@@ -310,19 +310,27 @@ export function clientProjects(db: Db, clientId: string) {
     .orderBy(desc(project.invitedAt))
 }
 
+/** For the client who opens it, which is noted as when they were last seen. */
 export async function clientProject(db: Db, clientId: string, id: string) {
-  const [found] = await db
-    .select(forClient)
-    .from(project)
-    .innerJoin(user, eq(user.id, project.ownerId))
-    .where(and(eq(project.id, id), theirs(clientId)))
-  if (!found) throw notFound()
   const now = new Date()
-  await db
+  const [found] = await db
     .update(project)
     .set({ clientSeenAt: now, openedAt: sql`coalesce(${project.openedAt}, ${now.toISOString()}::timestamptz)` })
-    .where(eq(project.id, id))
+    .from(user)
+    .where(and(eq(project.id, id), theirs(clientId), eq(user.id, project.ownerId)))
+    .returning(forClient)
+  if (!found) throw notFound()
   return found
+}
+
+/** The topics the owner asked for. */
+export async function topicsWanted(db: Db, id: string) {
+  const found = await db
+    .select({ text: projectTopic.text })
+    .from(projectTopic)
+    .where(eq(projectTopic.projectId, id))
+    .orderBy(asc(projectTopic.createdAt))
+  return found.map((t) => t.text)
 }
 
 /**
@@ -343,11 +351,7 @@ export async function agentContext(db: Db, id: string) {
     .from(projectNote)
     .where(and(eq(projectNote.projectId, id), eq(projectNote.private, false)))
     .orderBy(asc(projectNote.createdAt))
-  const topics = await db
-    .select({ text: projectTopic.text })
-    .from(projectTopic)
-    .where(eq(projectTopic.projectId, id))
-    .orderBy(asc(projectTopic.createdAt))
+  const topics = await topicsWanted(db, id)
   // The owner's questions are here so that adding or removing one opens a new session.
   const questions = await db
     .select({ id: ownerQuestion.id, text: ownerQuestion.text, topic: ownerQuestion.topic })
@@ -364,7 +368,7 @@ export async function agentContext(db: Db, id: string) {
     ...found,
     ...(app && { app }),
     notes,
-    topics: topics.map((t) => t.text),
+    topics,
     ...(questions.length > 0 && { questions }),
     ...(answers.length > 0 && { answers: answers.map((a) => a.id) }),
   }
