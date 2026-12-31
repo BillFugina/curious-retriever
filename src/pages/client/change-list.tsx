@@ -233,14 +233,18 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
   const listed = (changed: Line[]) =>
     JSON.stringify(view.parts.map((p) => wording(p.key === 'changes' ? changed : p.lines)))
   const says = listed(lines)
-  /** What they're reading, and how often it was rewritten or confirmed under them: each is read from its top. */
-  const [read, setRead] = useState({ says, checked, times: 0 })
+  /**
+   * What they've seen it say, more than once while a move of theirs may or may not be saved, and how often it was
+   * rewritten or confirmed under them. Each of those is read from its top.
+   */
+  const [read, setRead] = useState({ seen: [says], checked, times: 0 })
   // By whoever, but not while a form is open. Moving an item, which unconfirms the list, is their own doing.
-  if (!correction.open && (says !== read.says || checked !== read.checked)) {
-    const news = says !== read.says || checked
-    setRead({ says, checked, times: read.times + Number(news) })
-    // Or a button that is drawn anew would take the keyboard again.
-    if (news) correction.forget()
+  if (!correction.open) {
+    if (!read.seen.includes(says) || (checked && !read.checked)) {
+      setRead({ seen: [says], checked, times: read.times + 1 })
+      // Or a button that is drawn anew would take the keyboard again.
+      correction.forget()
+    } else if (checked !== read.checked) setRead({ ...read, checked })
   }
 
   // What went wrong before it is over, and would hide what goes wrong with this.
@@ -253,10 +257,14 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
     setSaid(`Moved to number ${to + 1}.`)
     check.reset()
     const next = arrayMove(lines, from, to)
-    // Unless something else has changed it too, this is nothing new to them. Nor is its going back.
-    if (says === read.says) setRead({ ...read, says: listed(next) })
+    // Unless something else has changed it too, this is nothing new to them.
+    if (read.seen.includes(says)) setRead({ ...read, seen: [...read.seen, listed(next)] })
     correction.reordered(next)
-    order.mutate({ id, version: view.version, lines: next }, { onError: () => setRead((now) => ({ ...now, says })) })
+    order.mutate(
+      { id, version: view.version, lines: next },
+      // Saved, so an order from before it would now be another window's.
+      { onSuccess: () => setRead((now) => ({ ...now, seen: [listed(next)] })) },
+    )
   }
 
   if (correction.underWay) {
@@ -301,7 +309,8 @@ export function ChangeList({ id, view, hold, leave }: { id: string; view: Writte
           // The button they closed the form with is gone, so the keyboard goes on from here.
           <Fixed lines={lines} focus={correction.said !== null} />
         ) : (
-          <Ranked lines={lines} move={move} />
+          // Drawn anew with the rest, so the keyboard doesn’t stay on a handle.
+          <Ranked key={read.times} lines={lines} move={move} />
         )}
         <p role="status" className="sr-only">
           {said}

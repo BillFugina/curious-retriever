@@ -496,10 +496,31 @@ describe('a correction the client is typing', () => {
     atTop()
   })
 
+  it('leaves a list where it is when a move is saved but the answer gets lost', async () => {
+    list()
+    await visit()
+    scrollTo.mockClear()
+    onTheWay = () => Promise.reject(new TypeError('Failed to fetch'))
+    await moveDown()
+    await shows('Failed to fetch')
+    await shows('Yes, that’s my list')
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('starts a list at its top when another window undoes a move of theirs', async () => {
+    list()
+    await visit()
+    await moveDown()
+    document_.parts[0]!.lines.reverse()
+    await heard()
+    atTop()
+  })
+
   it('starts a list at its top when another window confirms it', async () => {
     list()
     document_.parts[0]!.checked = false
     await visit()
+    box.querySelector<HTMLElement>('[aria-label^="Move number 1"]')!.focus()
     document_.parts[0]!.checked = true
     await heard()
     await shows('You’ve confirmed your list')

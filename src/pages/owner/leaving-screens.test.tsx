@@ -8,6 +8,7 @@ import { startOver } from '@/lib/start-at-top'
 import { queryClient, trpc } from '@/lib/trpc'
 import { Answer } from '@/pages/owner/answer'
 import { Ask } from '@/pages/owner/ask'
+import { Example } from '@/pages/example'
 import { Home } from '@/pages/home'
 import { Connect } from '@/pages/connect'
 import { Project } from '@/pages/owner/project'
@@ -65,6 +66,7 @@ describe('leaving an owner’s screen that opens at its top', () => {
     const router = createBrowserRouter([
       { path: '/', element: <Home /> },
       { path: '/connect', element: <Connect /> },
+      { path: '/example', element: <Example /> },
       { path: '/projects/:id', element: <Project /> },
       { path: '/projects/:id/ask', element: <Ask /> },
       { path: '/projects/:id/answer/:ref', element: <Answer /> },
@@ -78,6 +80,9 @@ describe('leaving an owner’s screen that opens at its top', () => {
     )
     return (to: string) => act(async () => router.navigate(to))
   }
+
+  const press = (name: string) =>
+    act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === name)!.click())
 
   it.each([
     ['a topic', `/projects/${id}?tab=interview&topic=t1`, 'The problem today'],
@@ -150,14 +155,18 @@ describe('leaving an owner’s screen that opens at its top', () => {
     revision: 1,
   }
   const theApp = () => trpc.owner.app.queryKey({ id })
-  const press = (name: string) =>
-    act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === name)!.click())
   /** A step keeps the project's heading, so it's read from its own. */
   const atStep = (title: string) => {
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
     expect(document.activeElement?.textContent).toBe(title)
     scrollTo.mockClear()
   }
+
+  it('starts another tab of the example at its top', async () => {
+    await open('/example')
+    await press('The document')
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0)
+  })
 
   it('starts each step of “The app” tab at its top, under that step’s heading', async () => {
     queryClient.setQueryData(trpc.owner.project.queryKey({ id }), {

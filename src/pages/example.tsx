@@ -19,7 +19,7 @@ export function Example() {
 
   return (
     <Screen
-      place="example"
+      place={`example ${tab}`}
       title="Rosa’s bakery orders"
       hint="An invented client. Read the interview, or what came out of it."
       above={
