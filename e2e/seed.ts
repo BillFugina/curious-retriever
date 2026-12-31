@@ -153,6 +153,13 @@ async function written(c: Connection, seeded: Seeded, checked: number) {
   }
 }
 
+/** Lets a stranger try the app, which puts the link to it on the public pages. */
+export const openTrials = () =>
+  using(async (c) => {
+    const owner = await c.callerFor(OWNER.email)
+    await owner.owner.setTrialsOpen({ open: true })
+  })
+
 /** Invited, and not opened yet. */
 export const newInvitation = () => using(async (c) => invite(c, await project(c, 'Tool library')))
 
