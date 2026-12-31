@@ -6,6 +6,7 @@ import type { Email } from '../server/email/email.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
 import { OWNER, withDatabase } from './database.js'
+import { upToDate } from './page.js'
 import { ask, call, reply, scripted } from './scripted.js'
 
 const BOB = 'bob@example.com'
@@ -23,7 +24,7 @@ withDatabase('the owner’s view of an interview', ({ db, env }) => {
       twoFactorEnabled: row!.role === 'owner',
       signedInAt: new Date(),
     }
-    return createCallerFactory(appRouter)({ user, deps: { db, env, email, model: script.model } })
+    return upToDate(createCallerFactory(appRouter)({ user, deps: { db, env, email, model: script.model } }))
   }
 
   const invited = async () => {
@@ -212,7 +213,7 @@ withDatabase('the owner’s view of an interview', ({ db, env }) => {
     script.say(reply([ask('Who answers?')]))
     await answer(setup, 1, 'Here is a blank slip')
     await bob.client.attach({ id, question: 2, file: { name: 'unsent.csv', type: 'text/csv', data } })
-    await bob.client.pause({ id, question: 2, draft: 'half a thought' })
+    await bob.client.pause({ id, typed: { question: 2, draft: 'half a thought' } })
 
     const transcript = await owner.owner.transcript({ id })
     expect(transcript.answered).toBe(1)

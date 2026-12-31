@@ -9,6 +9,7 @@ import { LIMITS } from '../server/inputs.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
 import { OWNER, withDatabase } from './database.js'
+import { upToDate } from './page.js'
 import { ask, call, reply, scripted } from './scripted.js'
 import { download } from './tar.js'
 
@@ -210,7 +211,7 @@ withDatabase('changes to an app that exists', ({ db, env }) => {
       twoFactorEnabled: false,
       signedInAt: new Date(),
     }
-    return createCallerFactory(appRouter)({ user, deps: { db, env, email, model: script.model } }).client
+    return upToDate(createCallerFactory(appRouter)({ user, deps: { db, env, email, model: script.model } })).client
   }
 
   /** A checked summary, with Rosa invited to it. */

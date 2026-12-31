@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import type { z } from 'zod'
 import { useState, type ChangeEvent, type ComponentProps, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useParams } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
@@ -8,8 +9,9 @@ import { SignOut } from '@/components/sign-out'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { ACCEPTED_FILES, readPicked } from '@/lib/read-file'
-import { newer, why } from '@/lib/steps'
+import { newer } from '@/lib/steps'
 import { api, trpc } from '@/lib/trpc'
+import { at, isOutOfDate, problemWith, revisionOf, show, useOutOfDate, useStep } from '@/pages/client/interview-step'
 import { Review } from '@/pages/client/review'
 import {
   howMany,
@@ -23,21 +25,8 @@ import {
 } from '@/pages/client/set-aside'
 import { TrialSummary } from '@/pages/client/trial-summary'
 import { APP_SECTIONS, type ShownLine } from '../../../server/app-summary'
-import { LIMITS } from '../../../server/inputs'
+import { LIMITS, type fileInput } from '../../../server/inputs'
 import { TRIAL_ANSWER_LIMIT, TRIAL_QUESTIONS } from '../../../server/trial-limits'
-
-/**
- * Every step returns where the interview now stands, so the page just shows it.
- * They go one at a time, so words saved on the way elsewhere can't land after
- * newer ones. Without a connection they fail at once, rather than seem under way.
- */
-function useStep(id: string) {
-  const queries = useQueryClient()
-  const onSuccess = (view: View) => void queries.setQueryData(trpc.client.interview.queryKey({ id }), view)
-  // After a failure the server may have moved on anyway, so ask again. Not waited for: that can take a while too.
-  const onError = () => void queries.invalidateQueries(trpc.client.interview.queryFilter({ id }))
-  return { onSuccess, onError, scope: { id: `interview-${id}` }, networkMode: 'always' as const }
-}
 
 /** The client's own space. */
 export function Interview() {
@@ -68,15 +57,19 @@ function Stage({ id, view: now }: { id: string; view: View }) {
   const step = useStep(id)
   // Here, above every stage, so what they typed outlives a change of stage.
   const typed = useTyped(id, view)
+  const outOfDate = useOutOfDate(id)
   const start = useMutation({
     ...step,
     mutationFn: async () => {
-      // Typed before the page noticed the break: with it kept, the same question comes back.
-      await typed.save()
+      // Typed before the page noticed the break: with it kept, the same question comes back. If the page is out of
+      // date, this still shows them where things stand, and any words with nowhere to go.
+      await typed.save().catch((error) => {
+        if (!isOutOfDate(error)) throw error
+      })
       return api.client.start.mutate({ id })
     },
   })
-  const finish = useMutation(trpc.client.finish.mutationOptions(step))
+  const finish = useMutation({ ...step, mutationFn: () => api.client.finish.mutate(at(id)) })
   const { clientName, projectName, ownerName } = view
   const changes = view.kind === 'changes'
   const about = projectName || (changes ? 'your app' : 'your software project')
@@ -115,8 +108,8 @@ function Stage({ id, view: now }: { id: string; view: View }) {
         hint="Your answers are saved."
         action={<SignOut />}
       >
-        <ErrorNote message={why(finish.error)} />
-        <Button disabled={finish.isPending} onClick={() => finish.mutate({ id, setAside: [] })}>
+        <ErrorNote message={outOfDate ?? problemWith(finish.error)} />
+        <Button disabled={finish.isPending} onClick={() => finish.mutate()}>
           {finish.isPending ? 'Writing it up…' : 'See what we heard'}
         </Button>
       </Screen>
@@ -141,7 +134,7 @@ function Stage({ id, view: now }: { id: string; view: View }) {
         hint={`About ${TRIAL_QUESTIONS} questions. The first asks what your idea is.`}
         action={<SignOut />}
       >
-        <ErrorNote message={why(start.error)} />
+        <ErrorNote message={outOfDate ?? problemWith(start.error)} />
         <Button onClick={() => start.mutate()}>{start.isError ? 'Try again' : 'Start'}</Button>
       </Screen>
     )
@@ -185,7 +178,7 @@ function Stage({ id, view: now }: { id: string; view: View }) {
           <li>Please don’t type passwords, ID numbers, bank or card details, or anyone’s private records.</li>
         </ul>
       )}
-      <ErrorNote message={why(start.error)} />
+      <ErrorNote message={outOfDate ?? problemWith(start.error)} />
       <Button onClick={() => start.mutate()}>{start.isError ? 'Try again' : first ? 'Start' : 'Continue'}</Button>
     </Screen>
   )
@@ -308,15 +301,14 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
     ...step,
     // The question on screen, so a failure is forgotten once they are past it.
     mutationFn: (_: number) => typed.save(),
-    onSuccess: (next) => next && step.onSuccess(next),
+    // It has shown them already.
+    onSuccess: undefined,
   })
   const pause = useMutation({
     ...step,
     mutationFn: async () => {
-      const kept = await typed.save()
-      // Some of it had nowhere to go. They see that first, and can still leave.
-      if (kept && typed.missed(kept)) return kept
-      return api.client.pause.mutate({ id, question: view.number })
+      await typed.save()
+      return api.client.pause.mutate(at(id))
     },
     onSuccess: (next) => {
       if (next.stage !== 'question') typed.clear()
@@ -342,11 +334,12 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
       Save and exit
     </Button>
   )
+  const outOfDate = useOutOfDate(id)
+  const unkept = keep.variables === view.number && typed.unsaved && problemWith(keep.error)
   const problem =
-    why(pause.error) ??
-    (keep.error && keep.variables === view.number && typed.unsaved
-      ? `What you typed isn’t saved yet, but it’s still here. ${why(keep.error)}`
-      : undefined)
+    outOfDate ??
+    problemWith(pause.error) ??
+    (unkept ? `What you typed isn’t saved yet, but it’s still here. ${unkept}` : undefined)
 
   // They asked to stop, so going through these is up to them.
   if (back === 'stopped' && !finishing) {
@@ -382,7 +375,7 @@ function Questions({ id, view, typed }: { id: string; view: Question; typed: Typ
         action={exit}
       >
         <ErrorNote message={problem} />
-        <Finish id={id} view={view} />
+        <Finish id={id} />
         <Button variant="link" onClick={() => setFinishing(false)}>
           Keep going with the questions
         </Button>
@@ -445,18 +438,32 @@ function Asking({
       step.onSuccess(next)
     },
   }
-  type Sending = Parameters<typeof api.client.answer.mutate>[0]
+  type Sending = { draft: string; choice: string; skipped: boolean }
   /** The last one the server said it had stored. */
   const [stored, setStored] = useState<Sending>()
   const answer = useMutation({
     ...settled,
-    mutationFn: async (input: Sending) => {
-      // Stored first, so it can be called saved through the long part. Without that, it goes all the same.
-      if (!input.answer.skipped && (await api.client.save.mutate(input).catch(() => false))) setStored(input)
-      return api.client.answer.mutate(input)
+    mutationFn: async (sending: Sending) => {
+      // Stored first, so it can be called saved through the long part. What is stored is then what is sent.
+      const kept = await typed.keep(number, sending)
+      setStored(sending)
+      try {
+        return await api.client.answer.mutate({
+          id,
+          revision: revisionOf(kept),
+          question: number,
+          skipped: sending.skipped,
+        })
+      } catch (error) {
+        show(id, kept)
+        throw error
+      }
     },
   })
-  const leaveOpen = useMutation(trpc.client.leaveOpen.mutationOptions(settled))
+  const leaveOpen = useMutation({
+    ...settled,
+    mutationFn: () => api.client.leaveOpen.mutate({ ...at(id), question: number }),
+  })
   const [missing, setMissing] = useState(false)
   const [sure, setSure] = useState(false)
   const limit = view.trial ? TRIAL_ANSWER_LIMIT : LIMITS.answer
@@ -470,20 +477,21 @@ function Asking({
   const send = (skipped: boolean) => {
     if (!skipped && !choice && !text.trim()) return setMissing(true)
     setMissing(false)
-    answer.mutate({ id, answer: { question: number, text, choice, skipped, files: asked.files.map((f) => f.id) } })
+    answer.mutate({ draft: text, choice, skipped })
   }
   /** Here or as last saved. */
   const somethingHere = choice || text || asked.choice || asked.draft || asked.files.length > 0
   const giveUp = () => {
-    typed.drop(number)
-    leaveOpen.mutate({ id, question: number, sure })
+    typed.letGo(number)
+    leaveOpen.mutate()
   }
   const submit = (event: FormEvent) => {
     event.preventDefault()
     send(false)
   }
 
-  const setting = answer.variables?.answer.skipped
+  const setting = answer.variables?.skipped
+  const failed = problemWith(answer.error)
   const pending = answer.isPending || leaveOpen.isPending
   /** Until a file is in, or off, it isn't settled what would be sent. */
   const [filing, setFiling] = useState(false)
@@ -495,8 +503,8 @@ function Asking({
   if (pending && wait) {
     if (answer.isPending && setting) return <Waiting aside={asked.question} />
     // What went, whatever this page or another has put in the box since.
-    const sent = answer.isPending ? answer.variables.answer : undefined
-    const sending = sent && [sent.choice, sent.text].filter(Boolean).join('\n')
+    const sent = answer.isPending ? answer.variables : undefined
+    const sending = sent && [sent.choice, sent.draft].filter(Boolean).join('\n')
     // That very one: a try still waiting its turn has had no word yet.
     return <Waiting last={last} sending={sending} saved={answer.isPending && stored === answer.variables} />
   }
@@ -539,13 +547,13 @@ function Asking({
     >
       <ErrorNote
         message={
-          answer.error &&
+          failed &&
           (setting
-            ? `That didn’t go through. What you typed is still here. ${why(answer.error)}`
-            : `That didn’t send. Your answer is still here. ${why(answer.error)}`)
+            ? `That didn’t go through. What you typed is still here. ${failed}`
+            : `That didn’t send. Your answer is still here. ${failed}`)
         }
       />
-      <ErrorNote message={why(leaveOpen.error) ?? problem} />
+      <ErrorNote message={problemWith(leaveOpen.error) ?? problem} />
       <form noValidate className="flex flex-col gap-4.5" onSubmit={submit}>
         <Sheet>
           <Title title={asked.question} hint={asked.why} />
@@ -687,9 +695,16 @@ function Files({
   setFiling: (now: boolean) => void
 }) {
   const step = useStep(id)
-  const attach = useMutation(trpc.client.attach.mutationOptions(step))
+  const attach = useMutation({
+    ...step,
+    mutationFn: (file: z.infer<typeof fileInput>) =>
+      api.client.attach.mutate({ ...at(id), question: asked.number, file }),
+  })
+  const remove = useMutation({
+    ...step,
+    mutationFn: (fileId: string) => api.client.removeFile.mutate({ ...at(id), fileId }),
+  })
   const changes = view.kind === 'changes'
-  const remove = useMutation(trpc.client.removeFile.mutationOptions(step))
   const [problem, setProblem] = useState<string | null>(null)
 
   const onSettled = () => setFiling(false)
@@ -701,7 +716,7 @@ function Files({
     setProblem(null)
     setFiling(true)
     const read = await readPicked(picked)
-    if ('file' in read) return attach.mutate({ id, question: asked.number, file: read.file }, { onSettled })
+    if ('file' in read) return attach.mutate(read.file, { onSettled })
     setFiling(false)
     setProblem(read.problem)
   }
@@ -718,7 +733,7 @@ function Files({
             disabled={busy}
             onClick={() => {
               setFiling(true)
-              remove.mutate({ id, question: asked.number, fileId: file.id }, { onSettled })
+              remove.mutate(file.id, { onSettled })
             }}
           >
             Remove
@@ -742,7 +757,7 @@ function Files({
           onChange={(event) => void pick(event)}
         />
       </label>
-      <ErrorNote message={problem ?? why(attach.error) ?? why(remove.error)} />
+      <ErrorNote message={problem ?? problemWith(attach.error) ?? problemWith(remove.error)} />
     </div>
   )
 }
@@ -750,18 +765,14 @@ function Files({
 /** Ends it. Whatever is still set aside goes on record as open. */
 function Finish({
   id,
-  view,
   children = 'Finish the interview',
   ...button
-}: { id: string; view: Question } & Pick<
-  ComponentProps<typeof Button>,
-  'variant' | 'className' | 'autoFocus' | 'children'
->) {
-  const finish = useMutation(trpc.client.finish.mutationOptions(useStep(id)))
+}: { id: string } & Pick<ComponentProps<typeof Button>, 'variant' | 'className' | 'autoFocus' | 'children'>) {
+  const finish = useMutation({ ...useStep(id), mutationFn: () => api.client.finish.mutate(at(id)) })
   return (
     <>
-      <ErrorNote message={why(finish.error)} />
-      <Button {...button} disabled={finish.isPending} onClick={() => finish.mutate({ id, setAside: waiting(view) })}>
+      <ErrorNote message={problemWith(finish.error)} />
+      <Button {...button} disabled={finish.isPending} onClick={() => finish.mutate()}>
         {finish.isPending ? 'One moment…' : children}
       </Button>
     </>
@@ -773,7 +784,7 @@ function LeaveOpen({ id, view }: { id: string; view: Question }) {
   const n = waiting(view).length
   return (
     <>
-      <Finish id={id} view={view} variant="link" className="text-destructive">
+      <Finish id={id} variant="link" className="text-destructive">
         {n === 1 ? 'Leave it open and finish' : 'Leave them open and finish'}
       </Finish>
       <p className="text-center text-sm leading-5 text-muted-foreground">
@@ -817,7 +828,7 @@ function FinishEarly({ id, view, goThrough }: { id: string; view: Question; goTh
               : `End the interview? There are no more questions after this. You’ll check what we wrote before ${ownerName} does.`}
           </p>
           <span className="flex gap-4">
-            <Finish id={id} view={view} variant="link" className="text-destructive" autoFocus>
+            <Finish id={id} variant="link" className="text-destructive" autoFocus>
               Yes, I’m done
             </Finish>
             {keepGoing}

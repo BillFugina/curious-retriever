@@ -7,6 +7,7 @@ import { PART_KEYS, type Line, type PartKey } from '../server/parts.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
 import { OWNER, withDatabase } from './database.js'
+import { upToDate } from './page.js'
 import { ask, call, reply, scripted } from './scripted.js'
 
 const BOB = 'bob@example.com'
@@ -25,7 +26,7 @@ withDatabase('the requirements document', ({ db, env, pool }) => {
       twoFactorEnabled: row!.role === 'owner',
       signedInAt: new Date(),
     }
-    return createCallerFactory(appRouter)({ user, deps: { db, env, email, model: script.model } })
+    return upToDate(createCallerFactory(appRouter)({ user, deps: { db, env, email, model: script.model } }))
   }
 
   const written = (changes: Partial<Record<PartKey, unknown[]>> = {}) =>

@@ -8,6 +8,7 @@ import { PART_KEYS } from '../server/parts.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
 import { OWNER, withDatabase } from './database.js'
+import { upToDate } from './page.js'
 import { ask, call, reply, scripted } from './scripted.js'
 
 const BOB = 'bob@example.com'
@@ -35,7 +36,7 @@ withDatabase('alerts', ({ db, env }) => {
       twoFactorEnabled: row!.role === 'owner',
       signedInAt: new Date(),
     }
-    return createCallerFactory(appRouter)({ user, deps: deps() })
+    return upToDate(createCallerFactory(appRouter)({ user, deps: deps() }))
   }
 
   const invited = async () => {
@@ -77,14 +78,14 @@ withDatabase('alerts', ({ db, env }) => {
   it('tells the owner what to answer when the client stops, each thing once', async () => {
     const { id, bob } = await interviewing()
     expect(sent).toEqual([])
-    await bob.client.pause({ id, question: 2, draft: '' })
+    await bob.client.pause({ id })
     expect(sent).toHaveLength(1)
     expect(sent[0]).toMatchObject({ to: OWNER, subject: 'Bakery: 2 things for you to answer' })
     expect(sent[0]!.text).toContain('Who covers holidays?')
     expect(sent[0]!.text).toContain('[link removed]')
     expect(sent[0]!.text).not.toContain('evil.example')
     expect(sent[0]!.text).toContain(`/projects/${id}`)
-    await bob.client.pause({ id, question: 2, draft: '' })
+    await bob.client.pause({ id })
     await run(0)
     expect(sent).toHaveLength(1)
   })
@@ -100,7 +101,7 @@ withDatabase('alerts', ({ db, env }) => {
   it('keeps an email it couldn’t send, unless it may have gone', async () => {
     const { id, bob } = await interviewing()
     failWith = new EmailRefused('no')
-    await bob.client.pause({ id, question: 2, draft: '' })
+    await bob.client.pause({ id })
     failWith = null
     await run(0)
     expect(sent).toHaveLength(1)
@@ -167,7 +168,7 @@ withDatabase('alerts', ({ db, env }) => {
 
   it('reminds a client who stopped partway', async () => {
     const { id, bob } = await interviewing()
-    await bob.client.pause({ id, question: 2, draft: '' })
+    await bob.client.pause({ id })
     sent.length = 0
     await run(3)
     expect(sent).toMatchObject([{ to: BOB, subject: 'Pick up where you left off: Bakery' }])

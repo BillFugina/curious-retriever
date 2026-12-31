@@ -8,6 +8,7 @@ import { appRouter } from '../server/router.js'
 import { TRIAL_QUESTIONS } from '../server/trial-limits.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
 import { OWNER, withDatabase } from './database.js'
+import { upToDate } from './page.js'
 import { ask, call, reply, scripted } from './scripted.js'
 
 const ORIGIN = 'http://localhost:5173'
@@ -40,7 +41,7 @@ withDatabase('the public trial', ({ db, env: base }) => {
       twoFactorEnabled: row!.role === 'owner',
       signedInAt: new Date(),
     }
-    return createCallerFactory(appRouter)({ user, deps: deps(over) })
+    return upToDate(createCallerFactory(appRouter)({ user, deps: deps(over) }))
   }
   const stranger = (ip = '203.0.113.1', over: Partial<typeof env> = {}) =>
     createCallerFactory(appRouter)({ user: null, deps: deps(over), ip })
@@ -204,7 +205,7 @@ withDatabase('the public trial', ({ db, env: base }) => {
     const { id, sam } = await trying()
     script.say(reply([ask('What is your idea?')]))
     await sam.client.start({ id })
-    await sam.client.pause({ id, question: 1, draft: '' })
+    await sam.client.pause({ id })
     expect(await sam.client.start({ id })).toMatchObject({ stage: 'question', number: 1, trial: true })
     expect(script.requests).toHaveLength(1)
   })
@@ -348,7 +349,7 @@ withDatabase('the public trial', ({ db, env: base }) => {
     await sam.client.start({ id })
     script.say(reply([call('add_open_question', { topic_ref: 't1', question: 'Who pays?' }), ask('Who for?')]))
     await sam.client.answer({ id, answer: says(1, 'Walks') })
-    await sam.client.pause({ id, question: 2, draft: '' })
+    await sam.client.pause({ id })
     sent.length = 0
     await dailyRun(deps(), Date.now() + 8 * DAY)
     expect(sent).toEqual([])

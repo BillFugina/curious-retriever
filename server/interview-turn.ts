@@ -167,7 +167,7 @@ const countReview = (deps: Deps, projectId: string, counted: { reviewPasses: num
   deps.db.update(interview).set(counted).where(eq(interview.projectId, projectId))
 
 /** What the client did with the question on screen. No answer means they set it aside, and nothing of it is sent. */
-export type Said = { answer: string; files: { id: string }[] } | { answer: null; draft: string; choice: string }
+export type Said = { answer: string; files: { id: string }[] } | { answer: null }
 
 /**
  * Takes one turn and stores it. With `reply` it goes on in the session that
@@ -382,12 +382,7 @@ export async function takeTurn(
   }
   const stored = deps.db.with(...writes)
   if (asked && said) {
-    // As it stood when they pressed it, whatever another tab has saved since.
-    const kept = said.answer === null ? { draft: said.draft, choice: said.choice } : {}
-    await stored
-      .update(exchange)
-      .set({ ...settled(said.answer), ...kept })
-      .where(theQuestion(project.id, asked.number))
+    await stored.update(exchange).set(settled(said.answer)).where(theQuestion(project.id, asked.number))
   } else {
     await stored.select({ id: opened.id }).from(opened)
   }

@@ -1,5 +1,6 @@
 import { expect, heading, openInvitation, picture, signInAsOwner, test } from './fixtures.js'
 import { beingChecked, changesToCheck, DRAFT, readyToSign, withDraft } from './seed.js'
+import { QUESTIONS } from './stand-in.js'
 
 /** The seeded states the two paths don't pass through. */
 
@@ -8,6 +9,33 @@ test('an interview opens with what was typed and not sent', async ({ page }) => 
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('textbox', { name: 'Your answer' })).toHaveValue(DRAFT)
   await picture(page, 'question-with-draft')
+})
+
+test('of two tabs side by side, the one left behind changes nothing and keeps its words', async ({ page, context }) => {
+  await openInvitation(page, await withDraft())
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(heading(page, QUESTIONS[2]!)).toBeVisible()
+  const behind = await context.newPage()
+  await behind.goto(page.url())
+  await expect(heading(behind, QUESTIONS[2]!)).toBeVisible()
+
+  await page.getByRole('button', { name: 'Next question' }).click()
+  await expect(heading(page, QUESTIONS[3]!)).toBeVisible()
+  await behind.getByRole('textbox', { name: 'Your answer' }).fill('Words from the other tab')
+  await behind.getByRole('button', { name: 'Next question' }).click()
+  await expect(heading(behind, QUESTIONS[3]!)).toBeVisible()
+  await expect(behind.getByRole('alert')).toHaveText(/^This page was out of date/)
+  await expect(behind.getByRole('status').filter({ hasText: 'This wasn’t sent.' })).toContainText(
+    'Words from the other tab',
+  )
+  await picture(behind, 'out-of-date')
+
+  // It is up to date now, so it can go on from here.
+  await behind.getByRole('textbox', { name: 'Your answer' }).fill('From the second tab')
+  await behind.getByRole('button', { name: 'Next question' }).click()
+  // The stand-in asks its questions again from the first once it runs out.
+  await expect(heading(behind, QUESTIONS[0]!)).toBeVisible()
+  await expect(behind.getByRole('alert')).toHaveCount(0)
 })
 
 test('a long document being checked opens at the next part, and takes a correction', async ({ page }) => {

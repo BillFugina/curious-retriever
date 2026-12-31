@@ -16,6 +16,7 @@ import { parseEnv } from '../server/env.js'
 import type { ProjectKind } from '../server/app-summary.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
+import { upToDate } from '../tests/page.js'
 import { APP_URL, OWNER, serverEnv } from './settings.js'
 import { standIn } from './stand-in.js'
 
@@ -36,7 +37,7 @@ function connect() {
       twoFactorEnabled: row!.role === 'owner',
       signedInAt: new Date(),
     }
-    return createCallerFactory(appRouter)({ user, deps: { db, env, email, model: standIn } })
+    return upToDate(createCallerFactory(appRouter)({ user, deps: { db, env, email, model: standIn } }))
   }
   /** The link in the last email sent. */
   const linked = () => new URL(sent.at(-1)!.text.match(/https?:\/\/\S+/)![0])
@@ -171,7 +172,7 @@ export const withDraft = () =>
     const seeded = await invite(c, await project(c, 'Seed swap'))
     const client = await answered(c, seeded)
     // "Save and exit", as the client would.
-    await client.client.pause({ id: seeded.id, question: 3, draft: DRAFT, choice: '' })
+    await client.client.pause({ id: seeded.id, typed: { question: 3, draft: DRAFT } })
     return seeded
   })
 

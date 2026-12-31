@@ -120,27 +120,19 @@ export const fileInput = z.object({
     .max(Math.ceil(LIMITS.fileBytes / 3) * 4, 'That file is over 3 MB.'),
 })
 
-/** What is typed and picked for a question, before it is sent. */
-export const typedInput = z.object({
+/** What is typed and picked for a question, to be stored before anything is sent. */
+export const keptInput = z.object({
   question: z.number().int().positive(),
-  /** Left out when nothing was changed on this page, so a tab left behind can't blank what another one kept. */
-  draft: z.string().max(LIMITS.answer).optional(),
-  /** Missing from a page opened before questions could be set aside, which puts it in the draft. */
-  choice: z.string().max(200).optional(),
+  draft: z.string().max(LIMITS.answer, `Keep it under ${LIMITS.answer} characters.`),
+  choice: z.string().max(200),
 })
 
-export const answerInput = z
-  .object({
-    /** Which question this answers, so a second press can't answer the next one. */
-    question: z.number().int().positive(),
-    text: z.string().max(LIMITS.answer, `Keep it under ${LIMITS.answer} characters.`),
-    choice: z.string().max(200),
-    /** Sets the question aside instead, with what was typed and picked kept as it stands. */
-    skipped: z.boolean(),
-    /** The files shown with it. Missing from a page opened before questions could be set aside. */
-    files: z.array(z.string()).optional(),
-  })
-  .refine((a) => a.skipped || a.text.trim() || a.choice, { message: 'Pick an answer or type one.', path: ['text'] })
+/** Sends what was kept for a question. */
+export const answerInput = z.object({
+  question: z.number().int().positive(),
+  /** Sets the question aside instead, with what was kept as it stands. */
+  skipped: z.boolean(),
+})
 
 /** An answer as it is stored and read: the option picked, then what was typed. */
 export const answerText = ({ choice, text }: { choice: string; text: string }) =>

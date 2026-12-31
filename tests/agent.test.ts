@@ -9,6 +9,7 @@ import { PART_KEYS } from '../server/parts.js'
 import { appRouter } from '../server/router.js'
 import { createCallerFactory, type SessionUser } from '../server/trpc.js'
 import { OWNER, withDatabase } from './database.js'
+import { upToDate } from './page.js'
 import { ask, call, reply, scripted } from './scripted.js'
 
 const ORIGIN = 'http://localhost:5173'
@@ -199,7 +200,7 @@ withDatabase('the owner’s agent', ({ db, env }) => {
       twoFactorEnabled: row.role === 'owner',
       signedInAt: new Date(),
     }
-    return createCallerFactory(appRouter)({ user, deps: deps() })
+    return upToDate(createCallerFactory(appRouter)({ user, deps: deps() }))
   }
 
   /** Bob answers one question, which leaves a disagreement to sort out. */
@@ -314,7 +315,7 @@ withDatabase('the owner’s agent', ({ db, env }) => {
     expect(first.result).toMatchObject({ events: [], cursor: '0' })
 
     const bob = await interviewing(id)
-    await bob.client.pause({ id, question: 2, draft: '' })
+    await bob.client.pause({ id })
     const next = await rpc(access, 'events/poll', { name: 'needs_input', arguments: {}, cursor: first.result!.cursor })
     expect(next.result!.events).toMatchObject([{ data: { project_id: id, reason: 'questions', waiting: 1 } }])
     expect(JSON.stringify(next.result)).not.toContain('loaves')
