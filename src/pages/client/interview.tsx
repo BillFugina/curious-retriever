@@ -24,6 +24,7 @@ import {
   type View,
 } from '@/pages/client/set-aside'
 import { TrialSummary } from '@/pages/client/trial-summary'
+import type { Next } from '../../../server/agent/state'
 import { APP_SECTIONS, type ShownLine } from '../../../server/app-summary'
 import { LIMITS, type fileInput } from '../../../server/inputs'
 import { TRIAL_ANSWER_LIMIT, TRIAL_QUESTIONS } from '../../../server/trial-limits'
@@ -70,63 +71,85 @@ function Stage({ id, view: now }: { id: string; view: View }) {
     },
   })
   const finish = useMutation({ ...step, mutationFn: () => api.client.finish.mutate(at(id)) })
-  const { clientName, projectName, ownerName } = view
-  const changes = view.kind === 'changes'
-  const about = projectName || (changes ? 'your app' : 'your software project')
-  const hi = clientName ? `Hi ${clientName}` : 'Hi there'
+  /** The way in, or back in. */
+  const begin = (label: string) => (
+    <>
+      <ErrorNote message={outOfDate ?? problemWith(start.error)} />
+      <Button onClick={() => start.mutate()}>{start.isError ? 'Try again' : label}</Button>
+    </>
+  )
 
-  if (start.isPending) return <Waiting />
+  if (start.isPending) return <Waiting next="question" />
 
-  if (view.stage === 'question') return <Questions id={id} view={view} typed={typed} />
+  switch (view.stage) {
+    case 'question':
+      return <Questions id={id} view={view} typed={typed} />
+    case 'finished':
+      if (view.trial) return <TrialSummary id={id} />
+      return <Review key={view.round} id={id} closing={view.closing} typing={setTyping} />
+    case 'unavailable':
+      return (
+        <Screen
+          place={view.stage}
+          title={hello(view)}
+          hint={`This is your space for ${about(view)}. The questions aren’t ready yet.`}
+          action={<SignOut />}
+        >
+          <p className="leading-6">
+            There’s nothing for you to do yet. Come back later, or ask {view.ownerName} when they’ll open.
+          </p>
+        </Screen>
+      )
+    case 'budget':
+      return view.trial ? (
+        <Screen
+          place={view.stage}
+          title="That’s as far as this try goes"
+          hint="Your answers are saved."
+          action={<SignOut />}
+        >
+          <ErrorNote message={outOfDate ?? problemWith(finish.error)} />
+          <Button disabled={finish.isPending} onClick={() => finish.mutate()}>
+            {finish.isPending ? 'Writing it up…' : 'See what we heard'}
+          </Button>
+        </Screen>
+      ) : (
+        <Screen place={view.stage} title="Let’s pause here" hint="Your answers are saved." action={<SignOut />}>
+          <p className="leading-6">
+            Please tell {view.ownerName} that the interview has paused. They can take it from here.
+          </p>
+        </Screen>
+      )
+    case 'intro':
+      return <Intro view={view}>{begin('Start')}</Intro>
+    case 'paused': {
+      const again = view.round > 1
+      return (
+        <Screen
+          place={view.stage}
+          title={again ? 'A few more questions' : 'Your answers are saved'}
+          hint={
+            again
+              ? `${view.ownerName} would like to hear what’s new about ${about(view)}.`
+              : 'Come back whenever you like. We’ll pick up where you left off.'
+          }
+          action={<SignOut />}
+        >
+          {begin('Continue')}
+        </Screen>
+      )
+    }
+  }
+}
 
-  if (view.stage === 'finished') {
-    return view.trial ? (
-      <TrialSummary id={id} />
-    ) : (
-      <Review key={view.round} id={id} closing={view.closing} typing={setTyping} />
-    )
-  }
-  if (view.stage === 'unavailable') {
-    return (
-      <Screen
-        place={view.stage}
-        title={hi}
-        hint={`This is your space for ${about}. The questions aren’t ready yet.`}
-        action={<SignOut />}
-      >
-        <p className="leading-6">
-          There’s nothing for you to do yet. Come back later, or ask {ownerName} when they’ll open.
-        </p>
-      </Screen>
-    )
-  }
-  if (view.stage === 'budget' && view.trial) {
-    return (
-      <Screen
-        place={view.stage}
-        title="That’s as far as this try goes"
-        hint="Your answers are saved."
-        action={<SignOut />}
-      >
-        <ErrorNote message={outOfDate ?? problemWith(finish.error)} />
-        <Button disabled={finish.isPending} onClick={() => finish.mutate()}>
-          {finish.isPending ? 'Writing it up…' : 'See what we heard'}
-        </Button>
-      </Screen>
-    )
-  }
-  if (view.stage === 'budget') {
-    return (
-      <Screen place={view.stage} title="Let’s pause here" hint="Your answers are saved." action={<SignOut />}>
-        <p className="leading-6">Please tell {ownerName} that the interview has paused. They can take it from here.</p>
-      </Screen>
-    )
-  }
+const hello = ({ clientName }: View) => (clientName ? `Hi ${clientName}` : 'Hi there')
+const about = ({ projectName, kind }: View) =>
+  projectName || (kind === 'changes' ? 'your app' : 'your software project')
 
-  const first = view.stage === 'intro'
-  const app = view.stage === 'intro' ? view.app : undefined
-  const again = !first && view.round > 1
-  if (first && view.trial) {
+/** Before the first question: what is about to happen, and for an existing app, what it does today. */
+function Intro({ view, children }: { view: Extract<View, { stage: 'intro' }>; children: ReactNode }) {
+  const { trial, app, ownerName } = view
+  if (trial) {
     return (
       <Screen
         place={view.stage}
@@ -134,52 +157,37 @@ function Stage({ id, view: now }: { id: string; view: View }) {
         hint={`About ${TRIAL_QUESTIONS} questions. The first asks what your idea is.`}
         action={<SignOut />}
       >
-        <ErrorNote message={outOfDate ?? problemWith(start.error)} />
-        <Button onClick={() => start.mutate()}>{start.isError ? 'Try again' : 'Start'}</Button>
+        {children}
       </Screen>
     )
   }
-  const readApp = first && app
   return (
     <Screen
       place={view.stage}
-      title={
-        readApp
-          ? `${hi}. Here’s your app today`
-          : first
-            ? hi
-            : again
-              ? 'A few more questions'
-              : 'Your answers are saved'
-      }
+      title={app ? `${hello(view)}. Here’s your app today` : hello(view)}
       hint={
-        readApp
+        app
           ? `${ownerName} asked us to find out what you’d change.`
-          : first
-            ? `An AI agent will ask you about ${about}, one question at a time.`
-            : again
-              ? `${ownerName} would like to hear what’s new about ${about}.`
-              : 'Come back whenever you like. We’ll pick up where you left off.'
+          : `An AI agent will ask you about ${about(view)}, one question at a time.`
       }
       action={<SignOut />}
     >
-      {readApp && <AppToday lines={app} />}
-      {readApp && (
-        <p className="leading-6">
-          Next, an AI asks a few questions: what works, what gets in the way and what’s missing. If anything above is
-          wrong, say so as you answer.
-        </p>
+      {app && (
+        <>
+          <AppToday lines={app} />
+          <p className="leading-6">
+            Next, an AI asks a few questions: what works, what gets in the way and what’s missing. If anything above is
+            wrong, say so as you answer.
+          </p>
+        </>
       )}
-      {first && (
-        <ul className="flex list-disc flex-col gap-2 pl-5 leading-6">
-          <li>Go at your own pace. You can stop and come back.</li>
-          <li>{ownerName} can read what you write.</li>
-          <li>What you type and attach goes to Anthropic’s AI, and Anthropic keeps it for 30 days.</li>
-          <li>Please don’t type passwords, ID numbers, bank or card details, or anyone’s private records.</li>
-        </ul>
-      )}
-      <ErrorNote message={outOfDate ?? problemWith(start.error)} />
-      <Button onClick={() => start.mutate()}>{start.isError ? 'Try again' : first ? 'Start' : 'Continue'}</Button>
+      <ul className="flex list-disc flex-col gap-2 pl-5 leading-6">
+        <li>Go at your own pace. You can stop and come back.</li>
+        <li>{ownerName} can read what you write.</li>
+        <li>What you type and attach goes to Anthropic’s AI, and Anthropic keeps it for 30 days.</li>
+        <li>Please don’t type passwords, ID numbers, bank or card details, or anyone’s private records.</li>
+      </ul>
+      {children}
     </Screen>
   )
 }
@@ -208,20 +216,24 @@ function AppToday({ lines }: { lines: ShownLine[] }) {
   )
 }
 
-/** `sending` is the answer on its way, and `saved` that the server has it. */
+/** For what takes a while. `sending` is the answer on its way, and `saved` that the server has it. */
 function Waiting({
+  next,
   sending,
   saved,
   aside,
-  last,
 }: {
+  next: Exclude<Next, 'moment'>
   sending?: string
   saved?: boolean
   aside?: string
-  last?: boolean
 }) {
+  const [title, note] =
+    next === 'summary'
+      ? ['One moment…', 'Writing up what we heard…']
+      : ['Fetching your next question…', 'Your next question is on its way.']
   return (
-    <Screen place="waiting" title={last ? 'One moment…' : 'Fetching your next question…'} dog="small">
+    <Screen place="waiting" title={title} dog="small">
       {sending && (
         <div className="rounded-control bg-note px-4.5 py-3.5">
           <p aria-live="polite" className="text-sm text-muted-foreground">
@@ -236,18 +248,25 @@ function Waiting({
           <p className="max-h-40 overflow-y-auto font-semibold break-words">{aside}</p>
         </div>
       )}
-      <PendingSheet note={last ? 'Writing up what we heard…' : 'Your next question is on its way.'} />
+      <PendingSheet note={note} />
     </Screen>
   )
 }
 
-function Progress({ done, total, current, changes }: Question['progress'] & { changes: boolean }) {
+/** A trial has a set number of questions, so that's what it counts. */
+function Progress({ view: { trial, kind, progress } }: { view: Question }) {
+  const { done, total, current } = progress
   const now = Math.min(done + 1, total)
+  const topic =
+    // There are only a few topics about changes, so each one's name leads.
+    kind === 'changes' && current
+      ? `${current}: ${now} of ${total}`
+      : `Topic ${now} of ${total}${current && `: ${current}`}`
   return (
     <div className="flex flex-col gap-2">
       <div
         role="progressbar"
-        aria-label="Topics covered"
+        aria-label={trial ? 'Questions' : 'Topics covered'}
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={done}
@@ -255,32 +274,7 @@ function Progress({ done, total, current, changes }: Question['progress'] & { ch
       >
         <div className="h-full bg-ring" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
       </div>
-      <p className="text-sm break-words text-muted-foreground">
-        {/* There are only a few topics about changes, so each one's name leads. */}
-        {changes && current ? `${current}: ${now} of ${total}` : `Topic ${now} of ${total}`}
-        {!changes && current && `: ${current}`}
-      </p>
-    </div>
-  )
-}
-
-/** A trial has a set number of questions, so that's what it counts. */
-function TrialProgress({ number }: { number: number }) {
-  return (
-    <div className="flex flex-col gap-2">
-      <div
-        role="progressbar"
-        aria-label="Questions"
-        aria-valuemin={0}
-        aria-valuemax={TRIAL_QUESTIONS}
-        aria-valuenow={number - 1}
-        className="h-2 overflow-hidden rounded-full bg-track"
-      >
-        <div className="h-full bg-ring" style={{ width: `${((number - 1) / TRIAL_QUESTIONS) * 100}%` }} />
-      </div>
-      <p className="text-sm text-muted-foreground">
-        Question {number} of {TRIAL_QUESTIONS}
-      </p>
+      <p className="text-sm break-words text-muted-foreground">{trial ? `Question ${now} of ${total}` : topic}</p>
     </div>
   )
 }
@@ -471,8 +465,6 @@ function Asking({
   // One they had set aside, whether they opened it or it came back.
   const again = opened || view.back !== ''
   const others = view.setAside.length
-  /** Nothing comes after it, so a trial is written up next. */
-  const last = view.trial && !others && !opened && (again || number >= TRIAL_QUESTIONS)
 
   const send = (skipped: boolean) => {
     if (!skipped && !choice && !text.trim()) return setMissing(true)
@@ -496,17 +488,15 @@ function Asking({
   /** Until a file is in, or off, it isn't settled what would be sent. */
   const [filing, setFiling] = useState(false)
   const busy = pending || leaving || filing
-  // The next question has to be thought of, or the trial written up. Otherwise it only takes a moment.
-  const wait = again
-    ? !opened && !others && (view.trial || view.back === 'covered')
-    : !view.trial || number < TRIAL_QUESTIONS || (last && !setting)
-  if (pending && wait) {
-    if (answer.isPending && setting) return <Waiting aside={asked.question} />
+  // Set aside, it is still to be answered, so nothing is written up yet.
+  const next = setting && asked.next === 'summary' ? 'moment' : asked.next
+  if (pending && next !== 'moment') {
+    if (answer.isPending && setting) return <Waiting next={next} aside={asked.question} />
     // What went, whatever this page or another has put in the box since.
     const sent = answer.isPending ? answer.variables : undefined
     const sending = sent && [sent.choice, sent.draft].filter(Boolean).join('\n')
     // That very one: a try still waiting its turn has had no word yet.
-    return <Waiting last={last} sending={sending} saved={answer.isPending && stored === answer.variables} />
+    return <Waiting next={next} sending={sending} saved={answer.isPending && stored === answer.variables} />
   }
 
   return (
@@ -519,11 +509,7 @@ function Asking({
             <Again asked={asked} opened={opened} others={others} busy={busy} goBack={goBack} />
           ) : (
             <div className="flex flex-col">
-              {view.trial ? (
-                <TrialProgress number={number} />
-              ) : (
-                <Progress {...view.progress} changes={view.kind === 'changes'} />
-              )}
+              <Progress view={view} />
               {others > 0 && (
                 <Button variant="link" className="self-end" onClick={showList}>
                   Set aside ({others})
@@ -599,7 +585,7 @@ function Asking({
               ? 'Try again'
               : again
                 ? 'Send answer'
-                : last
+                : asked.next === 'summary'
                   ? 'Finish'
                   : 'Next question'}
         </Button>

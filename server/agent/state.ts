@@ -1,4 +1,5 @@
 import type { ProjectKind } from '../app-summary.js'
+import { TRIAL_QUESTIONS } from '../trial-limits.js'
 
 /** What carries from one session to the next, apart from the transcript. */
 
@@ -146,4 +147,24 @@ export function progress(topics: Topic[], currentRef: string) {
     total: inPlay.length,
     current: topics.find((t) => t.ref === currentRef)?.title ?? '',
   }
+}
+
+/**
+ * What answering a question leads to, for the page to say while it waits. The
+ * interviewer thinks of another `question`, or a trial's `summary` is written
+ * up. Anything else takes a `moment`: the next question is there already, or
+ * the interview ends as it stands.
+ */
+export type Next = 'question' | 'summary' | 'moment'
+
+/** `back` is set once only the questions set aside are left, and `others` is how many of those come after this one. */
+export function nextAfter(
+  number: number,
+  { trial, back, others }: { trial: boolean; back: '' | 'covered' | 'stopped'; others: number },
+): Next {
+  if (!back && (!trial || number < TRIAL_QUESTIONS)) return 'question'
+  if (others) return 'moment'
+  if (trial) return 'summary'
+  // The interviewer reads what they came back to, and may have more to ask.
+  return back === 'covered' ? 'question' : 'moment'
 }

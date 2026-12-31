@@ -708,6 +708,62 @@ withDatabase('a question the client sets aside', ({ db, env }) => {
     expect(await bob.client.interview({ id })).toMatchObject({ number: 1, draft: 'About forty', choice: 'By phone' })
   })
 
+  describe('tells the page what answering leads to', () => {
+    type Shown = Awaited<ReturnType<Setup['bob']['client']['interview']>>
+    /** What the page is told of the question on screen, and of those in the list. */
+    const told = (view: Shown) => (view.stage === 'question' ? [view.next, ...view.setAside.map((q) => q.next)] : [])
+    /** Takes a step, and says what it led to by what the model was asked for. */
+    const ledTo = async (step: Promise<Shown>) => {
+      const before = script.requests.length
+      const after = await step
+      const asked = script.requests.slice(before).map(({ tools }) => tools.map((t) => t.name))
+      const what = asked.some((names) => names.includes('write_summary'))
+        ? 'summary'
+        : asked.some((names) => names.includes('ask'))
+          ? 'question'
+          : 'moment'
+      return { what, after }
+    }
+
+    it('while there is more to ask, and once those set aside come back', async () => {
+      const { id, bob } = await started()
+      expect(told(await bob.client.interview({ id }))).toEqual(['question'])
+      for (const n of [1, 2]) {
+        script.say(reply([ask(`Question ${n + 1}?`)]))
+        expect(await ledTo(bob.client.answer({ id, answer: aside(n, 'Hm') }))).toMatchObject({ what: 'question' })
+      }
+      // Whatever they do with one from the list, they go back to the question they were on.
+      expect(told(await bob.client.interview({ id }))).toEqual(['question', 'moment', 'moment'])
+      expect(await ledTo(bob.client.answer({ id, answer: says(2, 'I do') }))).toMatchObject({ what: 'moment' })
+      script.say(reply([ask('Question 4?')]))
+      await bob.client.answer({ id, answer: aside(3, 'Hm') })
+      script.say(reply([...(await marks()), done()]))
+      const back = await bob.client.answer({ id, answer: says(4, 'Yes') })
+      expect(back).toMatchObject({ number: 1, back: 'covered' })
+      expect(told(back)).toEqual(['moment', 'moment'])
+      const { what, after } = await ledTo(bob.client.answer({ id, answer: says(1, 'By phone') }))
+      expect(what).toBe('moment')
+      // The last one: the interviewer reads what they came back to.
+      expect(told(after)).toEqual(['question'])
+      script.say(reply([done()]), nothingMore())
+      expect(await ledTo(bob.client.answer({ id, answer: says(3, 'Yes') }))).toMatchObject({
+        what: 'question',
+        after: { stage: 'finished' },
+      })
+    })
+
+    it('when they asked to stop, so there is nothing more to think of', async () => {
+      const setup = await started()
+      const back = await atTheEnd(setup, { client_asked_to_stop: true })
+      expect(back).toMatchObject({ number: 1, back: 'stopped' })
+      expect(told(back)).toEqual(['moment'])
+      expect(await ledTo(setup.bob.client.answer({ id: setup.id, answer: says(1, 'By phone') }))).toMatchObject({
+        what: 'moment',
+        after: { stage: 'finished' },
+      })
+    })
+  })
+
   describe('in a trial', () => {
     /** Answers on from the question given, up to the last one. */
     const upToTheLast = async ({ id, bob }: Setup, from: number) => {
@@ -761,6 +817,42 @@ withDatabase('a question the client sets aside', ({ db, env }) => {
       expect(await bob.client.leaveOpen({ id, question: 1 })).toMatchObject({ stage: 'finished' })
       // Left open, it isn't one of their answers.
       expect(await bob.trial.view({ id })).toMatchObject({ stage: 'ready', answers: TRIAL_QUESTIONS - 1 })
+    })
+
+    it('tells the page when answering leads to the summary', async () => {
+      const setup = await trying()
+      const { id, bob } = setup
+      await upToTheLast(setup, 1)
+      expect(await bob.client.interview({ id })).toMatchObject({
+        number: TRIAL_QUESTIONS,
+        progress: { done: TRIAL_QUESTIONS - 1, total: TRIAL_QUESTIONS, current: '' },
+        next: 'summary',
+      })
+      script.say(summary())
+      expect(await bob.client.answer({ id, answer: says(TRIAL_QUESTIONS, 'Yes') })).toMatchObject({ stage: 'finished' })
+    })
+
+    it('doesn’t tell it so while something set aside is waiting', async () => {
+      const setup = await trying()
+      const { id, bob } = setup
+      script.say(reply([ask('Question 2?')]))
+      expect(await bob.client.answer({ id, answer: aside(1, 'Hm') })).toMatchObject({
+        next: 'question',
+        setAside: [{ next: 'moment' }],
+      })
+      await upToTheLast(setup, 2)
+      expect(await bob.client.interview({ id })).toMatchObject({ number: TRIAL_QUESTIONS, next: 'moment' })
+      // Setting the last one aside too leaves one after this, then none.
+      expect(await bob.client.answer({ id, answer: aside(TRIAL_QUESTIONS) })).toMatchObject({
+        number: 1,
+        next: 'moment',
+        setAside: [{ next: 'moment' }],
+      })
+      expect(await bob.client.leaveOpen({ id, question: 1 })).toMatchObject({
+        number: TRIAL_QUESTIONS,
+        back: 'covered',
+        next: 'summary',
+      })
     })
 
     it('takes the answer that comes in as the money runs out', async () => {
