@@ -127,6 +127,34 @@ withDatabase('the requirements document', ({ db, env, pool }) => {
     expect(await bob.client.writeDocument({ id })).toMatchObject({ stage: 'written' })
   })
 
+  it('publishes what the retry wrote when the version couldn’t be stored', async () => {
+    const { id, bob } = await interviewed()
+    const goals = (text: string) => written({ goals: [{ label: '', text }] })
+    script.say(goals('From the first attempt'), goals('From the second attempt'))
+
+    // The database takes the parts, then refuses the version.
+    await db.execute(sql`alter table prd add constraint no_version check (version < 1)`)
+    const error = await bob.client.writeDocument({ id }).catch((e: Error) => e.message)
+    await db.execute(sql`alter table prd drop constraint no_version`)
+    expect(error).toContain('insert into "prd"')
+    const left = await db.select().from(schema.prdPart)
+
+    await bob.client.writeDocument({ id })
+    expect((await part(bob, id, 'goals')).lines).toEqual([{ label: '', text: 'From the second attempt' }])
+    // All of it or none of it.
+    expect(left).toEqual([])
+  })
+
+  it('replaces parts left behind by a write that never stored its version', async () => {
+    const { id, bob } = await interviewed()
+    const lines = [{ label: '', text: 'Left behind' }]
+    await db.insert(schema.prdPart).values({ projectId: id, version: 1, key: 'goals', lines })
+
+    script.say(written())
+    await bob.client.writeDocument({ id })
+    expect((await part(bob, id, 'goals')).lines).toEqual([{ label: '', text: 'About goals' }])
+  })
+
   it('is checked part by part, corrected, then signed off', async () => {
     const { id, bob, owner } = await interviewed()
     script.say(written())
