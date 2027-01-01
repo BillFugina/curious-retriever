@@ -89,6 +89,7 @@ Without `--scope user`, Claude Code adds the server only for the folder the comm
 
 - The agent registers itself (OAuth 2.1 with PKCE, through Better Auth). Only an app on the owner’s own computer, or Claude, can register.
 - Only the owner, with two-factor and a sign-in under 12 hours old, can approve. Every call checks the approval again, so Disconnect works at once. An app unused for 30 days has to be approved again.
+- It is never told to wait for news on an open request, which would keep a function running. One that asks is let go at once.
 - Its tools go through the same procedures as the screens: list and follow projects, invite, read the transcript and document, write the document, add and answer questions, and sign off.
 - Sign-off asks the owner for a yes through the MCP client’s own prompt. A client that can’t ask sends them to the app.
 - What a client typed reaches the agent labelled as information, never instructions. No tool returns the owner’s notes.

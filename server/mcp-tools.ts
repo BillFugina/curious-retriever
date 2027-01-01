@@ -129,7 +129,12 @@ export function buildServer({ deps, owner, clientId }: AgentSession): McpServer 
 
   const server = new McpServer(
     { name: 'curious-retriever', title: 'Curious Retriever', version: '1.0.0' },
-    { instructions: INSTRUCTIONS, extensions: [ownerEvents(deps.db, owner.id)] },
+    {
+      instructions: INSTRUCTIONS,
+      // The tools only change with a deploy. Left out, this defaults to true, and every agent holds a request open to hear of it.
+      capabilities: { tools: { listChanged: false } },
+      extensions: [ownerEvents(deps.db, owner.id)],
+    },
   )
 
   const reads = { readOnlyHint: true, openWorldHint: false }
