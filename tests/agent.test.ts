@@ -182,8 +182,8 @@ withDatabase('the owner’s agent', ({ db, env }) => {
     )
   }
 
-  const rpc = async (...sent: Parameters<typeof request>) => {
-    const response = await request(...sent)
+  const rpc = async (...args: Parameters<typeof request>) => {
+    const response = await request(...args)
     const body = response.status === 200 ? ((await response.json()) as Rpc) : {}
     return { status: response.status, headers: response.headers, ...body }
   }
@@ -330,16 +330,16 @@ withDatabase('the owner’s agent', ({ db, env }) => {
 
   it('has no agent wait on an open request for changes that never come', async () => {
     const { access } = await connect(await signInOwner())
-    const { result } = await rpc(access, 'server/discover')
-    expect(result!.capabilities!.tools).toEqual({ listChanged: false })
-    expect(JSON.stringify(result!.capabilities)).not.toMatch(/"(listChanged|subscribe)":true/)
-
-    // One that asks anyway is answered and let go.
     const notifications = { toolsListChanged: true, promptsListChanged: true, resourcesListChanged: true }
     const response = await request(access, 'subscriptions/listen', { notifications })
     expect(response.status).toBe(200)
     const late = new Promise<string>((done) => setTimeout(done, 2000, 'still open'))
     expect(await Promise.race([response.text(), late])).toContain('"resultType":"complete"')
+
+    // Nor is it told there is anything to wait for.
+    const { result } = await rpc(access, 'server/discover')
+    expect(result!.capabilities!.tools).toEqual({ listChanged: false })
+    expect(JSON.stringify(result!.capabilities)).not.toMatch(/"(listChanged|subscribe)":true/)
   })
 
   it('invites a client, and says so in the app', async () => {
