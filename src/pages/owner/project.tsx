@@ -4,9 +4,8 @@ import { Link, useParams, useSearchParams } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
 import { Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
-import { ago } from '@/lib/ago'
 import { useKeepCurrent } from '@/lib/owner-refresh'
-import { invitationStatus, projectLabels } from '@/lib/project-status'
+import { answeredLine, invitationStatus, projectLabels, sentence } from '@/lib/project-status'
 import { isRefusal, trpc } from '@/lib/trpc'
 import { useWide } from '@/lib/use-wide'
 import { ExistingApp } from '@/pages/owner/existing-app'
@@ -44,11 +43,6 @@ function Tabs({ tabs, on }: { tabs: readonly Tab[]; on: Tab }) {
       ))}
     </nav>
   )
-}
-
-function answeredLine(interview: Interview) {
-  if (!interview.lastAnsweredAt) return 'started, no answers yet'
-  return `last answered ${ago(interview.lastAnsweredAt)}`
 }
 
 /** One topic on a phone. */
@@ -146,13 +140,7 @@ export function Project() {
   const line = [...who, about].join(' · ')
 
   return (
-    <Screen
-      place={`tab ${tab}`}
-      title={title}
-      hint={line.charAt(0).toUpperCase() + line.slice(1)}
-      action={allProjects}
-      wide
-    >
+    <Screen place={`tab ${tab}`} title={title} hint={sentence(line)} action={allProjects} wide>
       <Tabs tabs={tabs} on={tab} />
       {tab === 'app' && (
         <div className="flex w-full max-w-[600px] flex-col gap-4.5">

@@ -144,23 +144,18 @@ export function buildServer({ deps, owner, clientId }: AgentSession): McpServer 
     },
     () =>
       attempt(async () => {
-        const list = await app.projects()
-        const projects = []
-        for (const p of list) {
-          const interview = await app.interview({ id: p.id })
-          projects.push({
-            project_id: p.id,
-            name: p.name,
-            about_changes_to_an_existing_app: p.kind === 'changes',
-            client_name: p.clientName,
-            client_email: p.clientEmail,
-            invitation: invitation(p),
-            interview: STAGE[interview.stage],
-            topics_done: `${interview.done} of ${interview.total}`,
-            last_answered_at: interview.lastAnsweredAt,
-            to_sort_out: interview.toSortOut.length,
-          })
-        }
+        const projects = (await app.projects()).map((p) => ({
+          project_id: p.id,
+          name: p.name,
+          about_changes_to_an_existing_app: p.kind === 'changes',
+          client_name: p.clientName,
+          client_email: p.clientEmail,
+          invitation: invitation(p),
+          interview: STAGE[p.interview],
+          topics_done: `${p.topics.covered + p.topics.open} of ${p.topics.total}`,
+          last_answered_at: p.lastAnsweredAt,
+          to_sort_out: p.toSortOut,
+        }))
         return result({ note: CLIENT_WORDS, projects })
       }),
   )

@@ -366,6 +366,21 @@ withDatabase('the owner’s agent', ({ db, env }) => {
     const bob = await interviewing(id)
 
     const before = await tool(access, 'get_project', { project_id: id })
+    const { state, topics_done, last_answered_at } = before.data.interview as Record<string, unknown>
+    expect((await tool(access, 'list_projects')).data.projects).toEqual([
+      {
+        project_id: id,
+        name: '',
+        about_changes_to_an_existing_app: false,
+        client_name: '',
+        client_email: BOB,
+        invitation: 'opened',
+        interview: state,
+        topics_done,
+        last_answered_at,
+        to_sort_out: 1,
+      },
+    ])
     const [item] = before.data.to_sort_out as { ref: string; kind: string }[]
     expect(item).toMatchObject({ kind: 'answers disagree' })
     const answered = await tool(access, 'answer_question', { project_id: id, ref: item!.ref, answer: 'Always 60' })

@@ -1,6 +1,6 @@
 import { TRPCError } from '@trpc/server'
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, max, not, or, sql } from 'drizzle-orm'
-import { isRequired, type State } from './agent/state.js'
+import { topicsAsked, type State } from './agent/state.js'
 import { schema, together, type Db, type Write } from './db/client.js'
 import { agentContext, clientProject, type Deps } from './projects.js'
 import { addTrialSpend, monthSpentUsd, trialBudgetOf, trialMonthlyOf, trialOf } from './trial-store.js'
@@ -123,15 +123,7 @@ export async function loadTopics(deps: Deps, projectId: string, ownerTopics: str
     .from(interviewTopic)
     .where(eq(interviewTopic.projectId, projectId))
     .orderBy(asc(interviewTopic.position))
-  const back = new Set<string>()
-  const topics = stored.map((t) => {
-    const required = isRequired(t.title, ownerTopics)
-    // The owner can ask for a topic after it was skipped. Then it's back, and the reason no longer holds.
-    if (!required || t.status !== 'skipped') return { ...t, required }
-    back.add(t.ref)
-    return { ...t, required, status: 'todo' as const }
-  })
-  return { topics, back }
+  return topicsAsked(stored, ownerTopics)
 }
 
 /** What is on record. It goes by the project's context, for whoever has loaded that already. */

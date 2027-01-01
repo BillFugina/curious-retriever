@@ -128,6 +128,20 @@ withDatabase('changes to an app that exists', ({ db, env }) => {
     expect((await app.app({ id })).summary!.lines.at(-1)).toMatchObject({ section: 'connects', from: [] })
   })
 
+  it('is listed as waiting for the owner whenever its summary needs their yes', async () => {
+    const id = await project()
+    const app = await owner()
+    const waiting = async () => (await app.projects())[0]!.appToCheck
+    expect(await waiting()).toBe(false)
+    const { summary: read1 } = await read(id)
+    expect(await waiting()).toBe(true)
+    await app.answerAppMismatch({ id, mismatchId: read1!.mismatches[0]!.id, built: false })
+    await app.confirmApp({ id, revision: (await app.app({ id })).revision })
+    expect(await waiting()).toBe(false)
+    await app.addAppLine({ id, section: 'can', text: 'Prints labels.' })
+    expect(await waiting()).toBe(true)
+  })
+
   it('leaves out what isn’t built', async () => {
     const id = await project()
     const app = await owner()

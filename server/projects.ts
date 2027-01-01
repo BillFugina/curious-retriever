@@ -1,5 +1,5 @@
 import { TRPCError } from '@trpc/server'
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, ne, notExists, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray, isNotNull, ne, notExists, or, sql } from 'drizzle-orm'
 import type { z } from 'zod'
 import type { ProjectKind } from './app-summary.js'
 import type { Model } from './agent/model.js'
@@ -69,23 +69,6 @@ export async function createProject(
     .values({ ownerId, ...input })
     .returning({ id: project.id })
   return created!
-}
-
-export function listProjects(db: Db, ownerId: string) {
-  return db
-    .select({
-      id: project.id,
-      name: project.name,
-      kind: project.kind,
-      clientName: project.clientName,
-      clientEmail: project.clientEmail,
-      invitedAt: project.invitedAt,
-      openedAt: project.openedAt,
-    })
-    .from(project)
-    .leftJoin(trial, and(eq(trial.projectId, project.id), ne(trial.status, 'approved')))
-    .where(and(eq(project.ownerId, ownerId), isNull(trial.id)))
-    .orderBy(desc(project.createdAt))
 }
 
 export async function getProject(db: Db, ownerId: string, id: string) {
