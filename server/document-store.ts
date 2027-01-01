@@ -4,7 +4,7 @@ import type { Fixing } from './db/schema.js'
 import type { ShownLine } from './app-summary.js'
 import { ALL_KEYS, type Line, type PartKey } from './parts.js'
 
-/** Reading the stored document. A version exists once its `prd` row does: its parts are written first. */
+/** Reading the stored document. A version exists once its `prd` row does, which is stored with its parts. */
 
 const { prd, prdPart } = schema
 
