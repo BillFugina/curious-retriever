@@ -3,7 +3,7 @@
  * content, so the tests need no key and cost nothing. Run directly, it serves
  * the part of Anthropic's API the app calls.
  */
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import type { Model, ModelRequest, ModelResponse } from '../server/agent/model.js'
 import { MODEL_PORT } from './settings.js'
@@ -129,8 +129,36 @@ export function respond(request: ModelRequest): ModelResponse {
 
 export const standIn: Model = { id: 'claude-opus-5-6', respond: async (request) => respond(request) }
 
+/** Who is listening to each channel of the stand-in for Ably. */
+const listeners = new Map<ServerResponse, string>()
+let events = 0
+
+/** The three parts of Ably the app uses: a token, a publish and an event stream. */
+function ably(req: IncomingMessage, res: ServerResponse) {
+  const { pathname, searchParams } = new URL(req.url!, 'http://stand-in')
+  res.setHeader('access-control-allow-origin', '*')
+  if (pathname === '/ably/listeners') return void res.end(String(listeners.size))
+  if (pathname === '/ably/sse') {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    res.write(':listening\n\n')
+    listeners.set(res, searchParams.get('channels')!)
+    return void res.on('close', () => listeners.delete(res))
+  }
+  const published = pathname.match(/^\/ably\/channels\/([^/]+)\/messages$/)
+  if (published) {
+    const channel = decodeURIComponent(published[1]!)
+    for (const [listener, wanted] of listeners) {
+      if (wanted === channel) listener.write(`id: ${++events}\nevent: message\ndata: {"name":"changed"}\n\n`)
+    }
+    return void res.writeHead(201).end('{}')
+  }
+  res.setHeader('content-type', 'application/json')
+  res.end(JSON.stringify({ token: 'stand-in', expires: Date.now() + 60 * 60 * 1000 }))
+}
+
 function serve() {
   createServer(async (req, res) => {
+    if (req.url?.startsWith('/ably/')) return ably(req, res)
     if (req.method === 'GET') return void res.end('ok')
     try {
       const chunks: Buffer[] = []

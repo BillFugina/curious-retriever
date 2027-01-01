@@ -139,6 +139,11 @@ const ownerRouter = router({
   interview: ownerProcedure
     .input(byId)
     .query(({ ctx, input }) => steer.ownerInterview(ctx.deps, ctx.user.id, input.id)),
+  /** For listening to one project's changes. Null when live updates are off. */
+  liveToken: ownerProcedure.input(byId).query(async ({ ctx, input }) => {
+    await projects.ownProject(ctx.deps.db, ctx.user.id, input.id)
+    return ctx.deps.live?.subscribeToken(input.id, ctx.user.id) ?? null
+  }),
   transcript: ownerProcedure
     .input(byId)
     .query(({ ctx, input }) => steer.ownerTranscript(ctx.deps, ctx.user.id, input.id)),

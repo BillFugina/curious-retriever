@@ -5,6 +5,7 @@ import { auth } from './auth.js'
 import { db } from './db/client.js'
 import { emailSender } from './email/email.js'
 import { env, type Env } from './env.js'
+import { ablyLiveUpdates } from './live.js'
 import { mcpRequest } from './mcp.js'
 import type { Deps } from './projects.js'
 import { appRouter } from './router.js'
@@ -30,9 +31,21 @@ export async function handleAuth(request: Request): Promise<Response> {
   }
 }
 
+function liveUpdates(config: Env) {
+  if (!config.ABLY_API_KEY) return undefined
+  try {
+    return ablyLiveUpdates(config.ABLY_API_KEY, config.ABLY_URL)
+  } catch (error) {
+    // Everything else works without it.
+    console.error('[live] ABLY_API_KEY is set but unusable:', error)
+    return undefined
+  }
+}
+
 function appDeps(): Deps {
   const config = env()
-  return { db: db(), env: config, email: emailSender(config), model: interviewModel(config) }
+  const model = interviewModel(config)
+  return { db: db(), env: config, email: emailSender(config), model, live: liveUpdates(config) }
 }
 
 export async function handleMcp(request: Request): Promise<Response> {

@@ -35,6 +35,7 @@ import {
   type Here,
   type Said,
 } from './interview-turn.js'
+import { tellChanged } from './live.js'
 import { checkedApp, clientProject, topicsWanted, type Deps } from './projects.js'
 import { TRIAL_ANSWER_LIMIT, TRIAL_QUESTIONS } from './trial-limits.js'
 import { trialOf } from './trial-store.js'
@@ -134,6 +135,8 @@ async function standing(deps: Deps, projectId: string, row: Row) {
 export async function view(deps: Deps, clientId: string, projectId: string): Promise<View> {
   const at = Date.now()
   const project = await clientProject(deps.db, clientId, projectId)
+  // Opening it changes no more than this, and no other call says so.
+  if (project.firstOpen) await tellChanged(deps.live, projectId)
   const row = await interviewRow(deps, projectId)
   const trial = Boolean(await trialOf(deps.db, projectId))
   const names = {
