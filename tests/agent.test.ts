@@ -44,6 +44,7 @@ interface Rpc {
     tools?: { name: string }[]
     events?: { name?: string; delivery?: string[]; data?: Record<string, unknown> }[]
     cursor?: string
+    capabilities?: { tools?: { listChanged?: boolean } }
     resultType?: string
     inputRequests?: Record<string, { params: { message: string } }>
   }
@@ -144,14 +145,14 @@ withDatabase('the owner’s agent', ({ db, env }) => {
   }
 
   /** One MCP request, as a client on the 2026-07-28 revision sends it. */
-  const rpc = async (
+  const request = (
     access: string,
     method: string,
     params: Record<string, unknown> = {},
     capabilities: Record<string, unknown> = {},
   ) => {
     const name = typeof params.name === 'string' ? params.name : undefined
-    const response = await mcpRequest(
+    return mcpRequest(
       auth,
       deps(),
       new Request(RESOURCE, {
@@ -179,6 +180,10 @@ withDatabase('the owner’s agent', ({ db, env }) => {
         }),
       }),
     )
+  }
+
+  const rpc = async (...sent: Parameters<typeof request>) => {
+    const response = await request(...sent)
     const body = response.status === 200 ? ((await response.json()) as Rpc) : {}
     return { status: response.status, headers: response.headers, ...body }
   }
@@ -321,6 +326,20 @@ withDatabase('the owner’s agent', ({ db, env }) => {
     expect(JSON.stringify(next.result)).not.toContain('loaves')
     const again = await rpc(access, 'events/poll', { name: 'needs_input', arguments: {}, cursor: next.result!.cursor })
     expect(again.result!.events).toEqual([])
+  })
+
+  it('has no agent wait on an open request for changes that never come', async () => {
+    const { access } = await connect(await signInOwner())
+    const { result } = await rpc(access, 'server/discover')
+    expect(result!.capabilities!.tools).toEqual({ listChanged: false })
+    expect(JSON.stringify(result!.capabilities)).not.toMatch(/"(listChanged|subscribe)":true/)
+
+    // One that asks anyway is answered and let go.
+    const notifications = { toolsListChanged: true, promptsListChanged: true, resourcesListChanged: true }
+    const response = await request(access, 'subscriptions/listen', { notifications })
+    expect(response.status).toBe(200)
+    const late = new Promise<string>((done) => setTimeout(done, 2000, 'still open'))
+    expect(await Promise.race([response.text(), late])).toContain('"resultType":"complete"')
   })
 
   it('invites a client, and says so in the app', async () => {
