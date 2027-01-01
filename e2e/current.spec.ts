@@ -50,10 +50,12 @@ test('the owner’s open page follows what the client does', async ({ page, brow
   await page.getByRole('link', { name: 'Interview', exact: true }).click()
   await client.getByRole('button', { name: 'I’m done with the interview' }).click()
   await client.getByRole('button', { name: 'Yes, I’m done' }).click()
+  const checkIt = client.getByRole('button', { name: 'Check what we wrote' })
+  await expect(checkIt).toBeVisible()
   await look()
   await expect(page.getByText('The interview is over', { exact: false }).first()).toBeVisible()
 
-  await client.getByRole('button', { name: 'Check what we wrote' }).click()
+  await checkIt.click()
   await expect(client.getByText('Checking what we wrote: part 1 of 10')).toBeVisible()
   await look()
   await expect(page.getByText('Your client has checked 0 of 10 parts.')).toBeVisible()

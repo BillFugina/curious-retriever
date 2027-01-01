@@ -1,4 +1,4 @@
-import { focusManager, useQueryClient } from '@tanstack/react-query'
+import { focusManager, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { trpc } from '@/lib/trpc'
 
@@ -27,14 +27,15 @@ export function useKeepCurrent(id: string, live: boolean) {
     const look = () => {
       // A hidden tab waits. Coming back to it looks straight away.
       if (!focusManager.isFocused()) return
-      for (const shown of [
-        trpc.owner.project.queryFilter({ id }),
-        trpc.owner.interview.queryFilter({ id }),
-        trpc.owner.transcript.queryFilter({ id }),
-        trpc.owner.document.queryFilter({ id }),
-      ]) {
+      const shown: QueryKey[] = [
+        trpc.owner.project.queryKey({ id }),
+        trpc.owner.interview.queryKey({ id }),
+        trpc.owner.transcript.queryKey({ id }),
+        trpc.owner.document.queryKey({ id }),
+      ]
+      for (const queryKey of shown) {
         // Only what is on screen, and a read already under way is left to finish.
-        void queries.refetchQueries({ ...shown, type: 'active' }, { cancelRefetch: false })
+        void queries.refetchQueries({ queryKey, type: 'active' }, { cancelRefetch: false })
       }
     }
     const timer = setInterval(look, LOOK_AGAIN_MS)
