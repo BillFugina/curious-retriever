@@ -445,30 +445,18 @@ export function buildServer({ deps, owner, clientId }: AgentSession): McpServer 
           )
         }
         const inApp = `The owner can sign it off in the app: ${page(id)}`
-        if (!canAsk(ctx)) return problem(`This app can’t ask the owner for their yes. ${inApp}`)
-        // The question is filed under what the document says now, so a yes to other words doesn't count.
-        const asked = `sign_off_${createHash('sha256')
-          .update(JSON.stringify([id, current.version, current.parts]))
-          .digest('hex')
-          .slice(0, 16)}`
-        if (!ctx.mcpReq.inputResponses?.[asked]) {
-          const { project } = await app.project({ id })
-          const label = project.name || project.clientName || project.clientEmail
-          return inputRequired({
-            inputRequests: {
-              [asked]: inputRequired.elicit({
-                message: `Sign off version ${current.version} of “${label}” as ready to build?`,
-                requestedSchema: {
-                  type: 'object',
-                  properties: { sign_off: { type: 'boolean', title: 'Yes, sign it off' } },
-                  required: ['sign_off'],
-                },
-              }),
-            },
-          })
-        }
-        const said = acceptedContent<{ sign_off?: unknown }>(ctx.mcpReq.inputResponses, asked)
-        if (said?.sign_off !== true) return problem(`The owner didn’t say yes, so it isn’t signed off. ${inApp}`)
+        const { project } = await app.project({ id })
+        const label = project.name || project.clientName || project.clientEmail
+        // Filed under what the document says now, so a yes to other words doesn't count.
+        const yes = await ownerYes(
+          ctx,
+          ['sign_off', id, current.version, current.parts],
+          `Sign off version ${current.version} of “${label}” as ready to build?`,
+          'Sign it off',
+        )
+        if (yes === 'cannot ask') return problem(`This app can’t ask the owner for their yes. ${inApp}`)
+        if (typeof yes !== 'boolean') return yes
+        if (!yes) return problem(`The owner didn’t say yes, so it isn’t signed off. ${inApp}`)
         await app.signOff({ id, version: current.version })
         await did(`Signed off version ${current.version}`, id)
         return result({ version: current.version, signed_off: true })

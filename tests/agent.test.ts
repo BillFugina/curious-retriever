@@ -422,16 +422,17 @@ withDatabase('the owner’s agent', ({ db, env }) => {
     const asked = await rpc(access, 'tools/call', params, can)
     expect(asked.result).toMatchObject({ resultType: 'input_required' })
     const [[key, question]] = Object.entries(asked.result!.inputRequests!) as [
-      [string, { params: { message: string } }],
+      [string, { params: { message: string; requestedSchema: object } }],
     ]
     expect(question.params.message).toContain('Sign off version 1')
+    expect(question.params.requestedSchema).toMatchObject({ properties: { yes: { title: 'Yes, sign it off' } } })
 
     const answer = (reply: unknown, under = key) =>
       rpc(access, 'tools/call', { ...params, inputResponses: { [under]: reply } }, can)
     const owner = await callerFor(OWNER)
     const signedOff = async () => (await owner.owner.document({ id })).current!.signedOffAt
     await answer({ action: 'decline' })
-    await answer({ action: 'accept', content: { sign_off: false } })
+    await answer({ action: 'accept', content: { yes: false } })
     expect(await signedOff()).toBeNull()
 
     // The client changes a part while the question is open: the yes was to other words, so it asks again.
@@ -441,13 +442,13 @@ withDatabase('the owner’s agent', ({ db, env }) => {
     if (changed.stage !== 'written') throw new Error(changed.stage)
     const users = changed.parts.find((p) => p.key === 'users')!
     await bob.client.checkPart({ id, version: 1, key: 'users', revision: users.revision })
-    const again = await answer({ action: 'accept', content: { sign_off: true } })
+    const again = await answer({ action: 'accept', content: { yes: true } })
     expect(again.result).toMatchObject({ resultType: 'input_required' })
     expect(await signedOff()).toBeNull()
 
     const [fresh] = Object.keys(again.result!.inputRequests!)
     expect(fresh).not.toBe(key)
-    await answer({ action: 'accept', content: { sign_off: true } }, fresh)
+    await answer({ action: 'accept', content: { yes: true } }, fresh)
     expect(await signedOff()).toBeInstanceOf(Date)
   })
 
