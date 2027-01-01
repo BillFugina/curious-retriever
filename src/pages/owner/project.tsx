@@ -23,18 +23,23 @@ function tabsFor(kind: ProjectKind, following: boolean): readonly Tab[] {
   return following ? ['app', 'interview', 'transcript', 'setup'] : ['app', 'setup']
 }
 
-const COLUMNS: Record<number, string> = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' }
-
+/**
+ * Each as wide as its word and an even share of what is left, so that four fit
+ * the narrowest phone. Larger text wraps them instead of running them together.
+ */
 function Tabs({ tabs, on }: { tabs: readonly Tab[]; on: Tab }) {
   return (
-    <nav aria-label="Project" className={`grid max-w-[440px] border-b border-line ${COLUMNS[tabs.length]}`}>
+    <nav
+      aria-label="Project"
+      className="flex max-w-[440px] flex-wrap gap-x-3 border-b border-line max-[359px]:text-[15px]"
+    >
       {tabs.map((tab) => (
         <Link
           key={tab}
           to={{ search: `?tab=${tab}` }}
           replace
           aria-current={tab === on ? 'page' : undefined}
-          className={`flex min-h-11 items-center justify-center border-b-3 ${
+          className={`flex min-h-11 grow items-center justify-center border-b-3 ${
             tab === on ? 'border-ring font-extrabold' : 'border-transparent font-semibold text-muted-foreground'
           }`}
         >
