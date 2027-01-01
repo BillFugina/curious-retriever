@@ -1,5 +1,5 @@
 import { expect, heading, picture, signInAsOwner, test } from './fixtures.js'
-import { readyToSign } from './seed.js'
+import { connectAgents, readyToSign } from './seed.js'
 
 test('the owner reads a checked document and signs it off', async ({ page }) => {
   const seeded = await readyToSign()
@@ -32,4 +32,34 @@ test('the owner reads a checked document and signs it off', async ({ page }) => 
   await page.getByRole('link', { name: 'All projects' }).click()
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(heading(page, 'Get your software idea written down')).toBeVisible()
+})
+
+test('the agent page opens on what is connected, and on the setup once nothing is', async ({ page }) => {
+  await signInAsOwner(page)
+  await connectAgents()
+  await page.getByRole('link', { name: 'Your agent' }).click()
+  await expect(heading(page, 'Your agent')).toBeVisible()
+  await expect(page.getByText(/^Last used just now/)).toBeInViewport()
+  await expect(page.getByText(/^Not used yet/)).toBeVisible()
+  const steps = page.getByRole('heading', { name: 'As a connector' })
+  await expect(steps).toBeHidden()
+  await picture(page, 'agent-connected')
+
+  await page.getByText('Connect Claude somewhere else').click()
+  await expect(steps).toBeVisible()
+  await expect(page.getByText('Start Claude Code like this:')).toBeHidden()
+
+  await page.getByRole('button', { name: 'Disconnect Claude', exact: true }).click()
+  await page.getByRole('button', { name: 'Yes, disconnect' }).click()
+  await expect(page.getByText(/^Last used/)).toHaveCount(0)
+  // One is left, so the steps stay as they were.
+  await expect(page.getByText('Connect Claude somewhere else')).toBeVisible()
+  await expect(steps).toBeVisible()
+
+  await page.getByRole('button', { name: 'Disconnect Claude Code' }).click()
+  await page.getByRole('button', { name: 'Yes, disconnect' }).click()
+  await expect(page.getByText(/^Nothing yet/)).toBeVisible()
+  await expect(steps).toBeVisible()
+  await expect(page.getByText('Start Claude Code like this:')).toBeVisible()
+  await picture(page, 'agent-not-connected')
 })

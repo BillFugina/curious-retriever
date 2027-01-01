@@ -74,7 +74,7 @@ A project has three tabs for the owner: how the interview is going (topics, what
 
 ## The owner’s agent
 
-The owner can run their side from Claude, over MCP at `/api/mcp`. There are two ways to connect, and the "Your agent" page shows both. Both sign in as the owner and use the same tools.
+The owner can run their side from Claude, over MCP at `/api/mcp`. There are two ways to connect, and the "Your agent" page shows both. Once something is connected, that page opens with what is connected and when it was last used, and the steps are folded below. Both ways sign in as the owner and use the same tools.
 
 **As a connector**, saved in the owner's Claude account: in Claude's settings, add a custom connector with `https://your-address/api/mcp`, then sign in and approve. It works in Claude chats, and in Claude Code signed in with the same account.
 

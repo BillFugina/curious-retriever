@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Remove } from '@/components/remove'
 import { queryClient, trpc } from '@/lib/trpc'
-import { Connect } from '@/pages/owner/agent'
+import { Agent } from '@/pages/owner/agent'
 import { Ask } from '@/pages/owner/ask'
 import { DeleteWarning } from '@/pages/owner/delete-project'
 import { Project } from '@/pages/owner/project'
@@ -20,6 +20,7 @@ function page(path: string, wide = false) {
         <Routes>
           <Route path="/projects/:id" element={<Project />} />
           <Route path="/projects/:id/ask" element={<Ask />} />
+          <Route path="/agent" element={<Agent />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -159,12 +160,41 @@ describe('removing from inside a form', () => {
   })
 })
 
-describe('connecting Claude', () => {
-  it('shows both ways, and what differs between them', () => {
-    const html = renderToStaticMarkup(<Connect address="https://example.com/api/mcp" />)
+describe('the owner’s agent', () => {
+  const agent = { address: 'https://example.com/api/mcp', apps: [], events: [] }
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000)
+  const show = (data: object) => {
+    queryClient.setQueryData(trpc.owner.agent.queryKey(), { ...agent, ...data } as never)
+    return page('/agent')
+  }
+  afterEach(() => {
+    queryClient.clear()
+    vi.unstubAllGlobals()
+  })
+
+  it('opens both ways to connect while nothing is connected', () => {
+    const html = show({})
+    expect(html).toContain('Nothing yet.')
+    expect(html).not.toContain('<details')
     expect(html).toContain('What differs is where the setup is saved.')
     expect(html).toContain('As a connector')
     expect(html).toContain('claude mcp add --scope user --transport http curious-retriever https://example.com/api/mcp')
     expect(html).toContain('claude mcp login curious-retriever')
+  })
+
+  it('puts what is connected first, and folds the setup under it', () => {
+    const html = show({
+      apps: [
+        { clientId: 'a', name: 'Claude', connectedAt: hoursAgo(50), lastUsedAt: hoursAgo(2) },
+        { clientId: 'b', name: 'Claude Code', connectedAt: hoursAgo(1), lastUsedAt: null },
+      ],
+      events: [{ id, what: 'Invited rosa@example.com', at: hoursAgo(2), projectId: null }],
+    })
+    expect(html).toMatch(
+      /Last used 2 hours ago.*Not used yet.*<details>.*As a connector.*<details>.*needs_input.*What it did/,
+    )
+    expect(html).not.toContain('Nothing yet.')
+    expect(html.match(/<details>/g)).toHaveLength(2)
+    expect(html).toContain('aria-label="Disconnect Claude Code"')
   })
 })
