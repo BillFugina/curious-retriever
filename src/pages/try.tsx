@@ -75,7 +75,9 @@ function SignUp() {
   return (
     <Screen place="offer" title="Try it with your own idea" hint={madeBy} action={back}>
       <ul className="flex list-disc flex-col gap-2 pl-5 leading-6">
-        <li>About {TRIAL_QUESTIONS} questions, under {TRIAL_MINUTES} minutes.</li>
+        <li>
+          About {TRIAL_QUESTIONS} questions, under {TRIAL_MINUTES} minutes.
+        </li>
         <li>You get a one-page summary, and can ask {ownerName} for an invitation.</li>
         <li>
           If {ownerName} invites you, the full interview picks up from your answers and ends in a complete write-up of
