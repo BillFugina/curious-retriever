@@ -6,12 +6,23 @@ import { ErrorNote, Field, Form, Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { authClient, errorWords } from '@/lib/auth-client'
 import { trpc } from '@/lib/trpc'
-import { TRIAL_DAYS, TRIAL_LINK_MINUTES, TRIAL_QUESTIONS } from '../../server/trial-limits'
+import { TRIAL_DAYS, TRIAL_LINK_MINUTES, TRIAL_MINUTES, TRIAL_QUESTIONS } from '../../server/trial-limits'
 
 const back = (
   <Button variant="link" asChild>
     <Link to="/">Back</Link>
   </Button>
+)
+
+/** Comes before the line on who can read the answers. The description is from billfugina.com. */
+const madeBy = (
+  <>
+    Curious Retriever is made by{' '}
+    <a href="https://www.billfugina.com" className="font-bold text-link underline-offset-4 hover:underline">
+      Bill Fugina
+    </a>
+    , a software architect and developer.
+  </>
 )
 
 /** /try asks for an address. The emailed link comes back here, with its token after "#". */
@@ -62,10 +73,14 @@ function SignUp() {
   }
 
   return (
-    <Screen place="offer" title="Try it with your own idea" action={back}>
+    <Screen place="offer" title="Try it with your own idea" hint={madeBy} action={back}>
       <ul className="flex list-disc flex-col gap-2 pl-5 leading-6">
-        <li>About {TRIAL_QUESTIONS} questions, under 10 minutes.</li>
-        <li>You get a one-page summary, and can ask for the full interview.</li>
+        <li>About {TRIAL_QUESTIONS} questions, under {TRIAL_MINUTES} minutes.</li>
+        <li>You get a one-page summary, and can ask {ownerName} for an invitation.</li>
+        <li>
+          If {ownerName} invites you, the full interview picks up from your answers and ends in a complete write-up of
+          what you need built.
+        </li>
         <li>You’re talking to an AI. {capital(ownerName)} can read what you type.</li>
         <li>Don’t share passwords, ID or card numbers, or anyone’s private records.</li>
         <li>

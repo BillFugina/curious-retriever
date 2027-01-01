@@ -1,5 +1,5 @@
 import { expect, heading, openInvitation, picture, signInAsOwner, test } from './fixtures.js'
-import { beingChecked, changesToCheck, DRAFT, readyToSign, withDraft } from './seed.js'
+import { beingChecked, changesToCheck, DRAFT, readyToSign, setTrials, withDraft } from './seed.js'
 import { QUESTIONS } from './stand-in.js'
 
 /** The seeded states the two paths don't pass through. */
@@ -67,6 +67,22 @@ test('a list of changes shows the client’s ranked list and what stays', async 
   await picture(page, 'change-list')
   await page.getByRole('button', { name: 'Yes, that’s my list' }).click()
   await expect(heading(page, 'You’ve confirmed your list')).toBeVisible()
+})
+
+test('with trials on, both public pages say what a try takes', async ({ page }) => {
+  await setTrials(true)
+  try {
+    await page.goto('/')
+    await expect(page.getByText('takes under 10 minutes. You’ll need an email address.')).toBeVisible()
+    await picture(page, 'front-page-trials-on')
+    await page.getByRole('link', { name: 'Try it with your own idea' }).click()
+    await expect(heading(page, 'Try it with your own idea')).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Bill Fugina' })).toBeVisible()
+    await picture(page, 'try-trials-on')
+  } finally {
+    // Other tests expect them off.
+    await setTrials(false)
+  }
 })
 
 test('the public pages draw, and the owner’s view of seeded projects', async ({ page }) => {
