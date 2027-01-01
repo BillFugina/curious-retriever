@@ -1,7 +1,7 @@
 import { TRPCError } from '@trpc/server'
 import { and, asc, desc, eq, isNotNull } from 'drizzle-orm'
 import type { z } from 'zod'
-import { progress, startingTopics, type Item, type Topic } from './agent/state.js'
+import { progress, topicsShown, type Item } from './agent/state.js'
 import { unseal } from './attachments.js'
 import { schema } from './db/client.js'
 import { LIMITS, type questionInput, type settleInput } from './inputs.js'
@@ -39,13 +39,8 @@ async function load(deps: Deps, ownerId: string, projectId: string) {
   const ownerTopics = context.topics
   const { id, name, kind, clientName } = project
   const state = await loadState(deps, { id, name, kind, clientName, ownerName: '' }, context)
-  // Before the start this is the list the interview will begin with.
-  const stored: Topic[] = state.topics.length ? state.topics : startingTopics(ownerTopics, project.kind)
-  const have = new Set(stored.map((t) => t.title))
-  const added: Topic[] = ownerTopics
-    .filter((title) => !have.has(title))
-    .map((title, i) => ({ ref: `new${i + 1}`, title, status: 'todo', required: true }))
-  return { project, row, ownerTopics, state, items: state.items, topics: [...stored, ...added] }
+  const topics = topicsShown(state.topics, ownerTopics, project.kind)
+  return { project, row, ownerTopics, state, items: state.items, topics }
 }
 
 export async function ownerInterview(deps: Deps, ownerId: string, projectId: string) {

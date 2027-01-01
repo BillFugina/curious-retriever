@@ -25,6 +25,7 @@ import { mcpResource } from './env.js'
 import * as interviews from './interview.js'
 import { peekInvitation } from './invitations.js'
 import { ALL_KEYS } from './parts.js'
+import { listProjects } from './project-list.js'
 import * as projects from './projects.js'
 import * as steer from './steer.js'
 import * as trials from './trial.js'
@@ -54,7 +55,7 @@ async function thenAlert<T extends interviews.View>(deps: projects.Deps, id: str
 }
 
 const ownerRouter = router({
-  projects: ownerProcedure.query(({ ctx }) => projects.listProjects(ctx.deps.db, ctx.user.id)),
+  projects: ownerProcedure.query(({ ctx }) => listProjects(ctx.deps.db, ctx.user.id)),
   project: ownerProcedure
     .input(byId)
     .query(({ ctx, input }) => projects.getProject(ctx.deps.db, ctx.user.id, input.id)),

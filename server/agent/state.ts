@@ -136,15 +136,44 @@ export function startingTopics(ownerTopics: string[], kind: ProjectKind = 'new')
   }))
 }
 
+/** The stored topics as they stand for an owner who has asked for these, and which of them that brought back. */
+export function topicsAsked(stored: Pick<Topic, 'ref' | 'title' | 'status'>[], ownerTopics: string[]) {
+  const back = new Set<string>()
+  const topics: Topic[] = stored.map(({ ref, title, status }) => {
+    const required = isRequired(title, ownerTopics)
+    // The owner can ask for a topic after it was skipped. Then it's back, and the reason no longer holds.
+    if (!required || status !== 'skipped') return { ref, title, status, required }
+    back.add(ref)
+    return { ref, title, status: 'todo', required }
+  })
+  return { topics, back }
+}
+
 /**
- * How far along the client is. A topic counts once it's covered or left open,
- * and a skipped one isn't part of this project at all.
+ * The topics as the owner is shown them. Before the start, those the interview
+ * will begin with. After it, any they have asked for since come last.
  */
+export function topicsShown(topics: Topic[], ownerTopics: string[], kind: ProjectKind): Topic[] {
+  const begun = topics.length ? topics : startingTopics(ownerTopics, kind)
+  const have = new Set(begun.map((t) => t.title))
+  const added: Topic[] = ownerTopics
+    .filter((title) => !have.has(title))
+    .map((title, i) => ({ ref: `new${i + 1}`, title, status: 'todo', required: true }))
+  return [...begun, ...added]
+}
+
+/** How many topics are covered, and how many were left open. A skipped one isn't part of this project at all. */
+export function coverage(topics: Topic[]) {
+  const having = (status: TopicStatus) => topics.filter((t) => t.status === status).length
+  return { covered: having('covered'), open: having('open'), total: topics.length - having('skipped') }
+}
+
+/** How far along the client is. A topic counts once it's covered or left open. */
 export function progress(topics: Topic[], currentRef: string) {
-  const inPlay = topics.filter((t) => t.status !== 'skipped')
+  const { covered, open, total } = coverage(topics)
   return {
-    done: inPlay.filter((t) => t.status === 'covered' || t.status === 'open').length,
-    total: inPlay.length,
+    done: covered + open,
+    total,
     current: topics.find((t) => t.ref === currentRef)?.title ?? '',
   }
 }

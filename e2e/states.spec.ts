@@ -1,5 +1,14 @@
 import { expect, heading, openInvitation, picture, signInAsOwner, test } from './fixtures.js'
-import { beingChecked, changesToCheck, DRAFT, readyToSign, setTrials, withDraft } from './seed.js'
+import {
+  beingChecked,
+  changesToCheck,
+  DRAFT,
+  newInvitation,
+  readyToInvite,
+  readyToSign,
+  setTrials,
+  withDraft,
+} from './seed.js'
 import { QUESTIONS } from './stand-in.js'
 
 /** The seeded states the two paths don't pass through. */
@@ -122,4 +131,27 @@ test('the public pages draw, and the owner’s view of seeded projects', async (
     await expect(page.getByText(shows)).toBeVisible()
     await picture(page, name)
   }
+})
+
+test('each project’s card says where it stands and what waits for the owner', async ({ page }) => {
+  const cards = [
+    [await readyToInvite(), ['Not invited yet']],
+    [await newInvitation(), ['Invited, not opened']],
+    [await withDraft(), ['Interviewing', 'Last answered', 'of 12 topics covered']],
+    [await beingChecked(), ['Checking the document', 'Last here', '4 of 10 parts checked']],
+    [await readyToSign(), ['Ready to sign off', '10 of 10 parts checked']],
+    [await changesToCheck(), ['Checking the list', 'List not confirmed yet']],
+  ] as const
+  await signInAsOwner(page)
+  for (const [seeded, words] of cards) {
+    const card = page.getByRole('link', { name: seeded.name })
+    for (const some of words) await expect(card).toContainText(some)
+  }
+  await expect(page.getByRole('heading', { name: 'Public trial is off' })).toBeVisible()
+  await picture(page, 'project-cards')
+  // Nothing runs off the side, on the narrowest phone either.
+  if (test.info().project.name === 'phone') await page.setViewportSize({ width: 320, height: 640 })
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+  expect(await fits()).toBe(true)
+  await picture(page, 'project-cards-narrow')
 })

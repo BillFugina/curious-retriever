@@ -22,7 +22,16 @@ test('a page that fails shows a plain message and a way back', async ({ page, pa
     })
     return () => page.unroute(matches)
   }
-  const mend = await garble('owner.projects', [{ id: seeded.id, name: { [seeded.clientEmail]: true }, clientName: '' }])
+  // The rest is as it should be, so nothing but the name can fail.
+  const mend = await garble('owner.projects', [
+    {
+      id: seeded.id,
+      name: { [seeded.clientEmail]: true },
+      clientName: '',
+      interview: 'open',
+      topics: { covered: 0, open: 0, total: 1 },
+    },
+  ])
   await page.reload()
 
   await expect(heading(page, 'Something went wrong')).toBeVisible()

@@ -64,6 +64,8 @@ A second agent reads the interview fresh, without the interviewer's reasoning, a
 
 ## Following and steering an interview
 
+“Your projects” says where each project stands and what waits for the owner: something to sort out, an app summary to check or a document to sign off. The cards and the agent's `list_projects` tool read it from one place, `server/project-list.ts`.
+
 A project has three tabs for the owner: how the interview is going (topics, what is still open and what disagrees), the transcript with the files the client sent, and the setup.
 
 - The owner can add a question at any time. It becomes one of the reviewer's kind of follow-up, asked in the interviewer's words without the owner's name, and the interview can't finish while it waits. The client's next answer opens a new session, which carries it.
