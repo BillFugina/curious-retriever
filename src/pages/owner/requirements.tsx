@@ -134,7 +134,9 @@ export function Requirements({ id }: { id: string }) {
     ...trpc.owner.document.queryOptions({ id }),
     refetchInterval: (query) => (query.state.data?.writing ? 5000 : false),
   })
-  const onSuccess = (next: Document) => {
+  const onSuccess = async (next: Document) => {
+    // A look that set out before this press must not put the old document back.
+    await queries.cancelQueries(trpc.owner.document.queryFilter({ id }))
     queries.setQueryData(trpc.owner.document.queryKey({ id }), next)
     void queries.invalidateQueries(trpc.owner.project.queryFilter())
     void queries.invalidateQueries(trpc.owner.interview.queryFilter())

@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
 import { Screen } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { ago } from '@/lib/ago'
+import { useKeepCurrent } from '@/lib/owner-refresh'
 import { invitationStatus, projectLabels } from '@/lib/project-status'
-import { trpc } from '@/lib/trpc'
+import { isRefusal, trpc } from '@/lib/trpc'
 import { useWide } from '@/lib/use-wide'
 import { ExistingApp } from '@/pages/owner/existing-app'
 import { Overview, statusOf, TopicDetail, type Interview, type Topic } from '@/pages/owner/overview'
@@ -87,19 +88,34 @@ export function Project() {
   const wide = useWide()
   const detail = useQuery(trpc.owner.project.queryOptions({ id }))
   const interview = useQuery(trpc.owner.interview.queryOptions({ id }))
+  /** There is something to follow once the client is invited. */
+  const following = Boolean(detail.data?.project.invitedAt) || (interview.data?.stage ?? 'none') !== 'none'
+  const written = useQuery({ ...trpc.owner.document.queryOptions({ id }), enabled: following })
+  // Signed off, nothing more comes from the client. A refusal means there is nothing to ask for.
+  const done = Boolean(written.data?.current?.signedOffAt)
+  const refused = [detail, interview].some((q) => q.isError && isRefusal(q.error))
+  useKeepCurrent(id, following && !done && !refused)
+  /** The tab the page opened on, so it doesn't change under someone when the interview starts. */
+  const [opened, setOpened] = useState<{ id: string; tab: Tab }>()
 
   if (detail.isPending || interview.isPending) return <Screen place={null} title="One moment…" />
-  if (detail.isError) return <LoadProblem error={detail.error} retry={() => detail.refetch()} />
-  if (interview.isError) return <LoadProblem error={interview.error} retry={() => interview.refetch()} />
+  // A look in the background that fails leaves the page as it was, words being typed included.
+  if (detail.isError && (!detail.data || isRefusal(detail.error))) {
+    return <LoadProblem error={detail.error} retry={() => detail.refetch()} />
+  }
+  if (interview.isError && (!interview.data || isRefusal(interview.error))) {
+    return <LoadProblem error={interview.error} retry={() => interview.refetch()} />
+  }
 
   const { project } = detail.data
   const { name, clientName, clientEmail } = project
   const { stage } = interview.data
   const asked = search.get('tab')
-  const tabs = tabsFor(project.kind ?? 'new', Boolean(project.invitedAt) || stage !== 'none')
+  const tabs = tabsFor(project.kind ?? 'new', following)
   // Before the start there is nothing to follow yet, only things to set up.
   const before: Tab = project.kind === 'changes' ? 'app' : 'setup'
-  const usual: Tab = stage === 'none' ? before : 'interview'
+  const usual: Tab = opened?.id === id ? opened.tab : stage === 'none' ? before : 'interview'
+  if (opened?.id !== id) setOpened({ id, tab: usual })
   const tab: Tab = tabs.find((t) => t === asked) ?? usual
   const title = projectLabels(project)[0]!
   const allProjects = (
