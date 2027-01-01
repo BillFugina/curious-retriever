@@ -44,11 +44,42 @@ function Way({ title, saved, children }: { title: string; saved: string; childre
   )
 }
 
-/** The two ways to add this app to Claude, and what differs between them. */
-export function Connect({ address }: { address: string }) {
+/** Part of the setup: open while nothing is connected, then folded under its title. */
+function Setup({
+  title,
+  hint,
+  folded,
+  children,
+}: {
+  title: string
+  hint: string
+  folded: boolean
+  children: ReactNode
+}) {
+  if (!folded) {
+    return (
+      <Section title={title} hint={hint}>
+        {children}
+      </Section>
+    )
+  }
   return (
-    <Section
-      title="Connect Claude"
+    <details>
+      <summary className="min-h-11 cursor-pointer py-2.5 font-bold text-link">{title}</summary>
+      <div className="flex flex-col gap-4.5 pt-1 pb-3">
+        <p className="leading-6 text-muted-foreground">{hint}</p>
+        {children}
+      </div>
+    </details>
+  )
+}
+
+/** The two ways to add this app to Claude, and what differs between them. */
+function Connect({ address, folded }: { address: string; folded: boolean }) {
+  return (
+    <Setup
+      title={folded ? 'Connect Claude somewhere else' : 'Connect Claude'}
+      folded={folded}
       hint="There are two ways. Both sign in as you and do the same things. What differs is where the setup is saved."
     >
       <Way
@@ -84,48 +115,46 @@ export function Connect({ address }: { address: string }) {
           </div>
         </li>
       </Way>
-    </Section>
+    </Setup>
   )
 }
 
 /** How Claude Code can be woken by what happens here, and what it can't. */
-export function Events() {
+function Events({ folded }: { folded: boolean }) {
   return (
-    <>
-      <Section
-        title="Have Claude Code tell you"
-        hint="A beta in Claude Code. It needs the command way of connecting, and works while that terminal session is open. Claude chats and connectors can’t do this yet, so email is still how you’ll hear."
-      >
-        <ol className="flex list-decimal flex-col gap-3 pl-5 leading-6 marker:font-bold">
-          <li>
-            <div className="flex flex-col gap-2">
-              <span>Start Claude Code like this:</span>
-              <CopyBox value="CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude" what="the start command" />
-            </div>
-          </li>
-          <li>
-            <div className="flex flex-col gap-2">
-              <span>Then ask it:</span>
-              <CopyBox value="Subscribe to needs_input and ready_to_build from curious-retriever" what="the request" />
-            </div>
-          </li>
-        </ol>
-      </Section>
-      <Section title="What it can tell you">
-        <div className="flex flex-col gap-2 leading-6">
-          <p>
-            <strong>Needs input:</strong> a question or disagreement to answer, or a sign-off.
-          </p>
-          <p>
-            <strong>Ready to build:</strong> you’ve signed the document off.
-          </p>
-        </div>
-      </Section>
-    </>
+    <Setup
+      title="Have Claude Code tell you"
+      folded={folded}
+      hint="A beta in Claude Code. It needs the command way of connecting, and works while that terminal session is open. Claude chats and connectors can’t do this yet, so email is still how you’ll hear."
+    >
+      <ol className="flex list-decimal flex-col gap-3 pl-5 leading-6 marker:font-bold">
+        <li>
+          <div className="flex flex-col gap-2">
+            <span>Start Claude Code like this:</span>
+            <CopyBox value="CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude" what="the start command" />
+          </div>
+        </li>
+        <li>
+          <div className="flex flex-col gap-2">
+            <span>Then ask it:</span>
+            <CopyBox value="Subscribe to needs_input and ready_to_build from curious-retriever" what="the request" />
+          </div>
+        </li>
+      </ol>
+      <div className="flex flex-col gap-2 leading-6">
+        <h3 className="text-lg font-bold">What it can tell you</h3>
+        <p>
+          <strong>Needs input:</strong> a question or disagreement to answer, or a sign-off.
+        </p>
+        <p>
+          <strong>Ready to build:</strong> you’ve signed the document off.
+        </p>
+      </div>
+    </Setup>
   )
 }
 
-/** Running your side from your own agent: how to add it, what's connected and what it did. */
+/** Running your side from your own agent: what's connected, how to add it and what it did. */
 export function Agent() {
   const queries = useQueryClient()
   const agent = useQuery(trpc.owner.agent.queryOptions())
@@ -139,6 +168,13 @@ export function Agent() {
   if (agent.isError) return <LoadProblem error={agent.error} retry={() => agent.refetch()} />
 
   const { address, apps, events } = agent.data
+  const connected = apps.length > 0
+  const setup = (
+    <>
+      <Connect address={address} folded={connected} />
+      <Events folded={connected} />
+    </>
+  )
   return (
     <Screen
       place="agent"
@@ -150,11 +186,11 @@ export function Agent() {
         </Button>
       }
     >
-      <Connect address={address} />
-      <Events />
       <Section title="Connected">
-        {apps.length === 0 ? (
-          <p className="leading-6 text-muted-foreground">Nothing yet.</p>
+        {!connected ? (
+          <p className="leading-6 text-muted-foreground">
+            Nothing yet. Connect Claude with the steps below, and it shows here with when it was last used.
+          </p>
         ) : (
           <ul className="flex flex-col gap-2.5">
             {apps.map((app) => (
@@ -164,8 +200,8 @@ export function Agent() {
               >
                 <span className="font-extrabold break-all">{app.name}</span>
                 <span className="text-sm leading-5 text-muted-foreground">
-                  Connected {day(app.connectedAt)}
-                  {app.lastUsedAt ? ` · last used ${ago(app.lastUsedAt)}` : ' · not used yet'}
+                  {app.lastUsedAt ? `Last used ${ago(app.lastUsedAt)}` : 'Not used yet'} · connected{' '}
+                  {day(app.connectedAt)}
                 </span>
                 <Remove
                   what={app.name}
@@ -180,6 +216,13 @@ export function Agent() {
         )}
         <ErrorNote message={disconnect.error?.message} />
       </Section>
+      {connected ? (
+        <Section title="Setup steps">
+          <div className="flex flex-col">{setup}</div>
+        </Section>
+      ) : (
+        setup
+      )}
       {events.length > 0 && (
         <Section title="What it did">
           <ul>

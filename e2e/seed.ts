@@ -213,3 +213,27 @@ export const changesToCheck = () =>
     await written(c, seeded, 0)
     return seeded
   })
+
+/**
+ * Two apps connected to the owner's account, one of them used, and nothing
+ * else. Written straight to the tables: approving one needs a real agent.
+ */
+export const connectAgents = () =>
+  using(async ({ db }) => {
+    const [owner] = await db.select().from(schema.user).where(eq(schema.user.email, OWNER.email))
+    const userId = owner!.id
+    await db.delete(schema.oauthConsent)
+    const used = `claude-${tag()}`
+    const unused = `claude-code-${tag()}`
+    const now = new Date()
+    for (const [clientId, name] of [
+      [used, 'Claude'],
+      [unused, 'Claude Code'],
+    ] as const) {
+      await db.insert(schema.oauthClient).values({ id: clientId, clientId, name, redirectUris: [] })
+      await db
+        .insert(schema.oauthConsent)
+        .values({ id: clientId, clientId, userId, scopes: ['openid'], createdAt: now, updatedAt: now })
+    }
+    await db.insert(schema.agentUse).values({ userId, clientId: used })
+  })
