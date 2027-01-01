@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { trpc } from '@/lib/trpc'
 import { EXAMPLE_PARTS } from '@/pages/example-data'
 import { EmailLinkForm } from '@/pages/sign-in'
-import { TRIAL_QUESTIONS } from '../../server/trial-limits'
+import { TRIAL_MINUTES, TRIAL_QUESTIONS } from '../../server/trial-limits'
 
 /** A few lines of the sample document, so a stranger sees what comes back. */
 function Sample() {
@@ -59,7 +59,8 @@ export function Landing() {
             </h1>
             <p className="text-lg leading-7 text-muted-foreground">
               An AI agent asks you one question at a time, then writes up what you need built.
-              {open && ` A free try is ${TRIAL_QUESTIONS} questions.`}
+              {open &&
+                ` A free try is about ${TRIAL_QUESTIONS} questions and takes under ${TRIAL_MINUTES} minutes. You’ll need an email address.`}
             </p>
           </div>
           <div className="order-2 flex flex-col items-center gap-2.5 lg:max-w-[380px]">

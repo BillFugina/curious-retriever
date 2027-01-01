@@ -1,6 +1,8 @@
 /** The public trial's shape and limits. The screens and the server share these. */
 
 export const TRIAL_QUESTIONS = 8
+/** What the public pages say a try takes, at most. An estimate: nothing stops a slower one. */
+export const TRIAL_MINUTES = 10
 /** One answer in a trial, in characters. */
 export const TRIAL_ANSWER_LIMIT = 2000
 /** An unapproved trial is deleted this long after it started. */
