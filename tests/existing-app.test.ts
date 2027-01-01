@@ -133,9 +133,10 @@ withDatabase('changes to an app that exists', ({ db, env }) => {
     const app = await owner()
     const waiting = async () => (await app.projects())[0]!.appToCheck
     expect(await waiting()).toBe(false)
-    const { summary: read1 } = await read(id)
+    await app.saveAppSources({ id, pasted: 'Bread orders.', repo: '' })
+    const found = (await read(id)).summary!
     expect(await waiting()).toBe(true)
-    await app.answerAppMismatch({ id, mismatchId: read1!.mismatches[0]!.id, built: false })
+    await app.answerAppMismatch({ id, mismatchId: found.mismatches[0]!.id, built: false })
     await app.confirmApp({ id, revision: (await app.app({ id })).revision })
     expect(await waiting()).toBe(false)
     await app.addAppLine({ id, section: 'can', text: 'Prints labels.' })
