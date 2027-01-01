@@ -19,7 +19,7 @@ export const LEFT_OPEN = 'Not sure. Left open.'
 export const refuse = (message: string) => new TRPCError({ code: 'BAD_REQUEST', message })
 export const budgetOf = (deps: Deps) => deps.env.INTERVIEW_BUDGET_USD ?? DEFAULT_BUDGET_USD
 
-export type Project = Awaited<ReturnType<typeof clientProject>> & { trial?: boolean }
+export type Project = Omit<Awaited<ReturnType<typeof clientProject>>, 'firstOpen'> & { trial?: boolean }
 export type Row = typeof interview.$inferSelect
 export type Session = typeof interviewSession.$inferSelect
 export type Exchange = typeof exchange.$inferSelect

@@ -7,6 +7,7 @@ import { REMINDER_KINDS } from './alert-kinds.js'
 import { schema, type Db } from './db/client.js'
 import type { EmailSender } from './email/email.js'
 import { appOrigin, type Env } from './env.js'
+import type { LiveUpdates } from './live.js'
 import { LIMITS, type noteInput, type projectDetails, type projectInput, type topicInput } from './inputs.js'
 import { INVITATION_DAYS, issueInvitation, retireOlder, withdraw } from './invitations.js'
 import { trialOf } from './trial-store.js'
@@ -31,6 +32,8 @@ export interface Deps {
   email: EmailSender
   /** The interviewer's model. Absent when no key is set. */
   model?: Model
+  /** Tells an open project page that something changed. Absent when no key is set. */
+  live?: LiveUpdates
   /** How a repository is downloaded. Only tests swap it. */
   fetch?: typeof fetch
 }
@@ -318,9 +321,10 @@ export async function clientProject(db: Db, clientId: string, id: string) {
     .set({ clientSeenAt: now, openedAt: sql`coalesce(${project.openedAt}, ${now.toISOString()}::timestamptz)` })
     .from(user)
     .where(and(eq(project.id, id), theirs(clientId), eq(user.id, project.ownerId)))
-    .returning(forClient)
+    .returning({ ...forClient, openedAt: project.openedAt })
   if (!found) throw notFound()
-  return found
+  const { openedAt, ...shown } = found
+  return { ...shown, firstOpen: openedAt?.getTime() === now.getTime() }
 }
 
 /** The topics the owner asked for. */

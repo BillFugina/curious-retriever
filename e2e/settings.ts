@@ -21,6 +21,9 @@ export const serverEnv = () => ({
   ANTHROPIC_API_KEY: 'stand-in',
   ANTHROPIC_BASE_URL: `http://127.0.0.1:${MODEL_PORT}`,
   API_PORT: String(API_PORT),
+  // A stand-in for Ably, beside the model's.
+  ABLY_API_KEY: 'stand.in:not-a-secret',
+  ABLY_URL: `http://127.0.0.1:${MODEL_PORT}/ably`,
   RESEND_API_KEY: '',
   EMAIL_FROM: '',
   CRON_SECRET: '',

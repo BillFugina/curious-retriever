@@ -1,5 +1,7 @@
 import { initTRPC, TRPCError } from '@trpc/server'
 import superjson from 'superjson'
+import { z, ZodError } from 'zod'
+import { tellChanged } from './live.js'
 import type { Deps } from './projects.js'
 
 export interface SessionUser {
@@ -26,10 +28,34 @@ export const router = t.router
 export const createCallerFactory = t.createCallerFactory
 export const publicProcedure = t.procedure
 
-export const protectedProcedure = publicProcedure.use(({ ctx, next }) => {
-  if (!ctx.user) throw new TRPCError({ code: 'UNAUTHORIZED' })
-  return next({ ctx: { user: ctx.user } })
-})
+/** Changes that show nothing new on the owner's page: words not sent yet, and downloads. */
+const QUIET = new Set([
+  'client.keep',
+  'client.attach',
+  'client.removeFile',
+  'owner.file',
+  'owner.exportDocument',
+  'owner.draftDocument',
+])
+/** The caller was turned away from the project. */
+const TURNED_AWAY = new Set(['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'])
+
+export const protectedProcedure = publicProcedure
+  .use(({ ctx, next }) => {
+    if (!ctx.user) throw new TRPCError({ code: 'UNAUTHORIZED' })
+    return next({ ctx: { user: ctx.user } })
+  })
+  // Every change to a project tells its open page, whoever made it: the client, the owner or their agent.
+  .use(async ({ ctx, path, type, getRawInput, next }) => {
+    const result = await next()
+    if (type !== 'mutation' || !ctx.deps.live || QUIET.has(path)) return result
+    // Any other failure may come after something was stored, as a correction's words are before the model is
+    // asked. Input that didn't parse never got that far.
+    if (!result.ok && (TURNED_AWAY.has(result.error.code) || result.error.cause instanceof ZodError)) return result
+    const changed = z.object({ id: z.uuid() }).safeParse(await getRawInput())
+    if (changed.success) await tellChanged(ctx.deps.live, changed.data.id)
+    return result
+  })
 
 export const ownerProcedure = protectedProcedure.use(({ ctx, next }) => {
   if (ctx.user.role !== 'owner') throw new TRPCError({ code: 'FORBIDDEN' })

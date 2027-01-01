@@ -3,7 +3,7 @@ import { LoadProblem } from '@/components/load-problem'
 import { ErrorNote } from '@/components/screen'
 import { Button } from '@/components/ui/button'
 import { dayAgo } from '@/lib/ago'
-import { trpc } from '@/lib/trpc'
+import { isRefusal, trpc } from '@/lib/trpc'
 
 function save({ name, type, data }: { name: string; type: string; data: string }) {
   const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
@@ -20,7 +20,9 @@ export function Transcript({ id }: { id: string }) {
   const file = useMutation(trpc.owner.file.mutationOptions({ onSuccess: save }))
 
   if (found.isPending) return <p role="status">One moment…</p>
-  if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
+  if (found.isError && (!found.data || isRefusal(found.error))) {
+    return <LoadProblem error={found.error} retry={() => found.refetch()} />
+  }
   const { sessions } = found.data
   if (!sessions.length) {
     return <p className="leading-6 text-muted-foreground">Nothing yet. What your client answers shows here.</p>

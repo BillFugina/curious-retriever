@@ -17,6 +17,10 @@ const schema = z.object({
   EMAIL_FROM: optional(z.string()),
   /** Vercel sends it with the daily run. When set, nothing else may start one. */
   CRON_SECRET: optional(z.string()),
+  /** Without it the owner's open project page doesn't update by itself; everything else works. */
+  ABLY_API_KEY: optional(z.string()),
+  /** Stands in for Ably in the browser tests. */
+  ABLY_URL: optional(z.url()),
   /** Without it there are no interviews; everything else works. */
   ANTHROPIC_API_KEY: optional(z.string()),
   INTERVIEW_MODEL: optional(z.string()),

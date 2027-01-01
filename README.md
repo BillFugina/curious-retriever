@@ -156,6 +156,12 @@ E2E_DATABASE_URL=postgres://localhost:5432/retriever_browser npm run test:browse
 
 They build the app and drive it in Chromium at phone and laptop widths, with a stand-in for the model (`e2e/stand-in.ts`), so they need no key and cost nothing. They erase every table, so `E2E_DATABASE_URL` must be a throwaway database on this computer, with the word `browser` or `e2e` in its name. Ports 3101, 4117 and 4173 must be free. CI runs them on every pull request and keeps the pictures they take (`screenshots/`).
 
+## Live updates
+
+An open project page changes as the client works, without polling. After a change the server tells [Ably](https://ably.com) "something changed" on that project's channel, and the page reads it again through the usual calls, so no project data passes through Ably. It listens from the invitation until the sign-off, and only while its tab is visible.
+
+Set `ABLY_API_KEY` to a key limited to `project:*` with publish and subscribe. Without one, everything else works and the page updates when you come back to its tab. The browser tests use a stand-in for Ably.
+
 ## Alerts
 
 - The owner is emailed when there are questions or disagreements to answer, when a document is ready for sign-off, and when a client has been quiet for 7 days.

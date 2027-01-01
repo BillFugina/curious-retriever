@@ -8,11 +8,15 @@ export function errorCode(error: unknown): string | undefined {
   return isTRPCClientError<AppRouter>(error) ? error.data?.code : undefined
 }
 
+/** The server said no, as opposed to not being reached or breaking. Asking again won't change it. */
+export function isRefusal(error: unknown): boolean {
+  return ![undefined, 'INTERNAL_SERVER_ERROR'].includes(errorCode(error))
+}
+
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      // A refusal won't change on a second try.
-      retry: (failures, error) => failures < 2 && [undefined, 'INTERNAL_SERVER_ERROR'].includes(errorCode(error)),
+      retry: (failures, error) => failures < 2 && !isRefusal(error),
     },
   },
 })
