@@ -1,6 +1,6 @@
 import { initTRPC, TRPCError } from '@trpc/server'
 import superjson from 'superjson'
-import { z } from 'zod'
+import { z, ZodError } from 'zod'
 import { tellChanged } from './live.js'
 import type { Deps } from './projects.js'
 
@@ -37,8 +37,8 @@ const QUIET = new Set([
   'owner.exportDocument',
   'owner.draftDocument',
 ])
-/** Nothing was done. Any other failure may come after something was stored. */
-const NOTHING_DONE = new Set(['BAD_REQUEST', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'PRECONDITION_FAILED'])
+/** The caller was turned away from the project. */
+const TURNED_AWAY = new Set(['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'])
 
 export const protectedProcedure = publicProcedure
   .use(({ ctx, next }) => {
@@ -49,7 +49,9 @@ export const protectedProcedure = publicProcedure
   .use(async ({ ctx, path, type, getRawInput, next }) => {
     const result = await next()
     if (type !== 'mutation' || !ctx.deps.live || QUIET.has(path)) return result
-    if (!result.ok && NOTHING_DONE.has(result.error.code)) return result
+    // Any other failure may come after something was stored, as a correction's words are before the model is
+    // asked. Input that didn't parse never got that far.
+    if (!result.ok && (TURNED_AWAY.has(result.error.code) || result.error.cause instanceof ZodError)) return result
     const changed = z.object({ id: z.uuid() }).safeParse(await getRawInput())
     if (changed.success) await tellChanged(ctx.deps.live, changed.data.id)
     return result

@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { standIn } from '../e2e/stand-in.js'
+import { respond, standIn } from '../e2e/stand-in.js'
+import type { Model } from '../server/agent/model.js'
 import { createAuth } from '../server/auth.js'
 import { schema } from '../server/db/client.js'
 import type { Email } from '../server/email/email.js'
@@ -85,7 +86,7 @@ withDatabase('telling an open page', ({ db, env }) => {
     subscribeToken: async (id) => ({ url: 'test', channel: projectChannel(id), token: 't', expires: 0 }),
   }
 
-  const callerFor = async (address: string, updates: LiveUpdates | null = live) => {
+  const callerFor = async (address: string, updates: LiveUpdates | null = live, model: Model = standIn) => {
     const [row] = await db.select().from(schema.user).where(eq(schema.user.email, address))
     const user: SessionUser = {
       id: row!.id,
@@ -94,7 +95,7 @@ withDatabase('telling an open page', ({ db, env }) => {
       twoFactorEnabled: row!.role === 'owner',
       signedInAt: new Date(),
     }
-    const deps = { db, env, email, model: standIn, live: updates ?? undefined }
+    const deps = { db, env, email, model, live: updates ?? undefined }
     return upToDate(createCallerFactory(appRouter)({ user, deps }))
   }
 
@@ -140,7 +141,35 @@ withDatabase('telling an open page', ({ db, env }) => {
     expect(published).toEqual([id, id, id, id])
   })
 
-  it('says nothing when a change is refused', async () => {
+  it('tells it when a change is refused after the client’s words were kept', async () => {
+    const id = await invited('sam@example.com')
+    // A writer that finds nothing to change, so the correction is refused and stays waiting.
+    const changesNothing: Model = {
+      ...standIn,
+      respond: async (request) => {
+        const response = respond(request)
+        for (const block of response.content) {
+          if (block.type === 'tool_use' && block.name === 'rewrite_parts') block.input = { parts: [] }
+        }
+        return response
+      },
+    }
+    const client = await callerFor('sam@example.com', live, changesNothing)
+    await client.client.start({ id })
+    for (const question of [1, 2]) {
+      await client.client.answer({ id, answer: { question, text: 'By hand.', choice: '', skipped: false } })
+    }
+    await client.client.finish({ id })
+    const view = await client.client.writeDocument({ id })
+    if (view.stage !== 'written') throw new Error(`no document: ${view.stage}`)
+    published.length = 0
+
+    const correction = { id, version: view.version, key: view.parts[0]!.key, correction: 'Not quite.', seen: '' }
+    await expect(client.client.fixPart(correction)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect(published).toEqual([id])
+  })
+
+  it('says nothing when a change is refused to a stranger', async () => {
     const theirs = await invited('sam@example.com')
     await invited('ann@example.com')
     published.length = 0
