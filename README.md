@@ -116,7 +116,7 @@ A stranger can try a short interview on an idea of their own, and anyone can rea
 - Until invited, a trial's project is kept out of the owner's screens and tools, and gets no reminders (`server/trial-store.ts`).
 - Limits: one try per address, $1 a try (`TRIAL_BUDGET_USD`), 5 new tries in 24 hours (`TRIAL_DAILY`), $20 a month across all tries (`TRIAL_MONTHLY_USD`). The form sends at most 20 emails a day, 3 to one address and 5 from one place. A summary already under way can go slightly past a try's limit.
 - The daily run deletes an uninvited trial 30 days after it started: the answers, the summary and the account. What stays is a keyed hash of the address, so it gets no second try.
-- The sample is written by hand in `src/pages/example-data.ts` and calls no model.
+- The sample is written by hand in `src/pages/example-data.ts` and calls no model. Its document says only what its interview does: a new line needs its source in `src/pages/example-data.test.tsx`.
 
 ## Test bench
 
