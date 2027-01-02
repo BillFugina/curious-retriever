@@ -206,6 +206,20 @@ async function described(c: Connection): Promise<Seeded> {
 /** The app is described, and nobody is invited yet. */
 export const readyToInvite = () => using(described)
 
+export const APP_FILE = 'Lending desk requirements, second draft.txt'
+
+/** A long summary of an app, read from a file and not checked yet. */
+export const longSummary = () =>
+  using(async (c) => {
+    const seeded = await project(c, 'Lending desk', 'changes')
+    const owner = await c.callerFor(OWNER.email)
+    const { id } = seeded
+    const data = Buffer.from('Volunteers lend tools and mark them returned.').toString('base64')
+    await owner.owner.addAppFile({ id, file: { name: APP_FILE, type: 'text/plain', data } })
+    await owner.owner.readApp({ id })
+    return seeded
+  })
+
 /** Changes to an app that exists, written and waiting for the client. */
 export const changesToCheck = () =>
   using(async (c) => {

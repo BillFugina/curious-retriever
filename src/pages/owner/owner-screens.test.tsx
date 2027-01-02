@@ -106,7 +106,8 @@ describe('the owner’s screens', () => {
     expect(html).toMatch(/Who bakes\?.*Not answered yet.*How many loaves\?.*Set aside to come back to/)
   })
 
-  it('shows the summary of an existing app to check', () => {
+  /** A project about changes, with the app's summary read and nobody invited yet. */
+  const showApp = (lines: object[], mismatches: object[] = []) => {
     const changes = { ...project, project: { ...project.project, kind: 'changes', invitedAt: null, openedAt: null } }
     queryClient.setQueryData(trpc.owner.project.queryKey({ id }), changes as never)
     // Nobody is invited yet, so there is no interview to follow.
@@ -119,22 +120,42 @@ describe('the owner’s screens', () => {
       checkedAt: null,
       reading: false,
       canRead: true,
-      summary: {
-        lines: [{ id, section: 'can', text: 'Customers order online.', from: ['Your pasted text'] }],
-        mismatches: [{ id, section: 'can', text: 'They disagree.', claim: 'Orders stop at 40.', answer: '' }],
-      },
+      summary: { lines, mismatches },
     } as never)
-    const html = page(`/projects/${id}`)
+    return page(`/projects/${id}`)
+  }
+
+  it('shows the summary of an existing app to check', () => {
+    const html = showApp(
+      [{ id, section: 'can', text: 'Customers order online.', from: ['Your pasted text'] }],
+      [{ id, section: 'can', text: 'They disagree.', claim: 'Orders stop at 40.', answer: '' }],
+    )
     for (const words of [
       'The app',
       'Customers order online.',
-      'From your pasted text',
+      'Show where each line came from',
       'It is built',
       'This is right',
     ]) {
       expect(html).toContain(words)
     }
     expect(html).not.toContain('Transcript')
+    expect(html).not.toContain('From your pasted text')
+  })
+
+  it('links to each part of the summary, and says how much is in it', () => {
+    const line = (n: number, section: string) => ({ id: `${section}${n}`, section, text: `Line ${n}.`, from: [] })
+    const answered = { id, section: 'can', text: 'They disagree.', claim: 'Orders stop at 40.', answer: 'built' }
+    const html = showApp([line(1, 'can'), line(2, 'can'), line(1, 'keeps')], [answered])
+    const links = [...html.matchAll(/<a href="#([^"]+)".*?<span[^>]*>(.*?)<\/span><span[^>]*>(.*?)<\/span><\/a>/g)]
+    expect(links.map(([, , title, count]) => [title, count])).toEqual([
+      ['What people can do', '2 lines'],
+      ['What it keeps track of', '1 line'],
+      ['What it connects to', 'No lines yet'],
+    ])
+    for (const [, part, title] of links) expect(html).toMatch(new RegExp(`<h3 id="${part}"[^>]*>${title}</h3>`))
+    // Typed by the owner, so there is nothing to show.
+    expect(html).not.toContain('where each line came from')
   })
 
   it('offers to delete the project, and says what goes first', () => {

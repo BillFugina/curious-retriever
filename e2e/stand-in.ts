@@ -6,6 +6,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import type { Model, ModelRequest, ModelResponse } from '../server/agent/model.js'
+import { PASTED } from '../server/app-summary.js'
 import { MODEL_PORT } from './settings.js'
 
 /** An invented client who wants a tool library app. */
@@ -66,6 +67,31 @@ const appSummary = () => ({
   mismatches: [],
 })
 
+const APP_PARTS = [
+  ['can', 20],
+  ['keeps', 11],
+  ['connects', 6],
+] as const
+
+/** As long as a real one, every line from a file with a long name, and one thing in doubt. */
+const longAppSummary = (files: string[]) => ({
+  lines: APP_PARTS.flatMap(([section, count]) =>
+    lines(count, (i) => ({ label: section, text: `Line ${i + 1}: how the desk handles ${AREAS[i % AREAS.length]}.` })),
+  ).map(({ label, text }) => ({ section: label, text, from: files })),
+  mismatches: [
+    { section: 'can', text: 'The notes mention fines and the list doesn’t.', claim: 'Volunteers can charge a fine.' },
+  ],
+})
+
+/** The files given about an app, which the reader is told in its first block. */
+function filesGiven(request: ModelRequest) {
+  const first = Array.isArray(request.messages[0]?.content) ? request.messages[0].content[0] : undefined
+  if (first?.type !== 'text') return []
+  return (JSON.parse(first.text) as { material: string[] }).material.filter((name) => name !== PASTED)
+}
+
+const describedFrom = (files: string[]) => (files.length ? longAppSummary(files) : appSummary())
+
 /** The writer is asked for JSON, then told what to do with it. */
 function sent(request: ModelRequest): Record<string, unknown> {
   const content = request.messages[0]?.content
@@ -116,7 +142,7 @@ export function respond(request: ModelRequest): ModelResponse {
           : has('rewrite_parts')
             ? [toolCall('rewrite_parts', rewritten(request))]
             : has('write_app_summary')
-              ? [toolCall('write_app_summary', appSummary())]
+              ? [toolCall('write_app_summary', describedFrom(filesGiven(request)))]
               : undefined
   if (!content) throw new Error(`the stand-in has no answer for ${request.tools.map((t) => t.name).join(', ')}`)
   return {

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
-import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
 import { Remove } from '@/components/remove'
@@ -11,7 +11,15 @@ import { Textarea } from '@/components/ui/textarea'
 import { ACCEPTED_FILES, readPicked } from '@/lib/read-file'
 import { useStepAtTop } from '@/lib/start-at-top'
 import { trpc } from '@/lib/trpc'
-import { APP_SECTIONS, CODE, PASTED, type AppLine, type Mismatch } from '../../../server/app-summary'
+import {
+  APP_SECTIONS,
+  CODE,
+  PASTED,
+  type AppLine,
+  type AppSection,
+  type AppSummary,
+  type Mismatch,
+} from '../../../server/app-summary'
 import { LIMITS } from '../../../server/inputs'
 import { parseRepo } from '../../../server/repo-link'
 import type { AppRouter } from '../../../server/router'
@@ -195,6 +203,7 @@ function LineForm({
   busy,
   onSave,
   onCancel,
+  note,
   extra,
 }: {
   label: string
@@ -202,9 +211,11 @@ function LineForm({
   busy: boolean
   onSave: (text: string) => void
   onCancel: () => void
+  note?: string
   extra?: ReactNode
 }) {
   const [text, setText] = useState(start)
+  const noteId = useId()
   return (
     <form
       className="flex flex-col gap-2 py-2"
@@ -215,12 +226,18 @@ function LineForm({
     >
       <Textarea
         aria-label={label}
+        aria-describedby={note ? noteId : undefined}
         className="min-h-20"
         autoFocus
         maxLength={LIMITS.appLine}
         value={text}
         onChange={(event) => setText(event.target.value)}
       />
+      {note && (
+        <p id={noteId} className="text-[13px] leading-5 break-words text-muted-foreground">
+          {note}
+        </p>
+      )}
       <div className="flex flex-wrap justify-between gap-x-4">
         <Button type="submit" variant="link" disabled={busy || !text.trim()}>
           Save
@@ -241,10 +258,49 @@ function from(line: AppLine) {
   return names.length ? `From ${names.join(' and ')}` : ''
 }
 
+/** What a link to a part of the summary points at. The links and the headings both use it. */
+const spot = (part: AppSection | 'mismatches') => `app-${part}`
+
+/** A heading its link puts the keyboard on, so that reading carries on from there. */
+function PartHeading({ part, children }: { part: AppSection | 'mismatches'; children: ReactNode }) {
+  return (
+    <h3 id={spot(part)} tabIndex={-1} className="scroll-mt-4 text-lg font-bold">
+      {children}
+    </h3>
+  )
+}
+
+/** Each part of the summary and how much is in it. Plain links, so Back returns to them. */
+function Parts({ summary, open }: { summary: AppSummary; open: number }) {
+  const parts: { part: string; title: string; count: string }[] = APP_SECTIONS.map(({ key, title }) => {
+    const count = summary.lines.filter((line) => line.section === key).length
+    return { part: spot(key), title, count: count ? `${count} ${count === 1 ? 'line' : 'lines'}` : 'No lines yet' }
+  })
+  if (open) parts.push({ part: spot('mismatches'), title: 'These don’t match', count: `${open} to answer` })
+  return (
+    <nav aria-label="Parts of this summary">
+      <ul className="flex flex-col border-t border-line">
+        {parts.map(({ part, title, count }) => (
+          <li key={part} className="border-b border-line">
+            <a
+              href={`#${part}`}
+              className="flex min-h-11 items-center justify-between gap-3 py-2 leading-6 underline-offset-4 hover:underline"
+            >
+              <span className="font-bold text-link">{title}</span>
+              <span className="shrink-0 text-sm text-muted-foreground">{count}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  )
+}
+
 function Summary({ id, app, who, onChange }: { id: string; app: App; who: string; onChange: () => void }) {
   const reload = useReload(id)
   /** A line's id, or the section a new line is going into. */
   const [editing, setEditing] = useState<string | null>(null)
+  const [sources, setSources] = useState(false)
   const done = { onSuccess: () => setEditing(null), onSettled: reload }
   const add = useMutation(trpc.owner.addAppLine.mutationOptions(done))
   const edit = useMutation(trpc.owner.editAppLine.mutationOptions(done))
@@ -259,9 +315,15 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
   return (
     <div className="flex flex-col gap-4.5">
       <Heading title="What it does today" hint={`Fix anything wrong. ${who} will see these lines.`} />
+      <Parts summary={summary} open={open.length} />
+      {summary.lines.some((line) => line.from.length > 0) && (
+        <Button variant="link" className="self-start" aria-expanded={sources} onClick={() => setSources(!sources)}>
+          {sources ? 'Hide where each line came from' : 'Show where each line came from'}
+        </Button>
+      )}
       {APP_SECTIONS.map((section) => (
         <section key={section.key} className="flex flex-col">
-          <h3 className="text-lg font-bold">{section.title}</h3>
+          <PartHeading part={section.key}>{section.title}</PartHeading>
           <ul className="flex flex-col">
             {summary.lines
               .filter((line) => line.section === section.key)
@@ -274,6 +336,7 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
                       busy={edit.isPending}
                       onSave={(text) => edit.mutate({ id, lineId: line.id, text })}
                       onCancel={() => setEditing(null)}
+                      note={from(line)}
                       extra={
                         <Remove
                           what="this line"
@@ -290,7 +353,9 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
                     >
                       <span className="flex min-w-0 flex-col break-words">
                         <span className="leading-6">{line.text}</span>
-                        <span className="text-[13px] leading-5 font-extrabold text-link">{from(line)}</span>
+                        {sources && line.from.length > 0 && (
+                          <span className="text-[13px] leading-5 font-extrabold text-link">{from(line)}</span>
+                        )}
                       </span>
                       <span className="shrink-0 text-[13px] font-extrabold text-link">Edit ›</span>
                     </button>
@@ -318,9 +383,9 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
           )}
         </section>
       ))}
+      {open.length > 0 && <PartHeading part="mismatches">These don’t match</PartHeading>}
       {open.map((mismatch) => (
         <div key={mismatch.id} className="flex flex-col gap-1 rounded-control bg-note px-4 pt-3 pb-1">
-          <p className="text-[13px] leading-5 font-extrabold text-link">These don’t match</p>
           <p className="leading-6 break-words">{mismatch.text}</p>
           <p className="leading-6 break-words text-muted-foreground">If it’s built, we add: “{mismatch.claim}”</p>
           <div className="flex flex-wrap gap-x-6">
