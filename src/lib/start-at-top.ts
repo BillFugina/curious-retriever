@@ -56,7 +56,8 @@ export function useStartAtTop(place: string | undefined, within: RefObject<HTMLE
 
 /**
  * The same for the steps within one screen, which keeps its heading: each
- * starts at the top, at its own. `step` is left out while loading.
+ * starts at the top, at its own, unless they went back to it. `step` is left
+ * out while loading.
  */
 export function useStepAtTop(step: string | undefined, within: RefObject<HTMLElement | null>) {
   const last = useRef<string>(undefined)
@@ -64,6 +65,7 @@ export function useStepAtTop(step: string | undefined, within: RefObject<HTMLEle
     if (step === undefined) return
     const before = last.current
     last.current = step
-    if (before !== undefined && before !== step) toTop(within.current?.querySelector('h2'))
+    // The screen around it forgets they went back, but only after this.
+    if (before !== undefined && before !== step && !back) toTop(within.current?.querySelector('h2'))
   })
 }
