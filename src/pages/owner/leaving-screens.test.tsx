@@ -191,4 +191,17 @@ describe('leaving an owner’s screen that opens at its top', () => {
     await hears(theApp(), { ...app, checkedAt: new Date() })
     expect(scrollTo).not.toHaveBeenCalled()
   })
+
+  it('shows the summary once a reading begun before a reload is done, not the form it began from', async () => {
+    queryClient.setQueryData(trpc.owner.project.queryKey({ id }), {
+      ...project,
+      project: { ...project.project, kind: 'changes' },
+    } as never)
+    queryClient.setQueryData(theApp(), { ...app, reading: true } as never)
+    await open(`/projects/${id}?tab=app&step=change`)
+    expect(box.textContent).toContain('Reading what you gave')
+    expect(window.location.search).toBe('?tab=app')
+    await hears(theApp(), app)
+    expect(box.textContent).toContain('What it does today')
+  })
 })

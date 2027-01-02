@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { inferRouterOutputs } from '@trpc/server'
-import { useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { LoadProblem } from '@/components/load-problem'
 import { Remove } from '@/components/remove'
 import { ErrorNote } from '@/components/screen'
@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { ACCEPTED_FILES, readPicked } from '@/lib/read-file'
 import { useStepAtTop } from '@/lib/start-at-top'
 import { trpc } from '@/lib/trpc'
+import { recall, remember } from '@/lib/unsent'
 import {
   APP_SECTIONS,
   CODE,
@@ -53,8 +54,15 @@ function size(bytes: number) {
 /** What the owner gives: pasted text, a repository, files, or any mix. */
 function Sources({ id, app, onRead, back }: { id: string; app: App; onRead: () => void; back?: () => void }) {
   const reload = useReload(id)
-  const [pasted, setPasted] = useState(app.pasted)
-  const [repo, setRepo] = useState(app.repo ? `github.com/${app.repo}` : '')
+  const unsent = `app ${id}`
+  const saved = { pasted: app.pasted, repo: app.repo ? `github.com/${app.repo}` : '' }
+  const [typed, setTyped] = useState(() => recall<typeof saved>(unsent) ?? saved)
+  const { pasted, repo } = typed
+  const type = (words: Partial<typeof saved>) => {
+    const next = { ...typed, ...words }
+    setTyped(next)
+    remember(unsent, next.pasted === saved.pasted && next.repo === saved.repo ? undefined : next)
+  }
   const [problem, setProblem] = useState<string | null>(null)
   const save = useMutation(trpc.owner.saveAppSources.mutationOptions({ onSettled: reload }))
   const add = useMutation(trpc.owner.addAppFile.mutationOptions({ onSettled: reload }))
@@ -74,11 +82,13 @@ function Sources({ id, app, onRead, back }: { id: string; app: App; onRead: () =
     event.preventDefault()
     setProblem(null)
     if (repo.trim() && !parseRepo(repo)) return setProblem('Paste a link like github.com/you/your-app.')
-    const saved = await save.mutateAsync({ id, pasted, repo }).then(
+    const stored = await save.mutateAsync({ id, pasted, repo }).then(
       () => true,
       () => false,
     )
-    if (saved) onRead()
+    if (!stored) return
+    remember(unsent, undefined)
+    onRead()
   }
 
   const nothing = !pasted.trim() && !repo.trim() && !app.files.length
@@ -89,7 +99,11 @@ function Sources({ id, app, onRead, back }: { id: string; app: App; onRead: () =
       <label className="flex flex-col gap-2">
         <span className="text-base font-bold">Paste text</span>
         <span className="text-sm leading-5 text-muted-foreground">A requirements document, notes or an email.</span>
-        <Textarea value={pasted} maxLength={LIMITS.appText} onChange={(event) => setPasted(event.target.value)} />
+        <Textarea
+          value={pasted}
+          maxLength={LIMITS.appText}
+          onChange={(event) => type({ pasted: event.target.value })}
+        />
       </label>
       <label className="flex flex-col gap-2">
         <span className="text-base font-bold">GitHub repository</span>
@@ -100,7 +114,7 @@ function Sources({ id, app, onRead, back }: { id: string; app: App; onRead: () =
           autoCapitalize="none"
           spellCheck={false}
           placeholder="github.com/you/your-app"
-          onChange={(event) => setRepo(event.target.value)}
+          onChange={(event) => type({ repo: event.target.value })}
         />
         <span className="text-sm leading-5 text-muted-foreground">Public repositories only for now.</span>
       </label>
@@ -196,8 +210,14 @@ function RepoFailed({ message, onChange, onSkip }: { message: string; onChange: 
   )
 }
 
+/** A line being typed: its id, or the section a new one is going into. */
+type Typing = { at: string; text: string }
+const unsentLine = (id: string) => `app line ${id}`
+
 /** The text of a line, being typed. */
 function LineForm({
+  id,
+  at,
   label,
   start,
   busy,
@@ -206,6 +226,8 @@ function LineForm({
   note,
   extra,
 }: {
+  id: string
+  at: string
   label: string
   start: string
   busy: boolean
@@ -214,7 +236,9 @@ function LineForm({
   note?: string
   extra?: ReactNode
 }) {
-  const [text, setText] = useState(start)
+  /** From before a reload, or from before they went elsewhere. */
+  const [kept] = useState(() => recall<Typing>(unsentLine(id)))
+  const [text, setText] = useState(kept?.at === at ? kept.text : start)
   const noteId = useId()
   return (
     <form
@@ -228,10 +252,14 @@ function LineForm({
         aria-label={label}
         aria-describedby={note ? noteId : undefined}
         className="min-h-20"
-        autoFocus
+        // Opened by a press. A page that comes back with it stays where it is.
+        autoFocus={kept?.at !== at}
         maxLength={LIMITS.appLine}
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value)
+          remember(unsentLine(id), { at, text: event.target.value } satisfies Typing)
+        }}
       />
       {note && (
         <p id={noteId} className="text-[13px] leading-5 break-words text-muted-foreground">
@@ -299,9 +327,13 @@ function Parts({ summary, open }: { summary: AppSummary; open: number }) {
 function Summary({ id, app, who, onChange }: { id: string; app: App; who: string; onChange: () => void }) {
   const reload = useReload(id)
   /** A line's id, or the section a new line is going into. */
-  const [editing, setEditing] = useState<string | null>(null)
+  const [editing, setEditing] = useState(() => recall<Typing>(unsentLine(id))?.at ?? null)
+  const turnTo = (at: string | null) => {
+    remember(unsentLine(id), undefined)
+    setEditing(at)
+  }
   const [sources, setSources] = useState(false)
-  const done = { onSuccess: () => setEditing(null), onSettled: reload }
+  const done = { onSuccess: () => turnTo(null), onSettled: reload }
   const add = useMutation(trpc.owner.addAppLine.mutationOptions(done))
   const edit = useMutation(trpc.owner.editAppLine.mutationOptions(done))
   const remove = useMutation(trpc.owner.removeAppLine.mutationOptions(done))
@@ -331,11 +363,13 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
                 <li key={line.id} className="border-b border-line">
                   {editing === line.id ? (
                     <LineForm
+                      id={id}
+                      at={line.id}
                       label="Change this line"
                       start={line.text}
                       busy={edit.isPending}
                       onSave={(text) => edit.mutate({ id, lineId: line.id, text })}
-                      onCancel={() => setEditing(null)}
+                      onCancel={() => turnTo(null)}
                       note={from(line)}
                       extra={
                         <Remove
@@ -349,7 +383,7 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
                     <button
                       type="button"
                       className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 py-2 text-left"
-                      onClick={() => setEditing(line.id)}
+                      onClick={() => turnTo(line.id)}
                     >
                       <span className="flex min-w-0 flex-col break-words">
                         <span className="leading-6">{line.text}</span>
@@ -365,18 +399,20 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
           </ul>
           {editing === section.key ? (
             <LineForm
+              id={id}
+              at={section.key}
               label={`New line under ${section.title}`}
               start=""
               busy={add.isPending}
               onSave={(text) => add.mutate({ id, section: section.key, text })}
-              onCancel={() => setEditing(null)}
+              onCancel={() => turnTo(null)}
             />
           ) : (
             <Button
               variant="link"
               className="self-start"
               aria-label={`Add a line under ${section.title}`}
-              onClick={() => setEditing(section.key)}
+              onClick={() => turnTo(section.key)}
             >
               Add a line
             </Button>
@@ -441,15 +477,22 @@ function Summary({ id, app, who, onChange }: { id: string; app: App; who: string
 /** What an existing app does today: given, read, then checked by the owner. */
 export function ExistingApp({ id, who }: { id: string; who: string }) {
   const reload = useReload(id)
-  const [changing, setChanging] = useState(false)
+  const [search] = useSearchParams()
+  const navigate = useNavigate()
+  const changing = search.get('step') === 'change'
+  const go = (step: 'summary' | 'change', { replace = false } = {}) =>
+    void navigate({ search: step === 'change' ? '?tab=app&step=change' : '?tab=app' }, { replace })
   const found = useQuery({
     ...trpc.owner.app.queryOptions({ id }),
     // Someone who reloads during a reading sees it arrive.
     refetchInterval: (query) => (query.state.data?.reading ? 5000 : false),
   })
-  const read = useMutation(
-    trpc.owner.readApp.mutationOptions({ onSuccess: () => setChanging(false), onSettled: reload }),
-  )
+  // What they gave has been read, so the form is behind them. By then they may have gone to another page.
+  const onSuccess = () => {
+    const { pathname, search: now } = window.location
+    if (pathname === `/projects/${id}` && now.includes('step=change')) go('summary', { replace: true })
+  }
+  const read = useMutation(trpc.owner.readApp.mutationOptions({ onSuccess, onSettled: reload }))
 
   const within = useRef<HTMLDivElement>(null)
   const app = found.data
@@ -457,12 +500,17 @@ export function ExistingApp({ id, who }: { id: string; who: string }) {
     ? undefined
     : read.isPending || app.reading
       ? 'reading'
-      : read.error?.data?.code === 'UNPROCESSABLE_CONTENT'
-        ? 'failed'
-        : app.summary && !changing
-          ? 'summary'
+      : app.summary && !changing
+        ? 'summary'
+        : read.error?.data?.code === 'UNPROCESSABLE_CONTENT'
+          ? 'failed'
           : 'sources'
   useStepAtTop(step, within)
+  // Being read since before a reload, or for another tab: what comes next is the summary.
+  const readElsewhere = changing && Boolean(app?.reading) && !read.isPending
+  useEffect(() => {
+    if (readElsewhere) void navigate({ search: '?tab=app' }, { replace: true })
+  }, [readElsewhere, navigate])
 
   if (!app) {
     if (found.isError) return <LoadProblem error={found.error} retry={() => found.refetch()} />
@@ -470,7 +518,7 @@ export function ExistingApp({ id, who }: { id: string; who: string }) {
   }
   const change = () => {
     read.reset()
-    setChanging(true)
+    go('change', { replace: changing })
   }
   const others = Boolean(app.pasted || app.files.length)
   return (
@@ -492,7 +540,7 @@ export function ExistingApp({ id, who }: { id: string; who: string }) {
             id={id}
             app={app}
             onRead={() => read.mutate({ id })}
-            back={app.summary ? () => setChanging(false) : undefined}
+            back={app.summary ? () => go('summary') : undefined}
           />
         </>
       )}

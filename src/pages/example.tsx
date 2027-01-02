@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { PartLines } from '@/components/part-lines'
 import { Screen } from '@/components/screen'
 import { Sheet } from '@/components/sheet'
@@ -14,7 +13,8 @@ type Tab = keyof typeof TABS
 
 /** A read-only sample, written by hand about an invented client. It costs nothing to show. */
 export function Example() {
-  const [tab, setTab] = useState<Tab>('interview')
+  const [search, setSearch] = useSearchParams()
+  const tab: Tab = search.get('tab') === 'document' ? 'document' : 'interview'
   const trial = useQuery(trpc.trial.status.queryOptions())
 
   return (
@@ -39,7 +39,7 @@ export function Example() {
             key={key}
             type="button"
             aria-pressed={key === tab}
-            onClick={() => setTab(key)}
+            onClick={() => key !== tab && setSearch({ tab: key })}
             className="min-h-11 cursor-pointer border-b-3 border-transparent font-semibold text-muted-foreground aria-pressed:border-ring aria-pressed:font-extrabold aria-pressed:text-foreground"
           >
             {TABS[key]}
